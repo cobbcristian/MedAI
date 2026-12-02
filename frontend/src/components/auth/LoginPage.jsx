@@ -58,7 +58,8 @@ const LoginPage = () => {
     setSelectedRole(role);
     setShowRoleSelection(false);
     
-    // Set demo credentials based on role
+    // Prefill demo credentials in development builds only
+    if (process.env.NODE_ENV === 'production') return;
     switch (role) {
       case 'patient':
         setFormData({ email: 'patient@medai.com', password: 'demo123' });
@@ -410,6 +411,9 @@ const LoginPage = () => {
                   {loading ? 'Signing In...' : 'Sign In'}
                 </Button>
 
+                {/* Demo credentials are shown in development builds only */}
+                {process.env.NODE_ENV !== 'production' && (
+                <>
                 <Divider sx={{ my: 3 }}>
                   <Typography variant="body2" color="text.secondary">
                     Demo Credentials
@@ -437,6 +441,8 @@ const LoginPage = () => {
                     />
                   </Box>
                 </Box>
+                </>
+                )}
               </Box>
             </Paper>
           </Grid>

@@ -86,7 +86,25 @@ def _row_to_user(row) -> Dict:
 def _get_password_hash(row):
     return row[2] if _USE_PG else row["password_hash"]
 
+def is_dev_environment() -> bool:
+    """True only when MEDAI_ENV is explicitly dev/development/local/test.
+
+    Defaults to production-safe behaviour: no demo accounts are seeded unless
+    the operator opts in.
+    """
+    return os.environ.get("MEDAI_ENV", "production").strip().lower() in ("dev", "development", "local", "test")
+
+
 def register_user(email: str, password: str, name: str, role: str = "patient") -> Optional[Dict[str, Any]]:
+    """Public self-service registration. The role is ALWAYS forced to 'patient'.
+
+    Privileged roles (doctor/admin) can only be created through
+    ``_create_user`` by trusted server-side code (dev seeding, admin tooling).
+    """
+    return _create_user(email, password, name, "patient")
+
+
+def _create_user(email: str, password: str, name: str, role: str = "patient") -> Optional[Dict[str, Any]]:
     _init_db()
     conn = _get_conn()
     try:
@@ -187,11 +205,13 @@ def refresh_tokens(refresh_token: str) -> Optional[Dict[str, str]]:
         conn.close()
 
 def seed_demo_users():
-    """Create demo users if they don't exist."""
+    """Create demo users if they don't exist. Dev/test only: no-op in production."""
+    if not is_dev_environment():
+        return
     _init_db()
     for email, pw, name, role in [
         ("patient@medai.com", "demo123", "Demo Patient", "patient"),
         ("doctor@medai.com", "demo123", "Demo Doctor", "doctor"),
         ("admin@medai.com", "demo123", "Demo Admin", "admin"),
     ]:
-        register_user(email, pw, name, role)
+        _create_user(email, pw, name, role)

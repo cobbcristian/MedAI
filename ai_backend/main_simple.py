@@ -60,13 +60,19 @@ async def get_current_user(authorization: Optional[str] = Header(None)):
 
 # --- Audit logging for PHI access ---
 def _can_access_chat_room(room_id: str, user: Dict) -> bool:
-    """Validate user can access this chat room. room_id must be user_{userId} or user_{userId}_*."""
-    uid = user.get("id", "")
-    role = (user.get("role") or "").lower()
-    if role in ("doctor", "admin"):
-        return True
-    prefix = f"user_{uid}"
-    return room_id == prefix or room_id.startswith(prefix + "_")
+    """Participants only. room_id must be ``user_{id}[_{id|suffix}...]`` and the
+    caller's own user id must be one of the participant segments.
+
+    Doctor/admin roles do NOT get blanket access to every room; a clinician can
+    only read a room they are a participant in (e.g. ``user_{patientId}_{doctorId}``).
+    """
+    uid = str(user.get("id") or "")
+    if not uid or not room_id:
+        return False
+    parts = room_id.split("_")
+    if parts[0] != "user" or len(parts) < 2:
+        return False
+    return uid in parts[1:]
 
 
 def _log_phi_access_sync(request: Request, user: Dict, action: str, resource_type: str, resource_id: str, success: bool = True):
@@ -371,7 +377,8 @@ async def auth_register(request: Request, req: RegisterRequest):
         raise HTTPException(status_code=400, detail="Name must be at least 2 characters")
     try:
         from auth import register_user
-        result = register_user(req.email, req.password, req.name.strip(), req.role or "patient")
+        # Self-registration is always a patient account; req.role is ignored by design.
+        result = register_user(req.email, req.password, req.name.strip(), "patient")
         if not result:
             raise HTTPException(status_code=400, detail="Email already registered")
         return {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}

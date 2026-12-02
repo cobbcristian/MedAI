@@ -247,3 +247,54 @@ def test_chat_room_access_allowed():
     r = client.get(f"/api/chat/user_{user_id}_1/messages", headers=h)
     assert r.status_code == 200
     assert "messages" in r.json()
+
+
+# --- Security regression tests (consumer pivot) ---
+
+def test_register_cannot_self_assign_privileged_role():
+    """Self-registration must always create a patient, even if role=admin/doctor is sent."""
+    import uuid
+    for role in ("admin", "doctor"):
+        r = client.post("/api/auth/register", json={
+            "email": f"attacker-{uuid.uuid4().hex[:8]}@example.com",
+            "password": "longenough123",
+            "name": "Mallory Test",
+            "role": role,
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["user"]["role"] == "patient"
+        h = {"Authorization": f"Bearer {r.json()['accessToken']}"}
+        me = client.get("/api/auth/me", headers=h)
+        assert me.status_code == 200
+        assert me.json()["user"]["role"] == "patient"
+        # privileged-only endpoint stays closed
+        assert client.get("/api/leads/stats", headers=h).status_code == 403
+
+
+def test_doctor_cannot_read_other_users_chat_room():
+    """Even doctors only read rooms they participate in."""
+    h = _doctor_headers()
+    r = client.get("/api/chat/user_someone-else_1/messages", headers=h)
+    assert r.status_code == 403
+    me = client.get("/api/auth/me", headers=h).json()["user"]
+    assert client.get(f"/api/chat/user_{me['id']}_1/messages", headers=h).status_code == 200
+    # participant segment in a shared room
+    assert client.get(f"/api/chat/user_someone-else_{me['id']}/messages", headers=h).status_code == 200
+
+
+def test_chat_room_rejects_malformed_ids():
+    h = _auth_headers()
+    for room in ("general", "admin", "user_", "usr_x"):
+        assert client.get(f"/api/chat/{room}/messages", headers=h).status_code == 403
+
+
+def test_demo_users_not_seeded_in_production(tmp_path, monkeypatch):
+    import auth
+    monkeypatch.setenv("AUTH_DB_PATH", str(tmp_path / "prod_auth.db"))
+    monkeypatch.setenv("MEDAI_ENV", "production")
+    auth.seed_demo_users()
+    assert auth.login_user("admin@medai.com", "demo123") is None
+    assert auth.login_user("patient@medai.com", "demo123") is None
+    monkeypatch.setenv("MEDAI_ENV", "development")
+    auth.seed_demo_users()
+    assert auth.login_user("patient@medai.com", "demo123") is not None

@@ -334,3 +334,9 @@ For support and questions:
 ---
 
 **Built with ❤️ for equitable and advanced healthcare through AI** 
+## Environment and demo accounts
+
+- `MEDAI_ENV` defaults to `production`. Demo accounts (`patient@/doctor@/admin@medai.com`) are seeded **only** when `MEDAI_ENV` is `development`, `dev`, `local` or `test`.
+- Self-registration (`POST /api/auth/register`) always creates a `patient`; doctor/admin accounts must be created server-side.
+- Chat rooms are participant-only: `user_{userId}[_{otherId}]`; doctors/admins get no blanket access.
+- Always set a strong `JWT_SECRET` in production.
