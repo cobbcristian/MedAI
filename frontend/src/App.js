@@ -382,7 +382,7 @@ const Dashboard = () => {
 };
 
 const routerBasename =
-  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
+  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.startsWith('/') && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
 
 function App() {
   return (
