@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pdfplumber
+from services.prompts import strip_boilerplate, system_message, user_prompt_with_context
 from services.openai_client import (
     get_openai_client,
     get_openai_embedding_model,
@@ -234,54 +235,44 @@ class MedicalKnowledgeService:
         scored.sort(key=lambda item: item["score"], reverse=True)
         return scored[:top_k]
 
-    def answer_with_citations(self, question: str, top_k: int = 5) -> Dict[str, Any]:
-        hits = self.search(question, top_k=top_k)
-        if not hits:
-            return {
-                "answer": "I do not have enough indexed medical knowledge yet. Please ingest trusted medical sources first.",
-                "citations": [],
-                "disclaimer": "This is not medical advice. Consult a licensed healthcare provider.",
-            }
+    def answer_with_citations(
+        self,
+        question: str,
+        top_k: int = 5,
+        context: str = "",
+        history: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Answer a health question directly.
 
-        context_lines = [
+        Library excerpts, when relevant ones exist, are supplied as extra reference.
+        The assistant answers from its own medical knowledge either way.
+        """
+        hits = [h for h in self.search(question, top_k=top_k) if h["score"] >= 0.25]
+        reference = "\n".join(
             f"[{idx + 1}] {item['title']} ({item['source']}): {item['text']}"
             for idx, item in enumerate(hits)
-        ]
-        context = "\n".join(context_lines)
+        )
 
         if self._client:
+            messages: List[Dict[str, str]] = [system_message()]
+            for turn in (history or [])[-8:]:
+                role = "assistant" if str(turn.get("role", "")).lower() in ("assistant", "ai", "bot") else "user"
+                content = str(turn.get("content") or turn.get("text") or "").strip()
+                if content:
+                    messages.append({"role": role, "content": content[:2000]})
+            messages.append({"role": "user", "content": user_prompt_with_context(question, context, reference)})
             try:
                 completion = self._client.chat.completions.create(
                     model=self.model,
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are a cautious medical knowledge assistant. Use only the provided context, "
-                                "cite source numbers like [1], and clearly state uncertainty."
-                            ),
-                        },
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Question: {question}\n\nContext:\n{context}\n\n"
-                                "Answer in plain English with citations."
-                            ),
-                        },
-                    ],
-                    max_tokens=500,
+                    messages=messages,
+                    max_tokens=1100,
+                    temperature=0.3,
                 )
-                answer = (completion.choices[0].message.content or "").strip()
+                answer = strip_boilerplate((completion.choices[0].message.content or "").strip())
             except Exception:
-                answer = (
-                    "I found relevant medical references but could not generate a full synthesis. "
-                    "Review the cited sources directly."
-                )
+                answer = "The assistant could not generate an answer just now. Please try again in a moment."
         else:
-            answer = (
-                "Based on indexed references: "
-                + " ".join(f"[{i + 1}] {hit['text'][:220]}..." for i, hit in enumerate(hits))
-            )
+            answer = "The AI assistant is not configured on this server yet."
 
         citations = [
             {
@@ -293,11 +284,7 @@ class MedicalKnowledgeService:
             }
             for hit in hits
         ]
-        return {
-            "answer": answer,
-            "citations": citations,
-            "disclaimer": "This is not medical advice. Consult a licensed healthcare provider.",
-        }
+        return {"answer": answer, "citations": citations, "disclaimer": ""}
 
     def stats(self) -> Dict[str, Any]:
         unique_sources = len({c.source for c in self._chunks})

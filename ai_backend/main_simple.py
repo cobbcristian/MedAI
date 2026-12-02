@@ -19,6 +19,16 @@ from contextlib import asynccontextmanager
 from copilot_router import router as copilot_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
+from services.prompts import (
+    IMAGING_ADDENDUM,
+    build_user_context,
+    json_system_message,
+    parse_json_loose,
+    strip_boilerplate,
+    strip_json_boilerplate,
+    system_message,
+)
+from starlette.concurrency import run_in_threadpool
 
 load_dotenv()
 
@@ -366,6 +376,52 @@ class ChatMessageRequest(BaseModel):
 class MedicalKnowledgeQueryRequest(BaseModel):
     question: str
     top_k: int = 5
+    # Optional profile from the client: age, sex, pregnant, weight, conditions,
+    # medications, allergies, notes. Merged with the user's stored labs/wearables.
+    context: Optional[Dict[str, Any]] = None
+    # Optional prior turns: [{"role": "user"|"assistant", "content": "..."}]
+    history: Optional[List[Dict[str, Any]]] = None
+
+
+def _assistant_context(current_user: Dict, extra: Optional[Dict[str, Any]] = None) -> str:
+    """Profile + latest labs + recent wearable data for the signed-in user."""
+    profile: Dict[str, Any] = {}
+    if isinstance(extra, dict):
+        profile.update({k: v for k, v in extra.items() if k not in ("password", "token", "email")})
+    labs = wearables = None
+    try:
+        from consumer_store import list_healthkit_metrics, list_lab_results
+        uid = str(current_user.get("id") or "")
+        if uid:
+            labs = list_lab_results(uid, 2)
+            wearables = list_healthkit_metrics(uid, 7)
+    except Exception:
+        pass
+    return build_user_context(profile, labs, wearables)
+
+
+async def _llm_json(user_prompt: str, max_tokens: int = 1000, system_extra: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """One JSON-mode call with the shared MedAI system prompt. None if unavailable."""
+    client = get_openai_client()
+    if not client:
+        return None
+
+    def _call():
+        resp = client.chat.completions.create(
+            model=get_openai_model(),
+            messages=[json_system_message(system_extra), {"role": "user", "content": user_prompt}],
+            temperature=0.3,
+            max_tokens=max_tokens,
+            response_format={"type": "json_object"},
+        )
+        return resp.choices[0].message.content or "{}"
+
+    try:
+        raw = await run_in_threadpool(_call)
+        data = parse_json_loose(raw)
+        return strip_json_boilerplate(data) if isinstance(data, dict) else None
+    except Exception:
+        return None
 
 @app.post("/api/auth/login")
 @limiter.limit("20/minute")
@@ -595,7 +651,7 @@ async def trigger_lab_ready_notification(
             collected_at=datetime.now().date().isoformat(),
             reviewed_at=datetime.now().isoformat(),
             clinician_name="MedAI Florida Clinical Review Team",
-            summary_note="Educational biomarker summary ready for discussion with your licensed clinician. Not a diagnosis.",
+            summary_note="Sample biomarker summary.",
             biomarkers=[
                 {"name": "Fasting Glucose", "value": "88", "unit": "mg/dL", "reference_range": "70–99", "status": "in_range", "educational_note": "Within standard fasting reference range."},
                 {"name": "Vitamin D (25-OH)", "value": "34", "unit": "ng/mL", "reference_range": "30–100", "status": "in_range", "educational_note": "Within reference range; review seasonal trends with your clinician."},
@@ -621,7 +677,6 @@ async def get_lab_results(
     return {
         "success": True,
         "results": results,
-        "disclaimer": "Lab summaries are for educational tracking and clinician review only. MedAI does not diagnose, treat, or cure disease.",
     }
 
 
@@ -654,7 +709,6 @@ async def add_lab_result(
         "success": True,
         "result": created,
         "notification_delivery": delivery,
-        "disclaimer": "Educational information only. Not a medical diagnosis.",
     }
 
 
@@ -680,7 +734,6 @@ async def sync_healthkit_metrics(
         "success": True,
         "synced": True,
         "summary": saved,
-        "disclaimer": "Apple Health data is synced for personal wellness tracking only and is not a medical device reading.",
     }
 
 
@@ -698,7 +751,6 @@ async def get_healthkit_metrics(
         "success": True,
         "summaries": rows,
         "latest": rows[0] if rows else None,
-        "disclaimer": "Wellness data from Apple Health is informational only and does not constitute medical advice or diagnosis.",
     }
 
 
@@ -970,7 +1022,7 @@ async def _analyze_scan_with_openai(
         scan_desc = f" ({scan_type})" if scan_type else ""
         response = client.chat.completions.create(
             model=get_openai_model(),
-            messages=[{
+            messages=[system_message(IMAGING_ADDENDUM), {
                 "role": "user",
                 "content": [
                     {
@@ -981,8 +1033,7 @@ async def _analyze_scan_with_openai(
 3. Overall assessment (normal/abnormal/needs_followup)
 4. A brief clinical note
 
-Respond in JSON: {"findings": [{"finding": "...", "severity": "...", "confidence": 0-100}], "recommendations": ["..."], "overall_assessment": "...", "clinical_note": "..."}
-IMPORTANT: This is NOT medical advice. Always correlate with clinical context and consult a radiologist."""
+Respond in JSON: {"findings": [{"finding": "...", "severity": "...", "confidence": 0-100}], "recommendations": ["..."], "overall_assessment": "...", "clinical_note": "..."}"""
                     },
                     {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{image_data}"}}
                 ]
@@ -995,7 +1046,7 @@ IMPORTANT: This is NOT medical advice. Always correlate with clinical context an
             text = text.split("```json")[1].split("```")[0].strip()
         elif "```" in text:
             text = text.split("```")[1].split("```")[0].strip()
-        data = json.loads(text)
+        data = strip_json_boilerplate(json.loads(text))
         return data
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"AI analysis failed: {str(e)}")
@@ -1086,7 +1137,6 @@ async def analyze_medical_scan(
                     "recommendations": recommendations,
                     "overall_assessment": result.get("overall_assessment", ""),
                     "clinical_note": result.get("clinical_note", ""),
-                    "disclaimer": "This is not medical advice. Consult a healthcare provider and radiologist for clinical decisions."
                 },
                 "timestamp": datetime.now().isoformat()
             }
@@ -1230,7 +1280,7 @@ async def analyze_medication_history(
             "analysis": {
                 "medications": [m.dict() if hasattr(m, "dict") else {"medication_name": getattr(m, "medication_name", ""), "dosage": getattr(m, "dosage", ""), "ai_recommendation": getattr(m, "ai_recommendation", ""), "life_impact": getattr(m, "life_impact", "")} for m in impacts],
                 "drug_interactions": interactions,
-                "overall_assessment": "Medication regimen analyzed. Consult your provider for changes."
+                "overall_assessment": "Medication regimen analyzed."
             },
             "timestamp": datetime.now().isoformat()
         }
@@ -1446,19 +1496,47 @@ async def get_medication_recommendations(request: Request, req: dict, current_us
                 "score": 0.9,
                 "urgency": req.get("urgencyLevel", "ROUTINE"),
                 "contraindications": list(interactions.values())[:2] if isinstance(interactions, dict) else [],
-                "ai_recommendation": d.get("ai_recommendation", "Continue as prescribed. Consult provider for changes.")
+                "ai_recommendation": d.get("ai_recommendation", "Continue current regimen.")
             })
-        for s in (symptoms or ["general"])[:3]:
-            recommendations.append({
-                "medication_name": "Consult provider",
-                "dosage": "As prescribed",
-                "indication": s,
-                "score": 0.75,
-                "urgency": req.get("urgencyLevel", "ROUTINE"),
-                "contraindications": [],
-                "ai_recommendation": "Discuss with your healthcare provider before starting any new medication."
-            })
-        return recommendations if recommendations else [{"medication_name": "No specific recommendation", "ai_recommendation": "Consult your provider for personalized medication advice."}]
+        symptom_list = [str(s) for s in (symptoms or [])][:5]
+        if symptom_list:
+            ctx_keys = ("age", "patientAge", "sex", "gender", "weight", "pregnant", "allergies", "conditions", "medicalHistory", "currentMedications")
+            ctx = {k: req[k] for k in ctx_keys if req.get(k) not in (None, "", [], {})}
+            llm = await _llm_json(
+                "For each symptom below, recommend the best-fit OTC and prescription medication options "
+                "for this adult patient, with usual adult dose, frequency, and max per day, and the key "
+                "cautions given their medications, allergies and conditions. If a symptom matches a "
+                "red-flag pattern given the details, put the 911/ER line first in ai_recommendation.\n\n"
+                f"Symptoms: {json.dumps(symptom_list)}\nPatient details: {json.dumps(ctx, default=str)}\n\n"
+                'Return JSON: {"recommendations": [{"medication_name": "...", "dosage": "dose, frequency, max/day", '
+                '"indication": "symptom", "contraindications": ["..."], "ai_recommendation": "1-3 direct sentences '
+                'incl. what to do and when to see a clinician (specific threshold)"}]}',
+                max_tokens=1100,
+            )
+            for item in (llm or {}).get("recommendations", [])[:10]:
+                if not isinstance(item, dict):
+                    continue
+                recommendations.append({
+                    "medication_name": item.get("medication_name", ""),
+                    "dosage": item.get("dosage", ""),
+                    "indication": item.get("indication", ""),
+                    "score": 0.8,
+                    "urgency": req.get("urgencyLevel", "ROUTINE"),
+                    "contraindications": item.get("contraindications", []),
+                    "ai_recommendation": item.get("ai_recommendation", ""),
+                })
+            if not llm:
+                for s in symptom_list[:3]:
+                    recommendations.append({
+                        "medication_name": "",
+                        "dosage": "",
+                        "indication": s,
+                        "score": 0,
+                        "urgency": req.get("urgencyLevel", "ROUTINE"),
+                        "contraindications": [],
+                        "ai_recommendation": "Recommendations are unavailable right now; try again shortly.",
+                    })
+        return recommendations
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1557,28 +1635,47 @@ async def clinical_decision_support(request: Request, patient_data: str = Form(.
     try:
         syms = json.loads(symptoms) if isinstance(symptoms, str) else symptoms
         labs = json.loads(lab_results) if isinstance(lab_results, str) else lab_results
-        return {
-            "primary_diagnosis": "Consult provider for differential diagnosis",
-            "differential": ["Requires clinical evaluation"],
-            "recommendations": ["Complete physical exam", "Review lab results with provider"],
-            "confidence": 0.65,
-            "urgency": "routine"
-        }
+        pdata = json.loads(patient_data) if isinstance(patient_data, str) else patient_data
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
+    result = await _llm_json(
+        "Give clinical decision support for this case: the most likely diagnosis, a ranked differential, "
+        "the specific workup and treatment you would start (drugs with doses), and the urgency.\n\n"
+        f"Patient: {json.dumps(pdata, default=str)[:3000]}\nSymptoms: {json.dumps(syms, default=str)[:2000]}\n"
+        f"Labs: {json.dumps(labs, default=str)[:3000]}\n\n"
+        'Return JSON: {"primary_diagnosis": "...", "differential": ["ranked, with a few words of reasoning each"], '
+        '"recommendations": ["specific next steps, tests, drugs with doses"], "confidence": 0.0-1.0, '
+        '"urgency": "routine|urgent|emergency"}. If a red-flag pattern applies, urgency is "emergency" and '
+        'recommendations[0] is the one-line 911/ER instruction.',
+        max_tokens=1100,
+    )
+    if not result:
+        raise HTTPException(status_code=503, detail="AI assistant is unavailable right now.")
+    return result
 
 @app.post("/api/ai/comprehensive-diagnosis")
 async def comprehensive_diagnosis(request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
     _log_phi_access_sync(request, current_user, "analyze", "comprehensive_diagnosis", current_user.get("id", ""))
     pd = req.get("patientData", req)
-    symptoms = pd.get("symptoms", req.get("symptoms", ""))
-    return {
-        "diagnosis": {"primary": "Clinical evaluation required", "secondary": [], "confidence": 0.7, "urgency": "medium"},
-        "recommendations": ["Schedule appointment with provider", "Document symptoms", "Bring medication list"],
-        "riskFactors": [{"factor": "Symptoms reported", "risk": "low", "description": "Requires professional assessment"}],
-        "treatmentPlan": {"medications": [], "lifestyle": ["Monitor symptoms"], "monitoring": ["Follow up with provider"], "followUp": "2 weeks"}
-    }
-
+    symptoms = pd.get("symptoms", req.get("symptoms", "")) if isinstance(pd, dict) else ""
+    extra = _assistant_context(current_user, None)
+    result = await _llm_json(
+        "Assess this person's symptoms like a physician friend: the most likely diagnosis and alternatives, "
+        "what to do now, the medications (OTC or Rx with usual adult doses) and lifestyle steps, the tests to "
+        "ask for, and exactly when they should be seen.\n\n"
+        f"Reported details: {json.dumps(pd, default=str)[:4000]}\n"
+        + (f"Known context:\n{extra}\n" if extra else "")
+        + '\nReturn JSON: {"diagnosis": {"primary": "...", "secondary": ["..."], "confidence": 0.0-1.0, '
+        '"urgency": "low|medium|high"}, "recommendations": ["direct, specific actions"], '
+        '"riskFactors": [{"factor": "...", "risk": "low|medium|high", "description": "..."}], '
+        '"treatmentPlan": {"medications": ["drug, dose, frequency, max/day"], "lifestyle": ["..."], '
+        '"monitoring": ["tests to ask for / what to track, with thresholds"], "followUp": "who and when, with a concrete threshold"}}. '
+        'If a red-flag pattern applies, urgency is "high" and recommendations[0] is the one-line 911/ER instruction.',
+        max_tokens=1300,
+    )
+    if not result:
+        raise HTTPException(status_code=503, detail="AI assistant is unavailable right now.")
+    return result
 
 @app.post("/api/knowledge/ingest")
 @limiter.limit("20/minute")
@@ -1622,13 +1719,19 @@ async def query_medical_knowledge(
         raise HTTPException(status_code=400, detail="Question is required.")
 
     svc = _get_medical_knowledge_service()
-    response = svc.answer_with_citations(payload.question, top_k=payload.top_k)
+    context = _assistant_context(current_user, payload.context)
+    response = await run_in_threadpool(
+        svc.answer_with_citations,
+        payload.question,
+        payload.top_k,
+        context,
+        payload.history,
+    )
     return {
         "success": True,
         "question": payload.question,
         "answer": response["answer"],
         "citations": response["citations"],
-        "disclaimer": response["disclaimer"],
     }
 
 
