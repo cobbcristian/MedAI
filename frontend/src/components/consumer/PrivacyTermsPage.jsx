@@ -38,6 +38,13 @@ export const PrivacyNoticePage = () => (
       You can permanently delete your account and all associated HealthKit snapshots, lab summaries, push tokens, and messages directly inside the app under Account & Privacy → Delete Account, or under Security & Privacy on the web.
     </Typography>
 
+    <Typography variant="h5" sx={{ mt: 3, mb: 1 }}>
+      5. Contact Us
+    </Typography>
+    <Typography color="text.secondary" paragraph>
+      Questions about this notice or your data? Email us at{' '}
+      <a href="mailto:cobbcristian17@gmail.com">cobbcristian17@gmail.com</a> or visit our <a href="/support">Support page</a>.
+    </Typography>
     <Divider sx={{ my: 4 }} />
     <Alert severity="info">
       MedAI does not diagnose, treat, cure, or prevent any disease. In an emergency, call 911.
