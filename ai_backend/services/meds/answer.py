@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from . import marketplace, pricing, refdata, rxnorm
 from .fetch import UpstreamError
 
+DISPENSING_FEE_ESTIMATE = 10.0  # typical pharmacy dispensing fee added to NADAC for coinsurance estimates
 NO_DATA_KINDS = ("employer", "commercial", "tricare_va", "medicaid", "unknown", None, "")
 
 
@@ -123,11 +124,12 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
     else:
         generic_rows = []
     cash = _best_cash(cp_rows)
+    # Coinsurance applies to the pharmacy's negotiated price, which is roughly acquisition cost + a dispensing fee.
     drug_cost_basis = None
-    if is_brand:
-        drug_cost_basis = (nadac or {}).get("acquisition_cost")
-    else:
-        drug_cost_basis = (nadac or {}).get("acquisition_cost") or (cash or {}).get("drug_price")
+    if (nadac or {}).get("acquisition_cost") is not None:
+        drug_cost_basis = round(nadac["acquisition_cost"] + DISPENSING_FEE_ESTIMATE, 2)
+    elif not is_brand and cash and cash.get("price_with_dispensing_fee") is not None:
+        drug_cost_basis = cash["price_with_dispensing_fee"]
 
     est = refdata.estimate_patient_cost(cov.get("best"), drug_cost_basis)
     estimate_only = False

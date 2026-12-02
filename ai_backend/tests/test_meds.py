@@ -333,8 +333,8 @@ def test_answer_brand_on_partd_suggests_generic(env):
     a = client.post("/api/meds/answer", json={"drug": "Lipitor 20 mg", "plan_key": "partd:S4802-083-000"}, headers=h).json()
     best = a["coverage"]["best"]
     assert best["rxcui"] == "617318" and best["prior_authorization"] is True
-    # 40% coinsurance x NADAC brand cost (12.10 x 30)
-    assert a["estimated_copay"]["amount"] == round(0.40 * 12.10 * 30, 2)
+    # 40% coinsurance x (NADAC brand cost 12.10 x 30 + $10 dispensing fee)
+    assert a["estimated_copay"]["amount"] == round(0.40 * (12.10 * 30 + 10), 2)
     gen = [x for x in a["alternatives"] if x["type"] == "generic_equivalent"][0]
     assert gen["covered"] is True and gen["coverage"]["tier"] == 1
     # Cost Plus only sells the generic here: it must not be presented as the brand's cash price
