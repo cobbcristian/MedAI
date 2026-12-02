@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from contextlib import asynccontextmanager
 
 from copilot_router import router as copilot_router
+from meds_router import router as meds_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -208,6 +209,7 @@ app.add_middleware(
 )
 
 app.include_router(copilot_router)
+app.include_router(meds_router)
 
 # Security headers
 @app.middleware("http")
@@ -239,6 +241,14 @@ async def root():
 async def health_check():
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
 
+def _meds_ref_available() -> bool:
+    try:
+        from services.meds.refdata import available
+        return available()
+    except Exception:
+        return False
+
+
 @app.get("/health/ready")
 async def readiness_check():
     """Production readiness: reports configured features (no secrets)."""
@@ -262,6 +272,8 @@ async def readiness_check():
             "push_notifications": True,
             "healthkit_sync": True,
             "account_deletion": True,
+            "meds_reference_data": _meds_ref_available(),
+            "cms_marketplace_api": bool((os.environ.get("CMS_MARKETPLACE_API_KEY") or "").strip()),
         },
     }
 
@@ -555,6 +567,11 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     from consumer_store import delete_all_consumer_data
 
     consumer_counts = delete_all_consumer_data(uid)
+    try:
+        from services.meds.store import delete_all_for_user as delete_meds_data
+        consumer_counts.update(delete_meds_data(uid))
+    except Exception:
+        pass
     chat_deleted = delete_user_messages(uid)
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)
