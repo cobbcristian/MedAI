@@ -47,6 +47,8 @@ def test_health_ready():
     data = r.json()
     assert "features" in data
     assert "openai" in data["features"]
+    assert isinstance(data["features"]["openai"], bool)
+    assert data["features"].get("openai_model")
     assert data["features"].get("crm_leads") == "json_file"
 
 

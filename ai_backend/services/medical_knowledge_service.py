@@ -10,7 +10,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pdfplumber
-from openai import OpenAI
+from services.openai_client import (
+    get_openai_client,
+    get_openai_embedding_model,
+    get_openai_model,
+)
 
 
 def _safe_text(value: str) -> str:
@@ -59,8 +63,9 @@ class MedicalKnowledgeService:
         self._chunks_file = self._base_dir / "chunks.jsonl"
         self._chunks: List[KnowledgeChunk] = []
         self._index: Dict[str, KnowledgeChunk] = {}
-        self._openai_key = os.environ.get("OPENAI_API_KEY")
-        self._client = OpenAI(api_key=self._openai_key) if self._openai_key else None
+        self._client = get_openai_client()
+        self.model = get_openai_model()
+        self.embedding_model = get_openai_embedding_model()
         self._load_chunks()
 
     def _load_chunks(self) -> None:
@@ -156,7 +161,7 @@ class MedicalKnowledgeService:
             return None
         try:
             result = self._client.embeddings.create(
-                model="text-embedding-3-small",
+                model=self.embedding_model,
                 input=text,
             )
             return result.data[0].embedding
@@ -247,7 +252,7 @@ class MedicalKnowledgeService:
         if self._client:
             try:
                 completion = self._client.chat.completions.create(
-                    model="gpt-4o-mini",
+                    model=self.model,
                     messages=[
                         {
                             "role": "system",

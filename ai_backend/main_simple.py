@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 
 from copilot_router import router as copilot_router
 from services.medical_knowledge_service import MedicalKnowledgeService
+from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 
 load_dotenv()
 
@@ -242,7 +243,8 @@ async def readiness_check():
         "status": "healthy" if jwt_ok else "misconfigured",
         "environment": "development" if is_dev_environment() else "production",
         "features": {
-            "openai": bool(os.environ.get("OPENAI_API_KEY")),
+            "openai": is_openai_configured(),
+            "openai_model": get_openai_model(),
             "stripe": bool(os.environ.get("STRIPE_SECRET_KEY")),
             "database": bool(os.environ.get("DATABASE_URL")),
             "crm_leads": crm_storage_backend(),
@@ -950,8 +952,8 @@ async def _analyze_scan_with_openai(
     file_path: str, scan_type: Optional[str] = None, vision_mime: Optional[str] = None
 ) -> Dict[str, Any]:
     """Use OpenAI Vision API for real medical scan analysis."""
-    api_key = os.environ.get("OPENAI_API_KEY")
-    if not api_key:
+    client = get_openai_client()
+    if not client:
         raise HTTPException(
             status_code=503,
             detail="OPENAI_API_KEY not configured. Add it to your environment for AI scan analysis."
@@ -965,11 +967,9 @@ async def _analyze_scan_with_openai(
         else:
             lp = file_path.lower()
             mime = "image/png" if lp.endswith(".png") else "image/webp" if lp.endswith(".webp") else "image/jpeg"
-        from openai import OpenAI
-        client = OpenAI(api_key=api_key)
         scan_desc = f" ({scan_type})" if scan_type else ""
         response = client.chat.completions.create(
-            model="gpt-4o",
+            model=get_openai_model(),
             messages=[{
                 "role": "user",
                 "content": [

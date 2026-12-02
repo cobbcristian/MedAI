@@ -19,6 +19,7 @@ import torch.nn as nn
 from transformers import AutoTokenizer, AutoModel, pipeline
 import openai
 from openai import AsyncOpenAI
+from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
 import librosa
 import soundfile as sf
 from scipy import stats
@@ -68,7 +69,8 @@ class AdvancedAIFeaturesService:
     """
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        self.client = get_async_openai_client()
+        self.model = get_openai_model()
         self.model_version = "v2.0.0"
         
         # Initialize voice emotion detection
@@ -823,7 +825,7 @@ class AdvancedAIFeaturesService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
+                model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=50,
                 temperature=0.3
@@ -853,7 +855,7 @@ class AdvancedAIFeaturesService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
+                model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=500,
                 temperature=0.3
