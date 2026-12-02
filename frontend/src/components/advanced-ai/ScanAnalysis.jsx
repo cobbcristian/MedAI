@@ -94,6 +94,7 @@ import {
   Analytics,
   Psychology,
   Biotech,
+  MedicalServices,
   HealthAndSafety,
   MonitorHeart,
   Favorite,
@@ -103,6 +104,7 @@ import {
   StarHalf
 } from '@mui/icons-material';
 import aiService from '../../services/aiService';
+import { getApiErrorMessage } from '../../services/api';
 
 const ScanAnalysis = () => {
   const [selectedTab, setSelectedTab] = useState(0);
@@ -115,67 +117,27 @@ const ScanAnalysis = () => {
   const [scanType, setScanType] = useState('mri');
   const [patientId, setPatientId] = useState('');
   const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisError, setAnalysisError] = useState(null);
   const [confidence, setConfidence] = useState(85);
   const [zoom, setZoom] = useState(100);
   const [brightness, setBrightness] = useState(50);
   const [contrast, setContrast] = useState(50);
 
-  const [scans, setScans] = useState([
-    {
-      id: 1,
-      type: 'mri',
-      title: 'Brain MRI - Patient John Smith',
-      date: '2024-01-20',
-      patient: 'John Smith',
-      patientId: 'P001',
-      status: 'analyzed',
-      confidence: 92,
-      findings: [
-        { finding: 'Normal brain parenchyma', severity: 'normal', confidence: 95 },
-        { finding: 'No mass lesions detected', severity: 'normal', confidence: 98 },
-        { finding: 'Mild white matter changes', severity: 'mild', confidence: 87 }
-      ],
-      recommendations: [
-        'Follow-up in 6 months',
-        'Monitor for cognitive changes',
-        'Consider neuropsychological evaluation'
-      ],
-      imageUrl: 'https://via.placeholder.com/400x300/1976d2/ffffff?text=Brain+MRI',
-      fileSize: '45.2 MB',
-      uploadDate: '2024-01-20T10:30:00Z'
-    },
-    {
-      id: 2,
-      type: 'ct',
-      title: 'Chest CT - Patient Sarah Johnson',
-      date: '2024-01-18',
-      patient: 'Sarah Johnson',
-      patientId: 'P002',
-      status: 'pending',
-      confidence: 78,
-      findings: [
-        { finding: 'Pulmonary nodule detected', severity: 'moderate', confidence: 82 },
-        { finding: 'No mediastinal lymphadenopathy', severity: 'normal', confidence: 91 },
-        { finding: 'Mild pleural effusion', severity: 'mild', confidence: 76 }
-      ],
-      recommendations: [
-        'Biopsy recommended',
-        'Follow-up CT in 3 months',
-        'Pulmonary consultation'
-      ],
-      imageUrl: 'https://via.placeholder.com/400x300/ff9800/ffffff?text=Chest+CT',
-      fileSize: '38.7 MB',
-      uploadDate: '2024-01-18T14:15:00Z'
-    }
-  ]);
+  const [scans, setScans] = useState([]);
 
   const scanTypes = [
     { value: 'mri', label: 'MRI', icon: <Image /> },
-    { value: 'ct', label: 'CT Scan', icon: <CameraAlt /> },
-    { value: 'xray', label: 'X-Ray', icon: <CameraEnhance /> },
-    { value: 'ultrasound', label: 'Ultrasound', icon: <CameraFront /> },
-    { value: 'pet', label: 'PET Scan', icon: <Science /> },
-    { value: 'spect', label: 'SPECT Scan', icon: <Biotech /> }
+    { value: 'whole_body_mri', label: 'Whole-body MRI (screening)', icon: <Image /> },
+    { value: 'ct', label: 'CT / CT angiography', icon: <CameraAlt /> },
+    { value: 'xray', label: 'X-Ray / DXA / bone', icon: <CameraEnhance /> },
+    { value: 'ultrasound', label: 'Ultrasound / echo', icon: <CameraFront /> },
+    { value: 'mammography', label: 'Mammography / tomo', icon: <CameraRear /> },
+    { value: 'pet', label: 'PET / PET-CT', icon: <Science /> },
+    { value: 'spect', label: 'Nuclear medicine (SPECT)', icon: <Biotech /> },
+    { value: 'fluoroscopy', label: 'Fluoroscopy / cath lab', icon: <MonitorHeart /> },
+    { value: 'pathology', label: 'Digital pathology / slide photo', icon: <Biotech /> },
+    { value: 'oct_retina', label: 'OCT / retina imaging', icon: <CameraEnhance /> },
+    { value: 'other', label: 'Other / report screenshot', icon: <MedicalServices /> },
   ];
 
   const getStatusColor = (status) => {
@@ -200,13 +162,30 @@ const ScanAnalysis = () => {
 
   const getTypeIcon = (type) => {
     switch (type) {
-      case 'mri': return <Image />;
-      case 'ct': return <CameraAlt />;
-      case 'xray': return <CameraEnhance />;
-      case 'ultrasound': return <CameraFront />;
-      case 'pet': return <Science />;
-      case 'spect': return <Biotech />;
-      default: return <Image />;
+      case 'mri':
+      case 'whole_body_mri':
+        return <Image />;
+      case 'ct':
+        return <CameraAlt />;
+      case 'xray':
+        return <CameraEnhance />;
+      case 'ultrasound':
+        return <CameraFront />;
+      case 'mammography':
+        return <CameraRear />;
+      case 'pet':
+        return <Science />;
+      case 'spect':
+      case 'pathology':
+        return <Biotech />;
+      case 'fluoroscopy':
+        return <MonitorHeart />;
+      case 'oct_retina':
+        return <CameraEnhance />;
+      case 'other':
+        return <MedicalServices />;
+      default:
+        return <Image />;
     }
   };
 
@@ -232,26 +211,24 @@ const ScanAnalysis = () => {
 
     setUploading(true);
     try {
-      // Simulate upload
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
       const newScan = {
-        id: scans.length + 1,
+        id: `scan-${Date.now()}`,
         type: scanType,
-        title: `${scanType.toUpperCase()} - Patient ${patientId}`,
+        title: `${scanType.toUpperCase()}${patientId ? ` — ${patientId}` : ''}`,
         date: new Date().toISOString().split('T')[0],
-        patient: `Patient ${patientId}`,
-        patientId: patientId,
+        patient: patientId || 'Unknown',
+        patientId: patientId || '',
         status: 'pending',
         confidence: 0,
         findings: [],
         recommendations: [],
         imageUrl: URL.createObjectURL(scanFile),
         fileSize: `${(scanFile.size / (1024 * 1024)).toFixed(1)} MB`,
-        uploadDate: new Date().toISOString()
+        uploadDate: new Date().toISOString(),
+        sourceFile: scanFile,
       };
 
-      setScans([newScan, ...scans]);
+      setScans((prev) => [newScan, ...prev]);
       setUploadDialog(false);
       setScanFile(null);
       setPatientId('');
@@ -263,54 +240,46 @@ const ScanAnalysis = () => {
   };
 
   const handleAnalyze = async (scan) => {
+    const file = scan.sourceFile;
+    if (!file || !file.size) {
+      setAnalysisError('This scan has no image file. Upload again and run analysis.');
+      setSelectedScan(scan);
+      setAnalysisDialog(true);
+      setAnalysisResult(null);
+      return;
+    }
+
     setAnalyzing(true);
     setSelectedScan(scan);
     setAnalysisDialog(true);
+    setAnalysisError(null);
 
     try {
-      // Use the AI service to analyze the scan
-      const result = await aiService.analyzeMedicalScan(
-        scanFile || new File([], 'scan.dcm'),
-        scan.patientId,
-        scan.type
-      );
+      const result = await aiService.analyzeMedicalScan(file, scan.patientId, scan.type);
 
       setAnalysisResult(result);
-      
-      // Update scan with analysis results
-      const updatedScans = scans.map(s => 
-        s.id === scan.id 
-          ? { 
-              ...s, 
-              status: 'analyzed', 
-              confidence: result.analysis?.confidence || 85,
-              findings: result.analysis?.findings || [],
-              recommendations: result.analysis?.recommendations || []
-            }
-          : s
-      );
-      setScans(updatedScans);
 
+      const rawConf = result.analysis?.confidence;
+      const pct =
+        typeof rawConf === 'number' ? Math.round(rawConf <= 1 ? rawConf * 100 : rawConf) : 85;
+
+      setScans((prev) =>
+        prev.map((s) =>
+          s.id === scan.id
+            ? {
+                ...s,
+                status: 'analyzed',
+                confidence: pct,
+                findings: result.analysis?.findings || [],
+                recommendations: result.analysis?.recommendations || [],
+              }
+            : s
+        )
+      );
     } catch (error) {
       console.error('Analysis failed:', error);
-      // Fallback to mock data
-      const mockResult = {
-        success: true,
-        analysis: {
-          confidence: 87,
-          findings: [
-            { finding: 'Normal anatomical structures', severity: 'normal', confidence: 92 },
-            { finding: 'No significant abnormalities detected', severity: 'normal', confidence: 89 },
-            { finding: 'Minor artifacts present', severity: 'mild', confidence: 78 }
-          ],
-          recommendations: [
-            'Routine follow-up recommended',
-            'Monitor for any new symptoms',
-            'Consider repeat imaging if clinically indicated'
-          ]
-        }
-      };
-      setAnalysisResult(mockResult);
+      setAnalysisResult(null);
+      setAnalysisError(getApiErrorMessage(error));
     } finally {
       setAnalyzing(false);
     }
@@ -337,6 +306,12 @@ const ScanAnalysis = () => {
           Upload Scan
         </Button>
       </Box>
+
+      <Alert severity="info" sx={{ mb: 2 }}>
+        Uploads accepted: <strong>PNG, JPEG, WebP, GIF, TIFF, BMP, DICOM (.dcm)</strong> (first frame for multi-slice).
+        HEIC: export to JPEG first. Pick the modality that best matches the study — analysis is assistive and must be
+        reviewed by a qualified clinician or radiologist.
+      </Alert>
 
       {/* Quick Stats */}
       <Grid container spacing={3} sx={{ mb: 3 }}>
@@ -585,10 +560,10 @@ const ScanAnalysis = () => {
 
               <Box sx={{ mb: 2 }}>
                 <Typography variant="body2" color="text.secondary" gutterBottom>
-                  Supported Formats: DICOM, PNG, JPG, JPEG
+                  Supported formats: DICOM (.dcm), PNG, JPEG, WebP, GIF, TIFF, BMP
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  Maximum file size: 100 MB
+                  Large studies: server uses first DICOM frame / first GIF frame. Max practical size ~100 MB.
                 </Typography>
               </Box>
             </Grid>
@@ -613,7 +588,7 @@ const ScanAnalysis = () => {
                 <input
                   id="scan-file-input"
                   type="file"
-                  accept=".dcm,.png,.jpg,.jpeg"
+                  accept=".dcm,.png,.jpg,.jpeg,.jpe,.webp,.gif,.tif,.tiff,.bmp,application/dicom"
                   onChange={handleFileUpload}
                   style={{ display: 'none' }}
                 />
@@ -661,7 +636,7 @@ const ScanAnalysis = () => {
       </Dialog>
 
       {/* Analysis Dialog */}
-      <Dialog open={analysisDialog} onClose={() => setAnalysisDialog(false)} maxWidth="lg" fullWidth>
+      <Dialog open={analysisDialog} onClose={() => { setAnalysisDialog(false); setAnalysisError(null); }} maxWidth="lg" fullWidth>
         {selectedScan && (
           <>
             <DialogTitle>
@@ -733,6 +708,12 @@ const ScanAnalysis = () => {
                         Analyzing scan with AI...
                       </Typography>
                     </Box>
+                  )}
+
+                  {analysisError && !analyzing && (
+                    <Alert severity="error" sx={{ mb: 2 }}>
+                      {analysisError}
+                    </Alert>
                   )}
 
                   {analysisResult && (

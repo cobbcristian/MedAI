@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import api from '../../services/api';
 import {
   Box,
   Card,
@@ -158,23 +159,10 @@ const MedicationRecommendation = ({ patientId, doctorId, appointmentId, onPrescr
         urgencyLevel
       };
 
-      const response = await fetch('/api/medications/recommendations', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(request),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setRecommendations(data);
-      } else {
-        setError('Failed to get recommendations');
-      }
+      const { data } = await api.post('/api/medications/recommendations', request);
+      setRecommendations(data);
     } catch (err) {
-      setError('Failed to get recommendations');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Medication recommendations not available');
     } finally {
       setLoading(false);
     }
@@ -185,32 +173,19 @@ const MedicationRecommendation = ({ patientId, doctorId, appointmentId, onPrescr
 
     setLoading(true);
     try {
-      const response = await fetch('/api/medications/recommendations/prescription', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          recommendation: selectedRecommendation,
-          patientId,
-          doctorId,
-          appointmentId
-        }),
+      const { data: prescription } = await api.post('/api/medications/recommendations/prescription', {
+        recommendation: selectedRecommendation,
+        patientId,
+        doctorId,
+        appointmentId
       });
-
-      if (response.ok) {
-        const prescription = await response.json();
-        setPrescriptionDialogOpen(false);
-        setSelectedRecommendation(null);
-        if (onPrescriptionCreated) {
-          onPrescriptionCreated(prescription);
-        }
-      } else {
-        setError('Failed to create prescription');
+      setPrescriptionDialogOpen(false);
+      setSelectedRecommendation(null);
+      if (onPrescriptionCreated) {
+        onPrescriptionCreated(prescription);
       }
     } catch (err) {
-      setError('Failed to create prescription');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Medication recommendations not available');
     } finally {
       setLoading(false);
     }

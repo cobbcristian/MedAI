@@ -255,12 +255,17 @@ class BloodworkAnalysisService:
         
         try:
             # Parse file based on extension
-            if file_path.lower().endswith('.pdf'):
+            lp = file_path.lower()
+            if lp.endswith('.pdf'):
                 lab_values = await self._parse_pdf(file_path)
-            elif file_path.lower().endswith('.csv'):
+            elif lp.endswith('.csv'):
                 lab_values = await self._parse_csv(file_path)
+            elif lp.endswith('.tsv'):
+                lab_values = await self._parse_tsv(file_path)
+            elif lp.endswith(('.xlsx', '.xls')):
+                lab_values = await self._parse_excel(file_path)
             else:
-                raise ValueError("Unsupported file format. Only PDF and CSV are supported.")
+                raise ValueError("Unsupported file format. Use PDF, CSV, TSV, XLS, or XLSX.")
             
             # Analyze lab values
             abnormalities = self._identify_abnormalities(lab_values)
@@ -317,7 +322,162 @@ class BloodworkAnalysisService:
         except Exception as e:
             logger.error(f"Error in enhanced bloodwork analysis: {e}")
             raise
-    
+
+    async def _parse_pdf(self, file_path: str) -> List[LabValue]:
+        """Extract lab values from PDF using pdfplumber."""
+        lab_values = []
+        try:
+            with pdfplumber.open(file_path) as pdf:
+                for page in pdf.pages:
+                    text = page.extract_text()
+                    if text:
+                        for line in text.split("\n"):
+                            line = line.strip()
+                            if not line or len(line) < 5:
+                                continue
+                            for name, info in self.reference_ranges.items():
+                                if name.lower() in line.lower():
+                                    match = re.search(r"([\d.]+)", line)
+                                    if match:
+                                        val = float(match.group(1))
+                                        ref = info["normal_range"]
+                                        status = "normal"
+                                        if val < ref[0]:
+                                            status = "low" if val >= info.get("critical_low", ref[0] - 1) else "critical"
+                                        elif val > ref[1]:
+                                            status = "high" if val <= info.get("critical_high", ref[1] + 1) else "critical"
+                                        lab_values.append(LabValue(
+                                            name=name, value=val, unit=info["unit"],
+                                            reference_range=f"{ref[0]}-{ref[1]}", status=status
+                                        ))
+                                    break
+            if not lab_values:
+                with pdfplumber.open(file_path) as pdf:
+                    tables = pdf.pages[0].extract_tables() if pdf.pages else []
+                    for table in (tables or []):
+                        for row in table:
+                            if len(row) >= 2:
+                                for name, info in self.reference_ranges.items():
+                                    if name.lower() in str(row[0]).lower():
+                                        try:
+                                            val = float(re.sub(r"[^\d.]", "", str(row[1])))
+                                            ref = info["normal_range"]
+                                            status = "normal" if ref[0] <= val <= ref[1] else ("low" if val < ref[0] else "high")
+                                            lab_values.append(LabValue(name=name, value=val, unit=info["unit"],
+                                                reference_range=f"{ref[0]}-{ref[1]}", status=status))
+                                        except (ValueError, TypeError):
+                                            pass
+                                        break
+        except Exception as e:
+            logger.warning(f"PDF parse: {e}")
+        if not lab_values:
+            raise ValueError("Could not extract lab values from PDF.")
+        return lab_values
+
+    async def _parse_csv(self, file_path: str) -> List[LabValue]:
+        """Extract lab values from CSV."""
+        return await self._parse_table_file(file_path, sep=",")
+
+    async def _parse_tsv(self, file_path: str) -> List[LabValue]:
+        """Extract lab values from tab-separated exports."""
+        return await self._parse_table_file(file_path, sep="\t")
+
+    async def _parse_excel(self, file_path: str) -> List[LabValue]:
+        """Extract lab values from Excel (first sheet)."""
+        lp = file_path.lower()
+        engine = "openpyxl" if lp.endswith(".xlsx") else ("xlrd" if lp.endswith(".xls") else None)
+        try:
+            df = pd.read_excel(file_path, sheet_name=0, engine=engine)
+        except Exception:
+            df = pd.read_excel(file_path, sheet_name=0, header=None, engine=engine)
+        return self._lab_values_from_dataframe(df)
+
+    async def _parse_table_file(self, file_path: str, sep: str) -> List[LabValue]:
+        df = pd.read_csv(file_path, sep=sep)
+        return self._lab_values_from_dataframe(df)
+
+    def _lab_values_from_dataframe(self, df) -> List[LabValue]:
+        lab_values: List[LabValue] = []
+        if df is None or df.empty:
+            raise ValueError("Empty table.")
+        df = df.copy()
+        df.columns = [str(c).strip() for c in df.columns]
+        unnamed = all(str(c).lower().startswith("unnamed") for c in df.columns)
+        if unnamed or len(df.columns) < 2:
+            if df.shape[1] < 2:
+                raise ValueError("Table must have at least two columns (test name and value).")
+            name_col, value_col = df.columns[0], df.columns[1]
+        else:
+            name_col = next(
+                (c for c in df.columns if "name" in c.lower() or "test" in c.lower() or "analyte" in c.lower()),
+                df.columns[0],
+            )
+            value_col = next(
+                (
+                    c
+                    for c in df.columns
+                    if "value" in c.lower() or "result" in c.lower() or "level" in c.lower()
+                ),
+                df.columns[1] if len(df.columns) > 1 else df.columns[0],
+            )
+        for _, row in df.iterrows():
+            try:
+                name = str(row.get(name_col, "")).strip()
+                if not name or name.lower() in ("nan", "none", "test", "analyte"):
+                    continue
+                raw_val = row.get(value_col, "")
+                val = float(re.sub(r"[^\d.\-]", "", str(raw_val).split()[0])) if str(raw_val).strip() else None
+                if val is None:
+                    continue
+                for ref_name, info in self.reference_ranges.items():
+                    if ref_name.lower() in name.lower():
+                        ref = info["normal_range"]
+                        status = "normal" if ref[0] <= val <= ref[1] else ("low" if val < ref[0] else "high")
+                        lab_values.append(
+                            LabValue(
+                                name=ref_name,
+                                value=val,
+                                unit=info["unit"],
+                                reference_range=f"{ref[0]}-{ref[1]}",
+                                status=status,
+                            )
+                        )
+                        break
+            except (ValueError, TypeError, IndexError):
+                continue
+        if not lab_values:
+            raise ValueError("Could not parse lab table — check columns or export format.")
+        return lab_values
+
+    def _identify_abnormalities(self, lab_values: List[LabValue]) -> List[str]:
+        return [f"{lv.name}: {lv.status} ({lv.value} {lv.unit})" for lv in lab_values if lv.status != "normal"]
+
+    def _generate_recommendations(self, lab_values: List[LabValue], abnormalities: List[str]) -> List[str]:
+        recs = []
+        for lv in lab_values:
+            if lv.status == "critical":
+                recs.append(f"Urgent: {lv.name} is critical.")
+            elif lv.status in ["high", "low"]:
+                recs.append(f"Follow up on {lv.name}.")
+        return recs if recs else ["All values within normal range."]
+
+    def _determine_urgency(self, lab_values: List[LabValue], abnormalities: List[str]) -> str:
+        if any(lv.status == "critical" for lv in lab_values):
+            return "critical"
+        if any(lv.status in ["high", "low"] for lv in lab_values):
+            return "medium"
+        return "low"
+
+    def _suggest_additional_tests(self, lab_values: List[LabValue], abnormalities: List[str]) -> List[str]:
+        suggestions = []
+        if any(lv.name == "Glucose" and lv.status != "normal" for lv in lab_values):
+            suggestions.extend(["HbA1c", "Fasting glucose"])
+        if any(lv.name == "Creatinine" and lv.status != "normal" for lv in lab_values):
+            suggestions.extend(["BUN", "eGFR"])
+        if any(lv.name == "Hemoglobin" and lv.status == "low" for lv in lab_values):
+            suggestions.extend(["Iron studies", "B12"])
+        return suggestions if suggestions else ["Routine follow-up as indicated"]
+
     def _assess_cancer_risk(self, lab_values: List[LabValue], age: int, gender: str) -> CancerRisk:
         """Assess cancer risk based on lab values and patient factors"""
         risk_factors = []

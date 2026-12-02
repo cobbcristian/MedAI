@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
+import { getApiErrorMessage } from '../../services/api';
 import {
   Container,
   Typography,
@@ -326,92 +328,42 @@ import {
 } from '@mui/icons-material';
 
 const PatientPortal = () => {
+  const { login, user: authUser, isAuthenticated } = useAuth();
   const [selectedTab, setSelectedTab] = useState(0);
   const [loginDialog, setLoginDialog] = useState(false);
   const [adviceDialog, setAdviceDialog] = useState(false);
   const [symptomDialog, setSymptomDialog] = useState(false);
   const [contactDialog, setContactDialog] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [portalError, setPortalError] = useState('');
 
-  const [user, setUser] = useState({
-    name: 'John Smith',
-    email: 'john.smith@email.com',
-    phone: '+1 (555) 123-4567',
-    dateOfBirth: '1985-03-15',
-    insurance: 'Blue Cross Blue Shield',
-    primaryDoctor: 'Dr. Sarah Johnson'
-  });
+  const profile = {
+    name: authUser?.name || authUser?.email || 'Patient',
+    email: authUser?.email || '',
+    phone: authUser?.phone || '—',
+    dateOfBirth: authUser?.dateOfBirth || '—',
+    insurance: authUser?.insurance || '—',
+    primaryDoctor: authUser?.primaryDoctor || '—',
+  };
 
-  const [medicalQuestions, setMedicalQuestions] = useState([
-    {
-      id: 1,
-      question: 'What are the side effects of my blood pressure medication?',
-      category: 'medication',
-      status: 'answered',
-      answer: 'Common side effects include dizziness, fatigue, and dry cough. Contact your doctor if you experience severe symptoms.',
-      doctor: 'Dr. Sarah Johnson',
-      date: '2024-01-15'
-    },
-    {
-      id: 2,
-      question: 'When should I schedule my next checkup?',
-      category: 'appointment',
-      status: 'pending',
-      answer: '',
-      doctor: '',
-      date: '2024-01-18'
-    }
-  ]);
+  const [medicalQuestions, setMedicalQuestions] = useState([]);
 
-  const [symptoms, setSymptoms] = useState([
-    {
-      id: 1,
-      symptoms: 'Headache, fatigue, mild fever',
-      severity: 'mild',
-      status: 'reviewed',
-      diagnosis: 'Common cold',
-      recommendations: 'Rest, fluids, over-the-counter pain relievers',
-      date: '2024-01-10'
-    }
-  ]);
+  const [symptoms, setSymptoms] = useState([]);
 
-  const [doctors, setDoctors] = useState([
-    {
-      id: 1,
-      name: 'Dr. Sarah Johnson',
-      specialty: 'Cardiology',
-      available: true,
-      rating: 4.8,
-      nextAvailable: '2024-01-25 14:00'
-    },
-    {
-      id: 2,
-      name: 'Dr. Michael Chen',
-      specialty: 'Primary Care',
-      available: true,
-      rating: 4.9,
-      nextAvailable: '2024-01-22 10:30'
-    },
-    {
-      id: 3,
-      name: 'Dr. Emily Davis',
-      specialty: 'Emergency Medicine',
-      available: false,
-      rating: 4.7,
-      nextAvailable: '2024-01-26 09:00'
-    }
-  ]);
+  const [doctors] = useState([]);
 
-  const handleLogin = async (credentials) => {
+  const handleLogin = async () => {
     setLoading(true);
+    setPortalError('');
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      setIsLoggedIn(true);
-      setLoginDialog(false);
+      const result = await login({ email: loginEmail.trim(), password: loginPassword });
+      if (!result.success) {
+        setPortalError(result.error || 'Login failed');
+      }
     } catch (error) {
-      console.error('Login failed:', error);
+      setPortalError(getApiErrorMessage(error));
     } finally {
       setLoading(false);
     }
@@ -420,17 +372,14 @@ const PatientPortal = () => {
   const handleSubmitQuestion = async (questionData) => {
     setLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1500));
-      
       const newQuestion = {
-        id: medicalQuestions.length + 1,
+        id: `q-${Date.now()}`,
         ...questionData,
         status: 'pending',
-        date: new Date().toISOString().split('T')[0]
+        date: new Date().toISOString().split('T')[0],
       };
-      
-      setMedicalQuestions([newQuestion, ...medicalQuestions]);
+
+      setMedicalQuestions((prev) => [newQuestion, ...prev]);
       setAdviceDialog(false);
     } catch (error) {
       console.error('Question submission failed:', error);
@@ -442,17 +391,14 @@ const PatientPortal = () => {
   const handleSubmitSymptoms = async (symptomData) => {
     setLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
       const newSymptom = {
-        id: symptoms.length + 1,
+        id: `s-${Date.now()}`,
         ...symptomData,
         status: 'pending',
-        date: new Date().toISOString().split('T')[0]
+        date: new Date().toISOString().split('T')[0],
       };
-      
-      setSymptoms([newSymptom, ...symptoms]);
+
+      setSymptoms((prev) => [newSymptom, ...prev]);
       setSymptomDialog(false);
     } catch (error) {
       console.error('Symptom submission failed:', error);
@@ -461,11 +407,9 @@ const PatientPortal = () => {
     }
   };
 
-  const handleContactDoctor = async (contactData) => {
+  const handleContactDoctor = async () => {
     setLoading(true);
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000));
       setContactDialog(false);
     } catch (error) {
       console.error('Contact request failed:', error);
@@ -498,7 +442,7 @@ const PatientPortal = () => {
     }
   };
 
-  if (!isLoggedIn) {
+  if (!isAuthenticated) {
     return (
       <Container maxWidth="md">
         <Box sx={{ mt: 8, textAlign: 'center' }}>
@@ -515,26 +459,36 @@ const PatientPortal = () => {
                 Welcome Back
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                Log in to access your patient portal
+                Log in with the same account you use for MedAI (e.g. patient@medai.com / demo123 if seeded).
               </Typography>
+
+              {portalError && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {portalError}
+                </Alert>
+              )}
               
               <TextField
                 fullWidth
                 label="Email"
                 type="email"
                 sx={{ mb: 2 }}
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
               />
               <TextField
                 fullWidth
                 label="Password"
                 type="password"
                 sx={{ mb: 3 }}
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
               />
               
               <Button
                 variant="contained"
                 fullWidth
-                onClick={() => handleLogin({ email: 'demo@email.com', password: 'demo' })}
+                onClick={() => handleLogin()}
                 disabled={loading}
               >
                 {loading ? 'Logging in...' : 'Log In'}
@@ -544,9 +498,12 @@ const PatientPortal = () => {
                 variant="text"
                 fullWidth
                 sx={{ mt: 1 }}
-                onClick={() => setIsLoggedIn(true)}
+                onClick={() => {
+                  setLoginEmail('patient@medai.com');
+                  setLoginPassword('demo123');
+                }}
               >
-                Demo Login
+                Fill demo credentials
               </Button>
             </CardContent>
           </Card>
@@ -562,7 +519,7 @@ const PatientPortal = () => {
           Patient Portal
         </Typography>
         <Typography variant="body1" color="text.secondary">
-          Welcome back, {user.name}. How can we help you today?
+          Welcome back, {profile.name}. How can we help you today?
         </Typography>
       </Box>
 
@@ -652,6 +609,11 @@ const PatientPortal = () => {
               </Button>
             </Box>
           </Grid>
+          {medicalQuestions.length === 0 && (
+            <Grid item xs={12}>
+              <Alert severity="info">No questions yet. Submit one for your care team (routing to clinicians when connected).</Alert>
+            </Grid>
+          )}
           {medicalQuestions.map((question) => (
             <Grid item xs={12} key={question.id}>
               <Card>
@@ -703,6 +665,11 @@ const PatientPortal = () => {
               </Button>
             </Box>
           </Grid>
+          {symptoms.length === 0 && (
+            <Grid item xs={12}>
+              <Alert severity="info">No symptom submissions yet.</Alert>
+            </Grid>
+          )}
           {symptoms.map((symptom) => (
             <Grid item xs={12} key={symptom.id}>
               <Card>
@@ -745,6 +712,13 @@ const PatientPortal = () => {
 
       {selectedTab === 2 && (
         <Grid container spacing={3}>
+          {doctors.length === 0 && (
+            <Grid item xs={12}>
+              <Alert severity="info">
+                No providers are linked to this demo portal yet. Use Video Calls or Appointments after your clinic connects directory sync.
+              </Alert>
+            </Grid>
+          )}
           {doctors.map((doctor) => (
             <Grid item xs={12} sm={6} md={4} key={doctor.id}>
               <Card>
@@ -820,7 +794,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Name" 
-                      secondary={user.name} 
+                      secondary={profile.name} 
                     />
                   </ListItem>
                   <ListItem>
@@ -829,7 +803,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Email" 
-                      secondary={user.email} 
+                      secondary={profile.email} 
                     />
                   </ListItem>
                   <ListItem>
@@ -838,7 +812,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Phone" 
-                      secondary={user.phone} 
+                      secondary={profile.phone} 
                     />
                   </ListItem>
                   <ListItem>
@@ -847,7 +821,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Date of Birth" 
-                      secondary={user.dateOfBirth} 
+                      secondary={profile.dateOfBirth} 
                     />
                   </ListItem>
                 </List>
@@ -868,7 +842,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Insurance" 
-                      secondary={user.insurance} 
+                      secondary={profile.insurance} 
                     />
                   </ListItem>
                   <ListItem>
@@ -877,7 +851,7 @@ const PatientPortal = () => {
                     </ListItemIcon>
                     <ListItemText 
                       primary="Primary Doctor" 
-                      secondary={user.primaryDoctor} 
+                      secondary={profile.primaryDoctor} 
                     />
                   </ListItem>
                 </List>

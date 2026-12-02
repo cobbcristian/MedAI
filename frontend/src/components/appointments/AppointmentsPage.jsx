@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Container,
   Typography,
@@ -62,54 +62,9 @@ import {
 import api from '../../services/api';
 
 const AppointmentsPage = () => {
-  const [appointments, setAppointments] = useState([
-    {
-      id: 1,
-      type: 'consultation',
-      title: 'Follow-up Consultation',
-      date: '2024-01-20',
-      time: '14:00',
-      duration: 30,
-      doctor: 'Dr. Sarah Johnson',
-      specialty: 'Cardiology',
-      status: 'confirmed',
-      patient: 'John Smith',
-      notes: 'Review blood pressure medication',
-      location: 'Virtual',
-      meetingLink: 'https://meet.google.com/abc-defg-hij',
-      cost: 150
-    },
-    {
-      id: 2,
-      type: 'checkup',
-      title: 'Annual Physical',
-      date: '2024-01-25',
-      time: '10:30',
-      duration: 60,
-      doctor: 'Dr. Michael Chen',
-      specialty: 'Primary Care',
-      status: 'scheduled',
-      patient: 'John Smith',
-      notes: 'Complete annual physical examination',
-      location: 'In-Person',
-      cost: 200
-    },
-    {
-      id: 3,
-      type: 'emergency',
-      title: 'Emergency Consultation',
-      date: '2024-01-18',
-      time: '09:00',
-      duration: 45,
-      doctor: 'Dr. Emily Davis',
-      specialty: 'Emergency Medicine',
-      status: 'completed',
-      patient: 'John Smith',
-      notes: 'Chest pain evaluation',
-      location: 'Virtual',
-      cost: 300
-    }
-  ]);
+  const [appointments, setAppointments] = useState([]);
+  const [appointmentsLoading, setAppointmentsLoading] = useState(true);
+  const [appointmentsError, setAppointmentsError] = useState(null);
 
   const [selectedTab, setSelectedTab] = useState(0);
   const [bookingDialog, setBookingDialog] = useState(false);
@@ -139,6 +94,30 @@ const AppointmentsPage = () => {
     '09:00', '09:30', '10:00', '10:30', '11:00', '11:30',
     '14:00', '14:30', '15:00', '15:30', '16:00', '16:30'
   ];
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setAppointmentsLoading(true);
+        setAppointmentsError(null);
+        const { data } = await api.get('/api/appointments/upcoming');
+        if (!cancelled) {
+          setAppointments(Array.isArray(data.appointments) ? data.appointments : []);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setAppointmentsError(e.response?.data?.detail || e.message || 'Failed to load appointments');
+          setAppointments([]);
+        }
+      } finally {
+        if (!cancelled) setAppointmentsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const getStatusColor = (status) => {
     switch (status) {
@@ -178,17 +157,11 @@ const AppointmentsPage = () => {
     setBooking(true);
 
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
-      const newAppointment = {
-        id: appointments.length + 1,
-        ...appointmentData,
-        status: 'scheduled',
-        patient: 'John Smith'
-      };
-
-      setAppointments([newAppointment, ...appointments]);
+      const { data } = await api.post('/api/appointments', appointmentData);
+      const apt = data.appointment;
+      if (apt) {
+        setAppointments((prev) => [apt, ...prev]);
+      }
       setBookingDialog(false);
     } catch (error) {
       console.error('Booking failed:', error);
@@ -241,6 +214,13 @@ const AppointmentsPage = () => {
           Book Appointment
         </Button>
       </Box>
+
+      {appointmentsLoading && <LinearProgress sx={{ mb: 2 }} />}
+      {appointmentsError && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {appointmentsError}
+        </Alert>
+      )}
 
       {/* Quick Stats */}
       <Grid container spacing={3} sx={{ mb: 3 }}>

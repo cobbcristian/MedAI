@@ -1,8 +1,8 @@
 {
   "name": "medai-healthcare-platform",
   "version": "2.0.0",
-  "description": "MedAI - AI-Powered Healthcare Platform with Advanced Medical Records, Symptom Analysis, and Telemedicine Features",
-
+  "description": "MedAI — consumer preventive health platform: bloodwork, imaging, personalized treatments, and AI insights",
+  "homepage": ".",
   "private": true,
   "dependencies": {
     "@emotion/react": "^11.11.1",
@@ -40,20 +40,24 @@
     "react-virtualized": "^9.22.5",
     "react-webcam": "^7.1.1",
     "react-window": "^1.8.8",
-    "simple-peer": "^9.11.1",
-    "webrtc-adapter": "^8.2.3",
     "react-window-infinite-loader": "^1.0.7",
     "recharts": "^2.8.0",
+    "simple-peer": "^9.11.1",
     "socket.io-client": "^4.7.2",
     "use-debounce": "^9.0.4",
     "web-vitals": "^2.1.4",
-    "zustand": "^4.4.1"
+    "webrtc-adapter": "^8.2.3",
+    "zustand": "^4.4.1",
+    "@stripe/react-stripe-js": "^2.4.0",
+    "@stripe/stripe-js": "^2.2.0"
   },
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
-    "eject": "react-scripts eject"
+    "eject": "react-scripts eject",
+    "predeploy": "npm run build",
+    "deploy": "gh-pages -d build"
   },
   "eslintConfig": {
     "extends": [
@@ -73,5 +77,8 @@
       "last 1 safari version"
     ]
   },
-  "proxy": "http://localhost:8080"
+  "proxy": "http://localhost:8080",
+  "devDependencies": {
+    "gh-pages": "^6.3.0"
+  }
 }

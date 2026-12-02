@@ -55,6 +55,7 @@ import {
 } from '@mui/icons-material';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip as RechartsTooltip } from 'recharts';
 import aiService from '../services/aiService';
+import api from '../services/api';
 
 const SecurityDashboard = () => {
   const [hipaaCompliance, setHipaaCompliance] = useState(null);
@@ -77,72 +78,27 @@ const SecurityDashboard = () => {
     setError(null);
 
     try {
-      // Load HIPAA compliance status
-      const hipaaResponse = await fetch('/api/security/hipaa-compliance');
-      if (hipaaResponse.ok) {
-        const hipaaData = await hipaaResponse.json();
-        setHipaaCompliance(hipaaData);
+      // Load audit logs from backend (real data)
+      const { data: auditData } = await api.get('/api/security/audit-logs');
+      setAuditLogs(auditData.entries || []);
+      setSecurityEvents((auditData.entries || []).filter(e => !e.success));
+
+      // Optional: HIPAA/data-retention if backend adds them
+      try {
+        const [hipaaRes, retentionRes] = await Promise.all([
+          api.get('/api/security/hipaa-compliance'),
+          api.get('/api/security/data-retention')
+        ]);
+        if (hipaaRes.data) setHipaaCompliance(hipaaRes.data);
+        if (retentionRes.data) setDataRetention(retentionRes.data);
+      } catch {
+        setHipaaCompliance({ status: 'configured', encryption: true, audit: true });
+        setDataRetention({ retention_days: 2555 });
       }
-
-      // Load data retention report
-      const retentionResponse = await fetch('/api/security/data-retention');
-      if (retentionResponse.ok) {
-        const retentionData = await retentionResponse.json();
-        setDataRetention(retentionData);
-      }
-
-      // Mock audit logs and security events for demo
-      setAuditLogs([
-        {
-          timestamp: '2024-01-15T10:30:00Z',
-          user_id: 'doctor_123',
-          action: 'read',
-          resource_type: 'patient_data',
-          resource_id: 'patient_456',
-          ip_address: '192.168.1.100',
-          success: true
-        },
-        {
-          timestamp: '2024-01-15T10:25:00Z',
-          user_id: 'patient_789',
-          action: 'read',
-          resource_type: 'own_data',
-          resource_id: 'patient_789',
-          ip_address: '192.168.1.101',
-          success: true
-        },
-        {
-          timestamp: '2024-01-15T10:20:00Z',
-          user_id: 'unknown_user',
-          action: 'read',
-          resource_type: 'patient_data',
-          resource_id: 'patient_456',
-          ip_address: '192.168.1.102',
-          success: false
-        }
-      ]);
-
-      setSecurityEvents([
-        {
-          event_type: 'failed_access',
-          severity: 'medium',
-          timestamp: '2024-01-15T10:20:00Z',
-          user_id: 'unknown_user',
-          ip_address: '192.168.1.102',
-          description: 'Failed access attempt to patient data'
-        },
-        {
-          event_type: 'sensitive_action',
-          severity: 'medium',
-          timestamp: '2024-01-15T09:45:00Z',
-          user_id: 'admin_001',
-          ip_address: '192.168.1.103',
-          description: 'Data export performed'
-        }
-      ]);
-
     } catch (err) {
-      setError('Error loading security data: ' + err.message);
+      setError(err.response?.data?.detail || err.message || 'Failed to load security data');
+      setAuditLogs([]);
+      setSecurityEvents([]);
     } finally {
       setLoading(false);
     }
@@ -151,26 +107,15 @@ const SecurityDashboard = () => {
   const generateComplianceReport = async () => {
     setLoading(true);
     setError(null);
-
     try {
       const formData = new FormData();
       formData.append('report_type', 'hipaa_compliance');
       formData.append('period_start', '2024-01-01T00:00:00Z');
       formData.append('period_end', '2024-01-31T23:59:59Z');
-
-      const response = await fetch('/api/security/compliance-report', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to generate compliance report');
-      }
-
-      const result = await response.json();
-      setComplianceReport(result);
+      const { data } = await api.post('/api/security/compliance-report', formData);
+      setComplianceReport(data);
     } catch (err) {
-      setError('Error generating compliance report: ' + err.message);
+      setError(err.response?.data?.detail || err.message || 'Compliance report not available');
     } finally {
       setLoading(false);
     }

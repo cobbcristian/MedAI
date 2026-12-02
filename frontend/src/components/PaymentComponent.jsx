@@ -13,11 +13,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  TextField,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem,
 } from '@mui/material';
 import {
   Payment,
@@ -25,9 +20,72 @@ import {
   CheckCircle,
   Error,
   Schedule,
-  LocalHospital,
 } from '@mui/icons-material';
+import { loadStripe } from '@stripe/stripe-js';
+import { Elements, PaymentElement, useStripe, useElements } from '@stripe/react-stripe-js';
 import api from '../services/api';
+
+const stripePromise = loadStripe(process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY || 'pk_test_placeholder');
+
+const DemoPaymentForm = ({ selectedPlan, onSuccess, onCancel }) => (
+  <Box>
+    <Alert severity="info" sx={{ mb: 2 }}>
+      Demo mode – no real charges. Click Pay to simulate success.
+    </Alert>
+    <Box sx={{ display: 'flex', gap: 1, justifyContent: 'flex-end' }}>
+      <Button onClick={onCancel}>Cancel</Button>
+      <Button variant="contained" onClick={() => onSuccess({ plan: selectedPlan })}>
+        Complete Demo Payment
+      </Button>
+    </Box>
+  </Box>
+);
+
+const StripePaymentForm = ({ clientSecret, selectedPlan, onSuccess, onError, onCancel }) => {
+  const stripe = useStripe();
+  const elements = useElements();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!stripe || !elements) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const { error: err } = await stripe.confirmPayment({
+        elements,
+        confirmParams: {
+          return_url: window.location.origin + '/payment-success',
+          receipt_email: undefined,
+        },
+      });
+      if (err) {
+        setError(err.message || 'Payment failed');
+        setLoading(false);
+        return;
+      }
+      onSuccess({ plan: selectedPlan });
+    } catch (err) {
+      setError(err.message || 'Payment failed');
+      onError && onError(err);
+    }
+    setLoading(false);
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <PaymentElement />
+      {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
+      <Box sx={{ display: 'flex', gap: 1, mt: 2, justifyContent: 'flex-end' }}>
+        <Button onClick={onCancel}>Cancel</Button>
+        <Button type="submit" variant="contained" disabled={!stripe || loading}>
+          {loading ? 'Processing...' : 'Pay Now'}
+        </Button>
+      </Box>
+    </form>
+  );
+};
 
 const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
   const [pricing, setPricing] = useState([]);
@@ -35,12 +93,8 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
   const [loading, setLoading] = useState(false);
   const [paymentStatus, setPaymentStatus] = useState(null);
   const [showPaymentDialog, setShowPaymentDialog] = useState(false);
-  const [paymentData, setPaymentData] = useState({
-    cardNumber: '',
-    expiryDate: '',
-    cvv: '',
-    name: '',
-  });
+  const [clientSecret, setClientSecret] = useState(null);
+  const [paymentIntentId, setPaymentIntentId] = useState(null);
 
   useEffect(() => {
     loadPricing();
@@ -48,78 +102,49 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
 
   const loadPricing = async () => {
     try {
-      const response = await api.get('/payments/pricing');
-      setPricing(response.data.pricing);
-    } catch (error) {
-      console.error('Error loading pricing:', error);
+      const { data } = await api.get('/payments/pricing');
+      setPricing(data.pricing || []);
+    } catch (e) {
+      setPricing([]);
     }
   };
 
-  const handlePlanSelect = (plan) => {
+  const handlePlanSelect = async (plan) => {
     setSelectedPlan(plan);
     setShowPaymentDialog(true);
-  };
-
-  const handlePayment = async () => {
-    if (!selectedPlan) return;
-
+    setClientSecret(null);
+    setPaymentIntentId(null);
     setLoading(true);
     try {
-      // Create payment intent
-      const paymentIntentResponse = await api.post('/payments/create-payment-intent', {
-        amount: selectedPlan.price,
+      const { data } = await api.post('/payments/create-payment-intent', {
+        amount: plan.price,
         currency: 'usd',
-        patient_id: 'demo-patient-123'
       });
-
-      if (paymentIntentResponse.data.success) {
-        // In a real app, you would integrate with Stripe Elements here
-        // For demo purposes, we'll simulate a successful payment
-        setTimeout(() => {
-          setPaymentStatus('success');
-          setLoading(false);
-          setShowPaymentDialog(false);
-          if (onPaymentSuccess) {
-            onPaymentSuccess({
-              plan: selectedPlan,
-              payment_intent_id: paymentIntentResponse.data.payment_intent_id
-            });
-          }
-        }, 2000);
-      } else {
-        throw new Error('Failed to create payment intent');
+      if (data.success && data.client_secret) {
+        setClientSecret(data.client_secret);
+        setPaymentIntentId(data.payment_intent_id);
       }
-    } catch (error) {
-      console.error('Payment error:', error);
-      setPaymentStatus('error');
-      setLoading(false);
-      if (onPaymentError) {
-        onPaymentError(error);
-      }
+    } catch (e) {
+      console.warn('Payment intent failed:', e);
+    }
+    setLoading(false);
+  };
+
+  const handlePaymentSuccess = (result) => {
+    setPaymentStatus('success');
+    setShowPaymentDialog(false);
+    setClientSecret(null);
+    if (onPaymentSuccess) {
+      onPaymentSuccess({ ...result, payment_intent_id: paymentIntentId });
     }
   };
 
-  const getStatusIcon = () => {
-    switch (paymentStatus) {
-      case 'success':
-        return <CheckCircle color="success" />;
-      case 'error':
-        return <Error color="error" />;
-      default:
-        return null;
-    }
+  const handlePaymentError = (err) => {
+    setPaymentStatus('error');
+    if (onPaymentError) onPaymentError(err);
   };
 
-  const getStatusMessage = () => {
-    switch (paymentStatus) {
-      case 'success':
-        return 'Payment successful! Your consultation is scheduled.';
-      case 'error':
-        return 'Payment failed. Please try again.';
-      default:
-        return '';
-    }
-  };
+  const options = clientSecret ? { clientSecret, appearance: { theme: 'stripe' } } : {};
 
   return (
     <Box sx={{ p: 3 }}>
@@ -128,61 +153,44 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
       </Typography>
 
       {paymentStatus && (
-        <Alert 
+        <Alert
           severity={paymentStatus === 'success' ? 'success' : 'error'}
-          icon={getStatusIcon()}
+          icon={paymentStatus === 'success' ? <CheckCircle /> : <Error />}
           sx={{ mb: 3 }}
         >
-          {getStatusMessage()}
+          {paymentStatus === 'success'
+            ? 'Payment successful! Your consultation is scheduled.'
+            : 'Payment failed. Please try again.'}
         </Alert>
       )}
 
       <Grid container spacing={3}>
         {pricing.map((plan) => (
           <Grid item xs={12} md={4} key={plan.id}>
-            <Card 
-              sx={{ 
+            <Card
+              sx={{
                 height: '100%',
                 cursor: 'pointer',
                 transition: 'transform 0.2s',
-                '&:hover': {
-                  transform: 'translateY(-4px)',
-                  boxShadow: 4
-                }
+                '&:hover': { transform: 'translateY(-4px)', boxShadow: 4 },
               }}
               onClick={() => handlePlanSelect(plan)}
             >
               <CardContent>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
-                  <Typography variant="h6" component="h2">
-                    {plan.name}
-                  </Typography>
-                  <Chip 
-                    label={`$${(plan.price / 100).toFixed(2)}`}
-                    color="primary"
-                    variant="filled"
-                  />
+                  <Typography variant="h6">{plan.name}</Typography>
+                  <Chip label={`$${(plan.price / 100).toFixed(2)}`} color="primary" variant="filled" />
                 </Box>
-                
                 <Typography color="textSecondary" sx={{ mb: 2 }}>
                   <Schedule sx={{ fontSize: 16, mr: 1, verticalAlign: 'middle' }} />
                   {plan.duration}
                 </Typography>
-
                 <Box sx={{ mb: 2 }}>
-                  {plan.features.map((feature, index) => (
-                    <Typography key={index} variant="body2" sx={{ mb: 0.5 }}>
-                      • {feature}
-                    </Typography>
+                  {(plan.features || []).map((f, i) => (
+                    <Typography key={i} variant="body2" sx={{ mb: 0.5 }}>• {f}</Typography>
                   ))}
                 </Box>
-
-                <Button
-                  variant="contained"
-                  fullWidth
-                  startIcon={<Payment />}
-                  disabled={loading}
-                >
+                <Button variant="contained" fullWidth startIcon={<Payment />} disabled={loading}>
                   Select Plan
                 </Button>
               </CardContent>
@@ -191,13 +199,7 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
         ))}
       </Grid>
 
-      {/* Payment Dialog */}
-      <Dialog 
-        open={showPaymentDialog} 
-        onClose={() => setShowPaymentDialog(false)}
-        maxWidth="sm"
-        fullWidth
-      >
+      <Dialog open={showPaymentDialog} onClose={() => setShowPaymentDialog(false)} maxWidth="sm" fullWidth>
         <DialogTitle>
           <Box sx={{ display: 'flex', alignItems: 'center' }}>
             <CreditCard sx={{ mr: 1 }} />
@@ -208,65 +210,31 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
           <Typography variant="h6" sx={{ mb: 2 }}>
             Total: ${selectedPlan ? (selectedPlan.price / 100).toFixed(2) : '0.00'}
           </Typography>
-          
-          <Grid container spacing={2}>
-            <Grid item xs={12}>
-              <TextField
-                fullWidth
-                label="Card Number"
-                placeholder="1234 5678 9012 3456"
-                value={paymentData.cardNumber}
-                onChange={(e) => setPaymentData({ ...paymentData, cardNumber: e.target.value })}
+          {loading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
+              <CircularProgress />
+            </Box>
+          ) : clientSecret ? (
+            <Elements stripe={stripePromise} options={options}>
+              <StripePaymentForm
+                clientSecret={clientSecret}
+                selectedPlan={selectedPlan}
+                onSuccess={handlePaymentSuccess}
+                onError={handlePaymentError}
+                onCancel={() => setShowPaymentDialog(false)}
               />
-            </Grid>
-            <Grid item xs={6}>
-              <TextField
-                fullWidth
-                label="Expiry Date"
-                placeholder="MM/YY"
-                value={paymentData.expiryDate}
-                onChange={(e) => setPaymentData({ ...paymentData, expiryDate: e.target.value })}
-              />
-            </Grid>
-            <Grid item xs={6}>
-              <TextField
-                fullWidth
-                label="CVV"
-                placeholder="123"
-                value={paymentData.cvv}
-                onChange={(e) => setPaymentData({ ...paymentData, cvv: e.target.value })}
-              />
-            </Grid>
-            <Grid item xs={12}>
-              <TextField
-                fullWidth
-                label="Cardholder Name"
-                value={paymentData.name}
-                onChange={(e) => setPaymentData({ ...paymentData, name: e.target.value })}
-              />
-            </Grid>
-          </Grid>
-
-          <Alert severity="info" sx={{ mt: 2 }}>
-            This is a demo payment. No real charges will be made.
-          </Alert>
+            </Elements>
+          ) : (
+            <DemoPaymentForm
+              selectedPlan={selectedPlan}
+              onSuccess={handlePaymentSuccess}
+              onCancel={() => setShowPaymentDialog(false)}
+            />
+          )}
         </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setShowPaymentDialog(false)}>
-            Cancel
-          </Button>
-          <Button 
-            variant="contained" 
-            onClick={handlePayment}
-            disabled={loading}
-            startIcon={loading ? <CircularProgress size={20} /> : <Payment />}
-          >
-            {loading ? 'Processing...' : 'Pay Now'}
-          </Button>
-        </DialogActions>
       </Dialog>
     </Box>
   );
 };
 
-export default PaymentComponent; 
+export default PaymentComponent;

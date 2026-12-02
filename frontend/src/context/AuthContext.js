@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useReducer, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import api from '../services/api';
+import api, { getApiErrorMessage } from '../services/api';
 
 const AuthContext = createContext();
 
@@ -138,17 +138,8 @@ export const AuthProvider = ({ children }) => {
             },
           });
         } else {
-          // Set demo mode for development
-          dispatch({
-            type: 'SET_DEMO_MODE',
-            payload: {
-              id: 'demo-user',
-              name: 'Demo User',
-              email: 'demo@medai.com',
-              role: 'patient',
-              avatar: 'https://via.placeholder.com/150',
-            },
-          });
+          // No auto-login - user needs to manually select role
+          dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
         console.error('Auth check failed:', error);
@@ -174,11 +165,11 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem('token', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
 
-      return { success: true };
+      return { success: true, user };
     } catch (error) {
       console.error('Login failed:', error);
       dispatch({ type: 'SET_LOADING', payload: false });
-      return { success: false, error: error.response?.data?.message || 'Login failed' };
+      return { success: false, error: getApiErrorMessage(error) };
     }
   };
 
@@ -201,7 +192,7 @@ export const AuthProvider = ({ children }) => {
     } catch (error) {
       console.error('Registration failed:', error);
       dispatch({ type: 'SET_LOADING', payload: false });
-      return { success: false, error: error.response?.data?.message || 'Registration failed' };
+      return { success: false, error: getApiErrorMessage(error) };
     }
   };
 

@@ -41,6 +41,7 @@ import {
 } from '@mui/icons-material';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 import aiService from '../services/aiService';
+import api from '../services/api';
 
 const AdvancedAIFeatures = () => {
   const [isRecording, setIsRecording] = useState(false);
@@ -91,108 +92,45 @@ const AdvancedAIFeatures = () => {
   const analyzeVoiceEmotion = async (audioBlob) => {
     setLoading(true);
     setError(null);
-
     try {
-      const formData = new FormData();
-      formData.append('audio_file', audioBlob, 'voice_recording.wav');
-      formData.append('patient_id', 'demo_patient_123');
-      formData.append('context', 'Routine check-in call');
-
-      const response = await fetch('/api/ai/voice-emotion', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to analyze voice emotion');
-      }
-
-      const result = await response.json();
+      const result = await aiService.analyzeVoiceEmotion(audioBlob, 'patient', 'Routine check-in call');
       setVoiceAnalysis(result);
     } catch (err) {
-      setError('Error analyzing voice emotion: ' + err.message);
+      setError(err.response?.data?.detail || 'Voice analysis not available');
     } finally {
       setLoading(false);
     }
   };
 
-  // Predictive Analytics
   const runPredictiveAnalytics = async () => {
     setLoading(true);
     setError(null);
-
     try {
-      const patientData = {
-        age: 65,
-        gender: 'male',
-        comorbidities: ['diabetes', 'hypertension'],
-        medications: ['metformin', 'lisinopril'],
-        lab_abnormalities: ['elevated_creatinine'],
-        symptom_severity: 7,
-        condition_duration_days: 180,
-        previous_exacerbations: 2
-      };
-
       const formData = new FormData();
-      formData.append('patient_data', JSON.stringify(patientData));
+      formData.append('patient_data', JSON.stringify({ age: 65, gender: 'male', comorbidities: ['diabetes', 'hypertension'], medications: ['metformin', 'lisinopril'], lab_abnormalities: ['elevated_creatinine'], symptom_severity: 7, condition_duration_days: 180, previous_exacerbations: 2 }));
       formData.append('condition', 'heart_failure');
       formData.append('time_horizon_days', '365');
-
-      const response = await fetch('/api/ai/predict-progression', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to run predictive analytics');
-      }
-
-      const result = await response.json();
-      setPredictiveAnalytics(result);
+      const { data } = await api.post('/api/ai/predict-progression', formData);
+      setPredictiveAnalytics(data);
     } catch (err) {
-      setError('Error running predictive analytics: ' + err.message);
+      setError(err.response?.data?.detail || 'Predictive analytics not available');
     } finally {
       setLoading(false);
     }
   };
 
-  // Clinical Decision Support
   const runClinicalDecisionSupport = async () => {
     setLoading(true);
     setError(null);
-
     try {
-      const patientData = {
-        age: 45,
-        gender: 'female',
-        comorbidities: ['asthma'],
-        medications: ['albuterol']
-      };
-
-      const symptoms = ['chest pain', 'shortness of breath', 'cough'];
-      const labResults = {
-        'troponin': { value: 0.5, unit: 'ng/mL', status: 'normal' },
-        'creatinine': { value: 1.2, unit: 'mg/dL', status: 'normal' }
-      };
-
       const formData = new FormData();
-      formData.append('patient_data', JSON.stringify(patientData));
-      formData.append('symptoms', JSON.stringify(symptoms));
-      formData.append('lab_results', JSON.stringify(labResults));
-
-      const response = await fetch('/api/ai/clinical-decision-support', {
-        method: 'POST',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        throw new Error('Failed to run clinical decision support');
-      }
-
-      const result = await response.json();
-      setClinicalDecision(result);
+      formData.append('patient_data', JSON.stringify({ age: 45, gender: 'female', comorbidities: ['asthma'], medications: ['albuterol'] }));
+      formData.append('symptoms', JSON.stringify(['chest pain', 'shortness of breath', 'cough']));
+      formData.append('lab_results', JSON.stringify({ troponin: { value: 0.5, unit: 'ng/mL', status: 'normal' }, creatinine: { value: 1.2, unit: 'mg/dL', status: 'normal' } }));
+      const { data } = await api.post('/api/ai/clinical-decision-support', formData);
+      setClinicalDecision(data);
     } catch (err) {
-      setError('Error running clinical decision support: ' + err.message);
+      setError(err.response?.data?.detail || 'Clinical decision support not available');
     } finally {
       setLoading(false);
     }

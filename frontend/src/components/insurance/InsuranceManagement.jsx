@@ -46,6 +46,7 @@ import {
   Warning as WarningIcon,
   Info as InfoIcon
 } from '@mui/icons-material';
+import api from '../../services/api';
 
 const InsuranceManagement = ({ userRole, patientId }) => {
   const [activeTab, setActiveTab] = useState(0);
@@ -108,34 +109,22 @@ const InsuranceManagement = ({ userRole, patientId }) => {
 
   const loadData = async () => {
     setLoading(true);
+    setError(null);
     try {
       if (patientId) {
-        const [insuranceResponse, claimsResponse] = await Promise.all([
-          fetch(`/api/insurance/info/patient/${patientId}`),
-          fetch(`/api/insurance/claims/patient/${patientId}`)
-        ]);
-        
-        if (insuranceResponse.ok) {
-          const insuranceData = await insuranceResponse.json();
-          setInsuranceInfo(insuranceData);
-        }
-        
-        if (claimsResponse.ok) {
-          const claimsData = await claimsResponse.json();
-          setClaims(claimsData);
-        }
+        const [insuranceRes, claimsRes] = await Promise.all([
+          api.get(`/api/insurance/info/patient/${patientId}`),
+          api.get(`/api/insurance/claims/patient/${patientId}`)
+        ]).catch(() => [{ data: null }, { data: null }]);
+        if (insuranceRes?.data) setInsuranceInfo(insuranceRes.data);
+        if (claimsRes?.data) setClaims(claimsRes.data);
       }
-
       if (userRole === 'ADMIN') {
-        const mappingsResponse = await fetch('/api/insurance/code-mappings');
-        if (mappingsResponse.ok) {
-          const mappingsData = await mappingsResponse.json();
-          setCodeMappings(mappingsData);
-        }
+        const mappingsRes = await api.get('/api/insurance/code-mappings').catch(() => ({ data: null }));
+        if (mappingsRes?.data) setCodeMappings(mappingsRes.data);
       }
     } catch (err) {
-      setError('Failed to load insurance data');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Insurance API not available');
     } finally {
       setLoading(false);
     }
@@ -170,58 +159,28 @@ const InsuranceManagement = ({ userRole, patientId }) => {
   const handleSubmit = async () => {
     setLoading(true);
     try {
-      const url = dialogType === 'insurance' 
-        ? '/api/insurance/info'
-        : '/api/insurance/code-mappings';
-      
-      const method = selectedItem ? 'PUT' : 'POST';
+      const url = dialogType === 'insurance' ? '/api/insurance/info' : '/api/insurance/code-mappings';
       const finalUrl = selectedItem ? `${url}/${selectedItem.id}` : url;
-
-      const response = await fetch(finalUrl, {
-        method,
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(formData),
-      });
-
-      if (response.ok) {
-        closeDialog();
-        loadData();
-      } else {
-        setError('Failed to save data');
-      }
+      const method = selectedItem ? 'put' : 'post';
+      await api[method](finalUrl, formData);
+      closeDialog();
+      loadData();
     } catch (err) {
-      setError('Failed to save data');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Insurance API not available');
     } finally {
       setLoading(false);
     }
   };
 
   const handleDelete = async (id, type) => {
-    if (!window.confirm('Are you sure you want to delete this item?')) {
-      return;
-    }
-
+    if (!window.confirm('Are you sure you want to delete this item?')) return;
     setLoading(true);
     try {
-      const url = type === 'insurance' 
-        ? `/api/insurance/info/${id}`
-        : `/api/insurance/code-mappings/${id}`;
-
-      const response = await fetch(url, {
-        method: 'DELETE',
-      });
-
-      if (response.ok) {
-        loadData();
-      } else {
-        setError('Failed to delete item');
-      }
+      const url = type === 'insurance' ? `/api/insurance/info/${id}` : `/api/insurance/code-mappings/${id}`;
+      await api.delete(url);
+      loadData();
     } catch (err) {
-      setError('Failed to delete item');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Insurance API not available');
     } finally {
       setLoading(false);
     }
@@ -230,18 +189,10 @@ const InsuranceManagement = ({ userRole, patientId }) => {
   const generateClaim = async (appointmentId) => {
     setLoading(true);
     try {
-      const response = await fetch(`/api/insurance/claims/generate/${appointmentId}`, {
-        method: 'POST',
-      });
-
-      if (response.ok) {
-        loadData();
-      } else {
-        setError('Failed to generate claim');
-      }
+      await api.post(`/api/insurance/claims/generate/${appointmentId}`);
+      loadData();
     } catch (err) {
-      setError('Failed to generate claim');
-      console.error(err);
+      setError(err.response?.data?.detail || 'Insurance API not available');
     } finally {
       setLoading(false);
     }
