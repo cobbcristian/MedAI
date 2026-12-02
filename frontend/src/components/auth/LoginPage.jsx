@@ -318,9 +318,10 @@ const LoginPage = () => {
                 </Button>
 
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
-                  MedAI is a technology platform for wellness tracking and educational preparation. It does not provide medical diagnosis or emergency care (call 911 in an emergency). See our{' '}
+                  See our{' '}
                   <RouterLink to="/privacy">Privacy Notice</RouterLink> and{' '}
                   <RouterLink to="/terms">Terms</RouterLink>.
+                  {' '}For medical emergencies, call 911.
                 </Typography>
 
                 {process.env.NODE_ENV !== 'production' && (

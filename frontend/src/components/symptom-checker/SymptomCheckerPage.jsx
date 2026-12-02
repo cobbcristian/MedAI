@@ -271,9 +271,9 @@ const SymptomCheckerPage = () => {
         </Grid>
       </Grid>
 
-      <Alert severity="info" sx={{ mt: 4 }}>
+      <Alert severity="warning" sx={{ mt: 4 }}>
         <Typography variant="body2">
-          <strong>Disclaimer:</strong> This AI analysis is for informational purposes only and should not replace professional medical advice. Always consult with a healthcare provider for proper diagnosis and treatment.
+          If this is an emergency — crushing chest pain, trouble breathing, sudden weakness, or thoughts of suicide — call 911 or go to the ER now.
         </Typography>
       </Alert>
     </Container>

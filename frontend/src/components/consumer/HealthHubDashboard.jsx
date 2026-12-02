@@ -108,17 +108,10 @@ const HealthHubDashboard = () => {
         question: question.trim(),
         top_k: 4,
       });
-      setAnswer(
-        [
-          data?.answer || 'Educational information is available when you consult a licensed clinician.',
-          '',
-          data?.disclaimer ||
-            'Educational preparation only. Not medical advice or a diagnosis. In an emergency, call 911.',
-        ].join('\n')
-      );
+      setAnswer(data?.answer || 'I could not get an answer just now. Please try again in a moment.');
     } catch (e) {
       setAnswer(
-        `${getApiErrorMessage(e)}\n\nNote: MedAI provides educational health information only and never provides medical diagnosis. Call 911 for emergencies.`
+        `${getApiErrorMessage(e)}\n\nIf this is an emergency, call 911.`
       );
     } finally {
       setLoading(false);
@@ -245,15 +238,15 @@ const HealthHubDashboard = () => {
           }}
         >
           <Typography variant="h4" sx={{ mb: 1, fontSize: { xs: '1.6rem', md: '1.9rem' } }}>
-            MedAI Educational Companion
+            MedAI Health Companion
           </Typography>
           <Typography sx={{ opacity: 0.75, mb: 3, maxWidth: 560 }}>
-            Learn what common preventive biomarkers mean and prepare questions for your licensed clinician.
+            Ask about symptoms, lab results, medications, or what to do next.
           </Typography>
           <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1.5 }}>
             <TextField
               fullWidth
-              placeholder="Ask about a wellness metric or lab term (educational only)..."
+              placeholder="Ask about symptoms, a lab result, or a medication..."
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && askAssistant()}
@@ -305,9 +298,8 @@ const HealthHubDashboard = () => {
           </Button>
         </Box>
 
-        <Alert severity="info">
-          MedAI provides educational wellness tracking only and does not diagnose, treat, cure, or prevent any disease.
-          Always consult a licensed healthcare professional for clinical advice. For medical emergencies, call 911.
+        <Alert severity="warning">
+          If this is an emergency — crushing chest pain, trouble breathing, sudden weakness, or thoughts of suicide — call 911 or go to the ER now.
         </Alert>
       </Container>
     </Box>

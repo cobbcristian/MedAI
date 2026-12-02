@@ -83,8 +83,6 @@ const WorkingPatientDashboard = () => {
         '',
         'Next steps:',
         ...analysis.suggestedActions.map((s) => `• ${s}`),
-        '',
-        'This is not medical advice. See a licensed clinician for diagnosis and treatment.',
       ];
       setAiResponse(lines.join('\n'));
     } catch (e) {
