@@ -33,6 +33,39 @@ ACA_TIER_BENEFITS = {
 ACA_TIER_RANK = ["ZERO-COST-SHARE-PREVENTIVE", "PREFERRED-GENERIC", "GENERIC", "NON-PREFERRED-GENERIC",
                  "PREFERRED-BRAND", "NON-PREFERRED-BRAND", "SPECIALTY", "NON-PREFERRED-SPECIALTY", "MEDICAL-SERVICE"]
 
+ACA_TIER_LABELS = {
+    "ZERO-COST-SHARE-PREVENTIVE": "$0 preventive drug", "PREFERRED-GENERIC": "Preferred generic", "GENERIC": "Generic",
+    "NON-PREFERRED-GENERIC": "Non-preferred generic", "PREFERRED-BRAND": "Preferred brand",
+    "NON-PREFERRED-BRAND": "Non-preferred brand", "SPECIALTY": "Specialty", "NON-PREFERRED-SPECIALTY": "Non-preferred specialty",
+    "MEDICAL-SERVICE": "Covered under medical benefit",
+}
+
+
+def normalize_aca_tier(raw: str) -> str:
+    """Issuers spell tiers many ways (GENERICS, TIER-ONE, SPECIALTYDRUGS, BRAND-NON-PREFERRED...)."""
+    s = (raw or "").upper().replace(" ", "").replace("-", "").replace("_", "")
+    if not s:
+        return ""
+    if "ZERO" in s or "PREVENTIVE" in s or "PREVENTATIVE" in s:
+        return "ZERO-COST-SHARE-PREVENTIVE"
+    if "MEDICAL" in s:
+        return "MEDICAL-SERVICE"
+    tiers = {"TIERONE": "GENERIC", "TIERTWO": "PREFERRED-BRAND", "TIERTHREE": "NON-PREFERRED-BRAND",
+             "TIERFOUR": "SPECIALTY", "TIERFIVE": "SPECIALTY"}
+    if s in tiers:
+        return tiers[s]
+    nonpref = "NONPREFERRED" in s
+    if "SPECIALTY" in s:
+        return "NON-PREFERRED-SPECIALTY" if nonpref else "SPECIALTY"
+    if "BRAND" in s:
+        return "NON-PREFERRED-BRAND" if nonpref else "PREFERRED-BRAND"
+    if "GENERIC" in s:
+        if nonpref or "HIGHCOST" in s:
+            return "NON-PREFERRED-GENERIC"
+        return "PREFERRED-GENERIC" if "PREFERRED" in s else "GENERIC"
+    return s
+
+
 MEDICARE_ID_RE = re.compile(r"\b([HSR]\d{4})[\s\-–]?(\d{3})(?:[\s\-–]?(\d{3}))?\b", re.I)
 HIOS_RE = re.compile(r"\b(\d{5}[A-Z]{2}\d{7})(?:-\d{2})?\b")
 
@@ -296,13 +329,15 @@ def coverage(plan_key: str, rxcuis: Iterable[str], days_supply: int = 30) -> Dic
                                 (g["group_id"], *rx)).fetchall()
             entries = []
             for r in rows:
-                if r["tier"] in ("NOT-COVERED", "EXCLUDED"):
+                if r["tier"] in ("NOT-COVERED", "EXCLUDED", "NOTCOVERED"):
                     continue
+                tier = normalize_aca_tier(r["tier"])
                 entries.append({
-                    "rxcui": r["rxcui"], "tier": r["tier"], "tier_label": r["tier"].replace("-", " ").title(),
+                    "rxcui": r["rxcui"], "tier": tier, "raw_tier": r["tier"],
+                    "tier_label": ACA_TIER_LABELS.get(tier, r["tier"].replace("-", " ").title()),
                     "prior_authorization": bool(r["prior_auth"]), "step_therapy": bool(r["step_therapy"]),
                     "quantity_limit": "yes" if r["quantity_limit"] else None,
-                    "cost_share": _aca_cost(conn, hios, int(year), r["tier"]),
+                    "cost_share": _aca_cost(conn, hios, int(year), tier),
                 })
             rank = {t: i for i, t in enumerate(ACA_TIER_RANK)}
             entries.sort(key=lambda e: (rank.get(e["tier"], 50), e["prior_authorization"], e["step_therapy"]))

@@ -241,6 +241,15 @@ def test_parse_plan_ids_and_costs():
     assert c["copay"] == 0.0 and c["coinsurance_rate"] == 0.30
 
 
+def test_normalize_aca_tier_spellings():
+    n = refdata.normalize_aca_tier
+    assert n("GENERICS") == "GENERIC" and n("PREFERREDGENERIC") == "PREFERRED-GENERIC"
+    assert n("BRAND-NON-PREFERRED") == "NON-PREFERRED-BRAND" and n("BRAND-PREFERRED") == "PREFERRED-BRAND"
+    assert n("SPECIALTYDRUGS") == "SPECIALTY" and n("NON-PREFERRED-SPECIALTY") == "NON-PREFERRED-SPECIALTY"
+    assert n("ZERO COST SHARE PREVENTIVE DRUGS") == "ZERO-COST-SHARE-PREVENTIVE" and n("TIER-ONE") == "GENERIC"
+    assert n("HIGH-COST-GENERIC") == "NON-PREFERRED-GENERIC"
+
+
 def test_partd_coverage_and_estimate(env):
     cov = refdata.coverage("partd:S4802-083-000", ["617310"])
     assert cov["covered"] is True and cov["best"]["tier"] == 1
@@ -328,6 +337,9 @@ def test_answer_brand_on_partd_suggests_generic(env):
     assert a["estimated_copay"]["amount"] == round(0.40 * 12.10 * 30, 2)
     gen = [x for x in a["alternatives"] if x["type"] == "generic_equivalent"][0]
     assert gen["covered"] is True and gen["coverage"]["tier"] == 1
+    # Cost Plus only sells the generic here: it must not be presented as the brand's cash price
+    assert a["cash_prices"]["best_cost_plus"] is None
+    assert gen["cash_price"]["price_total_with_shipping"] == 10.66
     assert "needs prior authorization" in a["summary"] and "Generic option" in a["summary"]
 
 

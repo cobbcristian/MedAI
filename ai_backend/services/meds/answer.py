@@ -115,6 +115,13 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
         if m:  # e.g. "3 ML semaglutide 1.34 MG/ML Pen Injector" -> cost per pen/vial
             nadac = {**nadac, "acquisition_cost": round(nadac["per_unit"] * float(m.group(1)) * quantity, 2),
                      "note": f"Per {m.group(1)} mL package x {quantity}."}
+    if is_brand:
+        # Cost Plus mostly sells generics; only treat a brand-labelled row as the brand's cash price.
+        brand_rows = [r for r in cp_rows if (r.get("brand_generic") or "").lower() == "brand"]
+        generic_rows = [r for r in cp_rows if r not in brand_rows]
+        cp_rows = brand_rows
+    else:
+        generic_rows = []
     cash = _best_cash(cp_rows)
     drug_cost_basis = None
     if is_brand:
@@ -139,7 +146,9 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
     if is_brand and info.get("generic_equivalents"):
         g_ids = [g["rxcui"] for g in info["generic_equivalents"]]
         g_cov = await _coverage_for(pk, g_ids, days_supply) if pk else None
-        g_cash = _best_cash(await pricing.costplus(ingredient_name, quantity, rxcuis=g_ids, strength=strength))
+        g_rows = [r for r in await pricing.costplus(ingredient_name, quantity, rxcuis=g_ids, strength=strength)
+                  if (r.get("brand_generic") or "").lower() != "brand"] or generic_rows
+        g_cash = _best_cash(g_rows)
         alternatives.append({
             "type": "generic_equivalent", "name": info["generic_equivalents"][0]["name"], "rxcuis": g_ids[:5],
             "same_active_ingredient": True,

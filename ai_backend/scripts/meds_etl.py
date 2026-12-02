@@ -260,12 +260,20 @@ def _download(url: str, path: str, attempts: int = 6) -> str:
             with urllib.request.urlopen(req, timeout=120) as resp, open(path, "ab" if done else "wb") as out:
                 if done and resp.status != 206:
                     out.seek(0); out.truncate(); done = 0
+                total = None
+                cr = resp.headers.get("Content-Range")
+                if cr and "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+                    total = int(cr.rsplit("/", 1)[1])
+                elif resp.headers.get("Content-Length", "").isdigit():
+                    total = int(resp.headers["Content-Length"]) + done
                 while True:
                     chunk = resp.read(1 << 20)
                     if not chunk:
                         break
                     out.write(chunk)
                     done += len(chunk)
+            if total is not None and done < total:
+                raise IOError(f"short read {done}/{total}")
             return path
         except Exception as e:
             log(f"  download retry {i + 1}: {type(e).__name__} at {done} bytes")
