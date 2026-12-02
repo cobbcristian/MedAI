@@ -459,7 +459,7 @@ const PatientPortal = () => {
                 Welcome Back
               </Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-                Log in with the same account you use for MedAI (e.g. patient@medai.com / demo123 if seeded).
+                Sign in with your MedAI member account.
               </Typography>
 
               {portalError && (
@@ -494,17 +494,19 @@ const PatientPortal = () => {
                 {loading ? 'Logging in...' : 'Log In'}
               </Button>
               
-              <Button
-                variant="text"
-                fullWidth
-                sx={{ mt: 1 }}
-                onClick={() => {
-                  setLoginEmail('patient@medai.com');
-                  setLoginPassword('demo123');
-                }}
-              >
-                Fill demo credentials
-              </Button>
+              {process.env.NODE_ENV !== 'production' && (
+                <Button
+                  variant="text"
+                  fullWidth
+                  sx={{ mt: 1 }}
+                  onClick={() => {
+                    setLoginEmail('patient@medai.com');
+                    setLoginPassword('demo123');
+                  }}
+                >
+                  Fill dev credentials
+                </Button>
+              )}
             </CardContent>
           </Card>
         </Box>

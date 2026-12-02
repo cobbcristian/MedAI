@@ -99,6 +99,8 @@ import ImagingPage from './components/consumer/services/ImagingPage';
 import MenHealthPage from './components/consumer/services/MenHealthPage';
 import WomenHealthPage from './components/consumer/services/WomenHealthPage';
 import LongevityPage from './components/consumer/services/LongevityPage';
+import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
+import { useAuth } from './context/AuthContext';
 
 const NotFoundPage = () => {
   const navigate = useNavigate();
@@ -124,7 +126,7 @@ const NotFoundPage = () => {
 
 const drawerWidth = 280;
 
-const menuItems = [
+const consumerMenuItems = [
   { text: 'Health hub', icon: <Favorite />, path: '/patient-dashboard' },
   { text: 'Memberships', icon: <CardMembership />, path: '/memberships' },
   { text: 'Diagnostics', icon: <Biotech />, path: '/services/diagnostics' },
@@ -132,8 +134,14 @@ const menuItems = [
   { text: 'Men’s health', icon: <MonitorHeart />, path: '/services/men' },
   { text: 'Women’s health', icon: <Spa />, path: '/services/women' },
   { text: 'Longevity', icon: <TrendingUp />, path: '/services/longevity' },
-  { text: 'Login', icon: <Security />, path: '/login' },
-  { text: 'Dashboard', icon: <DashboardIcon />, path: '/dashboard' },
+  { text: 'Appointments', icon: <Timeline />, path: '/appointments' },
+  { text: 'Chat', icon: <Chat />, path: '/chat' },
+  { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
+  { text: 'Account & Privacy', icon: <Security />, path: '/security-privacy' },
+];
+
+const staffMenuItems = [
+  { text: 'Operations Dashboard', icon: <DashboardIcon />, path: '/dashboard' },
   { text: 'Provider Dashboard', icon: <LocalHospital />, path: '/provider-dashboard' },
   { text: 'Doctor Copilot', icon: <Assignment />, path: '/doctor-copilot' },
   { text: 'Pilot metrics', icon: <Assessment />, path: '/pilot-metrics' },
@@ -141,23 +149,11 @@ const menuItems = [
   { text: 'Rx telehealth playbook', icon: <LocalPharmacy />, path: '/solutions/pharmacy-telehealth' },
   { text: 'Consumer brand ops', icon: <Storefront />, path: '/solutions/consumer-brand' },
   { text: 'Screening playbook', icon: <Science />, path: '/solutions/advanced-screening' },
-  { text: 'Patient Portal', icon: <Person />, path: '/patient-portal' },
-  { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
-  { text: 'Symptom Checker', icon: <LocalHospital />, path: '/symptom-checker' },
-  { text: 'Appointments', icon: <Timeline />, path: '/appointments' },
-  { text: 'Video Calls', icon: <VideoCall />, path: '/video-calls' },
-  { text: 'Chat', icon: <Chat />, path: '/chat' },
   { text: 'Patient Management', icon: <People />, path: '/patient-management' },
   { text: 'Surgical Guide', icon: <Build />, path: '/surgical-guide' },
   { text: 'Scan Analysis', icon: <Image />, path: '/scan-analysis' },
-  { text: 'Patient Reporting', icon: <Description />, path: '/patient-reporting' },
   { text: 'Admin Billing', icon: <Payment />, path: '/admin-billing' },
-  { text: 'Security & Privacy', icon: <Security />, path: '/security-privacy' },
-  { text: 'Advanced AI', icon: <Science />, path: '/advanced-ai' },
   { text: 'Analytics', icon: <Analytics />, path: '/analytics' },
-  { text: 'Crisis Dashboard', icon: <Warning />, path: '/crisis-dashboard' },
-  { text: 'Enhanced Dashboard', icon: <DashboardIcon />, path: '/enhanced-dashboard' },
-  { text: 'AI Features V2', icon: <Science />, path: '/ai-features-v2' },
 ];
 
 const ClinicalLayout = ({ children }) => {
@@ -166,6 +162,10 @@ const ClinicalLayout = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
+  const { user, logout, isAuthenticated } = useAuth();
+  const role = (user?.role || '').toLowerCase();
+  const isStaff = role === 'doctor' || role === 'admin';
+  const menuItems = isStaff ? [...consumerMenuItems, ...staffMenuItems] : consumerMenuItems;
 
   const drawer = (
     <Box sx={{ p: 2 }}>
@@ -183,7 +183,10 @@ const ClinicalLayout = ({ children }) => {
           <ListItem
             button
             key={item.text}
-            onClick={() => navigate(item.path)}
+            onClick={() => {
+              setMobileOpen(false);
+              navigate(item.path);
+            }}
             sx={{
               mb: 0.5,
               borderRadius: 1,
@@ -223,20 +226,21 @@ const ClinicalLayout = ({ children }) => {
             MedAI · Personal health platform
           </Typography>
           <Button color="inherit" onClick={() => navigate('/')} sx={{ mr: 1, display: { xs: 'none', md: 'inline-flex' } }}>
-            Marketing site
+            Home
           </Button>
-          <IconButton color="inherit">
-            <Badge badgeContent={2} color="error">
-              <Notifications />
-            </Badge>
+          <IconButton color="inherit" onClick={() => navigate('/security-privacy')} aria-label="Account and notifications">
+            <Notifications />
           </IconButton>
-          <IconButton color="inherit" onClick={(e) => setAnchorEl(e.currentTarget)}>
+          <IconButton color="inherit" onClick={(e) => setAnchorEl(e.currentTarget)} aria-label="Account menu">
             <AccountCircle />
           </IconButton>
           <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={() => setAnchorEl(null)}>
             <MenuItem onClick={() => { setAnchorEl(null); navigate('/patient-dashboard'); }}>Health hub</MenuItem>
             <MenuItem onClick={() => { setAnchorEl(null); navigate('/memberships'); }}>Membership</MenuItem>
-            <MenuItem onClick={() => { setAnchorEl(null); navigate('/'); }}>Sign out</MenuItem>
+            <MenuItem onClick={() => { setAnchorEl(null); navigate('/security-privacy'); }}>Account & Privacy</MenuItem>
+            {isAuthenticated && (
+              <MenuItem onClick={() => { setAnchorEl(null); logout(); }}>Sign out</MenuItem>
+            )}
           </Menu>
         </Toolbar>
       </AppBar>
@@ -445,11 +449,26 @@ function App() {
             />
 
             <Route
+              path="/privacy"
+              element={
+                <ConsumerLayout>
+                  <PrivacyNoticePage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/terms"
+              element={
+                <ConsumerLayout>
+                  <TermsPage />
+                </ConsumerLayout>
+              }
+            />
+
+            <Route
               path="/login"
               element={
-                <ClinicalLayout>
-                  <LoginPage />
-                </ClinicalLayout>
+                <LoginPage />
               }
             />
 
@@ -458,7 +477,7 @@ function App() {
               path="/dashboard"
               element={
                 <ClinicalLayout>
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
                     <Dashboard />
                   </ProtectedRoute>
                 </ClinicalLayout>
@@ -488,7 +507,7 @@ function App() {
               path="/provider-dashboard"
               element={
                 <ClinicalLayout>
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
                     <ProviderDashboard />
                   </ProtectedRoute>
                 </ClinicalLayout>
@@ -498,7 +517,7 @@ function App() {
               path="/doctor-copilot"
               element={
                 <ClinicalLayout>
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
                     <DoctorCopilotPage />
                   </ProtectedRoute>
                 </ClinicalLayout>
@@ -508,7 +527,7 @@ function App() {
               path="/pilot-metrics"
               element={
                 <ClinicalLayout>
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
                     <PilotMetricsPage />
                   </ProtectedRoute>
                 </ClinicalLayout>
@@ -518,7 +537,7 @@ function App() {
               path="/growth"
               element={
                 <ClinicalLayout>
-                  <ProtectedRoute>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
                     <GrowthHubPage />
                   </ProtectedRoute>
                 </ClinicalLayout>

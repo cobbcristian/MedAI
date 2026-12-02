@@ -298,3 +298,115 @@ def test_demo_users_not_seeded_in_production(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDAI_ENV", "development")
     auth.seed_demo_users()
     assert auth.login_user("patient@medai.com", "demo123") is not None
+
+
+def test_jwt_secret_enforced_in_production(monkeypatch):
+    import auth
+    monkeypatch.setenv("MEDAI_ENV", "production")
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        auth.validate_security_config()
+    monkeypatch.setenv("JWT_SECRET", "dev-secret-change-in-production")
+    with pytest.raises(RuntimeError, match="JWT_SECRET"):
+        auth.validate_security_config()
+    monkeypatch.setenv("JWT_SECRET", "a-very-strong-random-production-secret-123456")
+    assert auth.get_jwt_secret() == "a-very-strong-random-production-secret-123456"
+
+
+def test_copilot_requires_clinician_auth():
+    r_unauth = client.post("/copilot/generate-soap", data={"context": "{}"})
+    assert r_unauth.status_code == 401
+    r_patient = client.post("/copilot/generate-soap", data={"context": "{}"}, headers=_auth_headers())
+    assert r_patient.status_code == 403
+
+
+def test_push_notifications_healthkit_labs_and_account_deletion(tmp_path, monkeypatch):
+    import uuid
+    db_file = str(tmp_path / "consumer_e2e.db")
+    monkeypatch.setenv("AUTH_DB_PATH", db_file)
+    monkeypatch.setenv("CONSUMER_DB_PATH", db_file)
+
+    email = f"member-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Florida Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    token = reg.json()["accessToken"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Push notification token registration & preferences
+    reg_tok = client.post(
+        "/api/notifications/register-token",
+        json={
+            "expo_push_token": "ExponentPushToken[test-token-123456]",
+            "platform": "ios",
+            "device_name": "iPhone 16 Pro",
+            "lab_alerts_enabled": True,
+        },
+        headers=headers,
+    )
+    assert reg_tok.status_code == 200
+    assert reg_tok.json()["registered"] is True
+
+    prefs = client.get("/api/notifications/preferences", headers=headers)
+    assert prefs.status_code == 200
+    assert prefs.json()["preferences"]["lab_alerts_enabled"] is True
+    assert prefs.json()["preferences"]["registered_devices"] == 1
+
+    upd = client.put("/api/notifications/preferences", json={"lab_alerts_enabled": False}, headers=headers)
+    assert upd.status_code == 200
+    assert upd.json()["preferences"]["lab_alerts_enabled"] is False
+
+    # 2. Apple HealthKit sync & read
+    hk_sync = client.post(
+        "/api/wearables/healthkit",
+        json={
+            "recorded_date": "2026-12-02",
+            "steps": 8420,
+            "heart_rate_avg": 68.5,
+            "heart_rate_resting": 59.0,
+            "sleep_hours": 7.6,
+            "source": "apple_healthkit",
+        },
+        headers=headers,
+    )
+    assert hk_sync.status_code == 200
+    assert hk_sync.json()["synced"] is True
+
+    hk_get = client.get("/api/wearables/healthkit", headers=headers)
+    assert hk_get.status_code == 200
+    assert hk_get.json()["latest"]["steps"] == 8420
+    assert hk_get.json()["latest"]["sleep_hours"] == 7.6
+
+    # 3. Persisted lab results & notification trigger
+    lab_post = client.post(
+        "/api/labs/results",
+        json={
+            "panel_name": "Florida Preventive Baseline Panel",
+            "status": "ready",
+            "collected_at": "2026-12-01",
+            "clinician_name": "Dr. Florida Reviewer",
+            "summary_note": "Informational preventive overview. Not a diagnosis.",
+            "biomarkers": [
+                {"name": "ApoB", "value": "82", "unit": "mg/dL", "reference_range": "< 90", "status": "in_range"}
+            ],
+            "notify": False,
+        },
+        headers=headers,
+    )
+    assert lab_post.status_code == 200
+    labs_get = client.get("/api/labs/results", headers=headers)
+    assert labs_get.status_code == 200
+    assert len(labs_get.json()["results"]) == 1
+    assert labs_get.json()["results"][0]["panel_name"] == "Florida Preventive Baseline Panel"
+
+    # 4. In-app account deletion
+    del_res = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+
+    # Token and login must now fail
+    assert client.get("/api/auth/me", headers=headers).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "strongpassword123"}).status_code == 401
+

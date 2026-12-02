@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Box,
@@ -9,41 +9,33 @@ import {
 } from '@mui/material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import aiService from '../../services/aiService';
-import { getApiErrorMessage } from '../../services/api';
+import api, { getApiErrorMessage } from '../../services/api';
 
 const JOURNEY = [
   {
     title: 'Bloodwork',
-    subtitle: 'Explore your biomarkers',
+    subtitle: 'Preventive biomarker tracking & lab updates',
     path: '/services/diagnostics',
-    action: 'View results →',
+    action: 'Explore bloodwork →',
   },
   {
     title: 'Body scans',
-    subtitle: 'Advanced medical imaging',
+    subtitle: 'Imaging coordination with radiologist review',
     path: '/services/imaging',
     action: 'Explore scans →',
   },
   {
-    title: 'Weight management',
-    subtitle: 'Personalized clinical care',
-    path: '/services/men',
-    action: 'Start program →',
+    title: 'Longevity & Apple Health',
+    subtitle: 'Steps, heart rate, and sleep trends',
+    path: '/services/longevity',
+    action: 'Explore longevity →',
   },
   {
-    title: 'Treatments',
-    subtitle: 'Manage your medications',
-    path: '/medical-records',
-    action: 'Open records →',
+    title: 'Privacy & account',
+    subtitle: 'Manage alerts, security, or delete account',
+    path: '/security-privacy',
+    action: 'Open privacy controls →',
   },
-];
-
-const OVERVIEW = [
-  { label: 'LDL cholesterol', value: '98', unit: 'mg/dL', note: 'In range' },
-  { label: 'HbA1c', value: '5.3', unit: '%', note: 'In range' },
-  { label: 'Vitamin D', value: '28', unit: 'ng/mL', note: 'Monitor' },
-  { label: 'Resting HR', value: '62', unit: 'bpm', note: 'From wearable' },
 ];
 
 const HealthHubDashboard = () => {
@@ -51,27 +43,83 @@ const HealthHubDashboard = () => {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [loading, setLoading] = useState(false);
+  const [healthkit, setHealthkit] = useState(null);
+  const [labs, setLabs] = useState([]);
+
+  useEffect(() => {
+    let active = true;
+    const load = async () => {
+      try {
+        const [hkRes, labRes] = await Promise.allSettled([
+          api.get('/api/wearables/healthkit?limit=1'),
+          api.get('/api/labs/results'),
+        ]);
+        if (!active) return;
+        if (hkRes.status === 'fulfilled' && hkRes.value?.data?.latest) {
+          setHealthkit(hkRes.value.data.latest);
+        }
+        if (labRes.status === 'fulfilled' && Array.isArray(labRes.value?.data?.results)) {
+          setLabs(labRes.value.data.results);
+        }
+      } catch (e) {
+        // graceful empty state
+      }
+    };
+    load();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const latestPanel = labs[0] || null;
+  const overviewCards = [
+    {
+      label: 'Daily steps (Apple Health)',
+      value: healthkit?.steps != null ? Number(healthkit.steps).toLocaleString() : '—',
+      unit: healthkit?.steps != null ? 'steps' : '',
+      note: healthkit ? `Synced ${healthkit.recorded_date}` : 'Connect Apple Health in iOS app',
+    },
+    {
+      label: 'Resting heart rate',
+      value: healthkit?.heart_rate_resting != null ? String(Math.round(healthkit.heart_rate_resting)) : '—',
+      unit: healthkit?.heart_rate_resting != null ? 'bpm' : '',
+      note: healthkit ? 'Apple Health summary' : 'No reading synced yet',
+    },
+    {
+      label: 'Sleep duration',
+      value: healthkit?.sleep_hours != null ? Number(healthkit.sleep_hours).toFixed(1) : '—',
+      unit: healthkit?.sleep_hours != null ? 'hrs' : '',
+      note: healthkit ? 'Last synced night' : 'No sleep synced yet',
+    },
+    {
+      label: 'Lab summaries',
+      value: String(labs.length),
+      unit: labs.length === 1 ? 'panel' : 'panels',
+      note: latestPanel ? `${latestPanel.panel_name} (${latestPanel.status})` : 'No lab panels uploaded yet',
+    },
+  ];
 
   const askAssistant = async () => {
     if (!question.trim()) return;
     setLoading(true);
     setAnswer('');
     try {
-      const analysis = await aiService.comprehensiveDiagnosis({
-        symptoms: question.trim(),
-        freeText: question.trim(),
+      const { data } = await api.post('/api/knowledge/query', {
+        question: question.trim(),
+        top_k: 4,
       });
       setAnswer(
         [
-          analysis.summary,
+          data?.answer || 'Educational information is available when you consult a licensed clinician.',
           '',
-          ...(analysis.recommendations || []).map((r) => `• ${r}`),
-          '',
-          'This is not medical advice. Use it to prepare questions for your clinician.',
+          data?.disclaimer ||
+            'Educational preparation only. Not medical advice or a diagnosis. In an emergency, call 911.',
         ].join('\n')
       );
     } catch (e) {
-      setAnswer(getApiErrorMessage(e));
+      setAnswer(
+        `${getApiErrorMessage(e)}\n\nNote: MedAI provides educational health information only and never provides medical diagnosis. Call 911 for emergencies.`
+      );
     } finally {
       setLoading(false);
     }
@@ -89,7 +137,7 @@ const HealthHubDashboard = () => {
             mb: 1,
           }}
         >
-          Your personal health platform
+          Your personal health platform · Florida
         </Typography>
         <Typography
           component={motion.h1}
@@ -98,10 +146,10 @@ const HealthHubDashboard = () => {
           variant="h2"
           sx={{ fontSize: { xs: '2.4rem', md: '3.2rem' }, mb: 1 }}
         >
-          Your health overview
+          Your wellness overview
         </Typography>
-        <Typography sx={{ color: 'text.secondary', mb: 5, maxWidth: 520 }}>
-          Take control of your health. Results, treatments, and wellness data in one place.
+        <Typography sx={{ color: 'text.secondary', mb: 5, maxWidth: 560 }}>
+          Follow your synced Apple Health metrics, preventive lab summaries, and preparation notes in one place.
         </Typography>
 
         <Box
@@ -112,7 +160,7 @@ const HealthHubDashboard = () => {
             mb: 6,
           }}
         >
-          {OVERVIEW.map((item, i) => (
+          {overviewCards.map((item, i) => (
             <Box
               key={item.label}
               component={motion.div}
@@ -136,9 +184,11 @@ const HealthHubDashboard = () => {
                 }}
               >
                 {item.value}
-                <Typography component="span" sx={{ fontSize: '0.95rem', ml: 0.5, color: 'text.secondary' }}>
-                  {item.unit}
-                </Typography>
+                {item.unit && (
+                  <Typography component="span" sx={{ fontSize: '0.95rem', ml: 0.5, color: 'text.secondary' }}>
+                    {item.unit}
+                  </Typography>
+                )}
               </Typography>
               <Typography sx={{ mt: 1, fontSize: 13, color: 'secondary.main' }}>{item.note}</Typography>
             </Box>
@@ -146,10 +196,10 @@ const HealthHubDashboard = () => {
         </Box>
 
         <Typography variant="h4" sx={{ mb: 1, fontSize: { xs: '1.75rem', md: '2rem' } }}>
-          Your health journey
+          Your preventive journey
         </Typography>
         <Typography sx={{ color: 'text.secondary', mb: 3 }}>
-          Bloodwork, imaging, treatments, and longevity — connected.
+          Bloodwork coordination, imaging navigation, wearables, and privacy controls.
         </Typography>
 
         <Box
@@ -195,15 +245,15 @@ const HealthHubDashboard = () => {
           }}
         >
           <Typography variant="h4" sx={{ mb: 1, fontSize: { xs: '1.6rem', md: '1.9rem' } }}>
-            MedAI Health Assistant
+            MedAI Educational Companion
           </Typography>
-          <Typography sx={{ opacity: 0.75, mb: 3, maxWidth: 520 }}>
-            Understand your results and prepare questions for your doctor.
+          <Typography sx={{ opacity: 0.75, mb: 3, maxWidth: 560 }}>
+            Learn what common preventive biomarkers mean and prepare questions for your licensed clinician.
           </Typography>
           <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 1.5 }}>
             <TextField
               fullWidth
-              placeholder="Ask about your health results..."
+              placeholder="Ask about a wellness metric or lab term (educational only)..."
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && askAssistant()}
@@ -224,7 +274,7 @@ const HealthHubDashboard = () => {
               onClick={askAssistant}
               sx={{ bgcolor: '#F4F7F6', color: '#0F1C1A', px: 3, '&:hover': { bgcolor: '#FFFFFF' } }}
             >
-              {loading ? 'Thinking…' : 'Ask'}
+              {loading ? 'Loading…' : 'Ask'}
             </Button>
           </Box>
           {answer && (
@@ -245,22 +295,19 @@ const HealthHubDashboard = () => {
 
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5, mb: 3 }}>
           <Button variant="contained" onClick={() => navigate('/appointments')}>
-            Book consultation
-          </Button>
-          <Button variant="outlined" onClick={() => navigate('/video-calls')}>
-            Video visit
+            Schedule check-in
           </Button>
           <Button variant="outlined" onClick={() => navigate('/memberships')}>
-            Upgrade membership
+            Planned memberships
           </Button>
-          <Button variant="outlined" onClick={() => navigate('/chat')}>
-            Message care team
+          <Button variant="outlined" onClick={() => navigate('/security-privacy')}>
+            Privacy & account deletion
           </Button>
         </Box>
 
         <Alert severity="info">
-          Illustrative biomarkers for product demo. Real lab and imaging results require partner integrations
-          and clinician review. AI output is not a diagnosis.
+          MedAI provides educational wellness tracking only and does not diagnose, treat, cure, or prevent any disease.
+          Always consult a licensed healthcare professional for clinical advice. For medical emergencies, call 911.
         </Alert>
       </Container>
     </Box>

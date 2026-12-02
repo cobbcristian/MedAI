@@ -81,3 +81,30 @@ def add_message(room_id: str, sender: str, text: str, extra: Dict = None) -> Dic
         return {"sender": sender, "text": text, "timestamp": datetime.utcnow().isoformat(), **(extra or {})}
     finally:
         conn.close()
+
+
+def delete_user_messages(user_id: str) -> int:
+    """Remove chat messages for rooms owned by user_id during account deletion."""
+    if not user_id:
+        return 0
+    _init()
+    conn = _get_conn()
+    try:
+        cur = conn.cursor()
+        pattern_prefix = f"user_{user_id}%"
+        pattern_part = f"user_%_{user_id}%"
+        if _USE_PG:
+            cur.execute(
+                "DELETE FROM chat_messages WHERE room_id LIKE %s OR room_id LIKE %s",
+                (pattern_prefix, pattern_part),
+            )
+        else:
+            cur.execute(
+                "DELETE FROM chat_messages WHERE room_id LIKE ? OR room_id LIKE ?",
+                (pattern_prefix, pattern_part),
+            )
+        deleted = cur.rowcount or 0
+        conn.commit()
+        return deleted
+    finally:
+        conn.close()

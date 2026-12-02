@@ -19,9 +19,12 @@ import api from '../../services/api';
 
 const MembershipPage = () => {
   const navigate = useNavigate();
-  const [selected, setSelected] = useState(null);
   const [subscribing, setSubscribing] = useState(false);
   const [status, setStatus] = useState(null);
+  const isNativeApp =
+    typeof window !== 'undefined' &&
+    (Boolean(window.__MEDAI_NATIVE__) ||
+      new URLSearchParams(window.location.search).get('native') === '1');
 
   const [payingMembers, setPayingMembers] = useState(1000);
   const [basicPct, setBasicPct] = useState(40);
@@ -51,8 +54,14 @@ const MembershipPage = () => {
   }, [payingMembers, basicPct, premierPct]);
 
   const handleSubscribe = async (tier) => {
-    setSelected(tier);
     setStatus(null);
+    if (isNativeApp) {
+      setStatus({
+        type: 'info',
+        message: `${tier.name} is part of our upcoming Florida launch. Manage or enroll in clinical memberships on the MedAI web portal after partner clinic activation.`,
+      });
+      return;
+    }
     setSubscribing(true);
     try {
       const { data } = await api.post('/payments/create-subscription', {
@@ -66,12 +75,12 @@ const MembershipPage = () => {
       }
       setStatus({
         type: 'success',
-        message: data?.message || `Demo: ${tier.name} membership started. Sign in to open your health hub.`,
+        message: data?.message || `${tier.name} preview selected. Sign in to open your health hub.`,
       });
     } catch (e) {
       setStatus({
-        type: 'success',
-        message: `Demo mode: ${tier.name} selected. Clinical partners and Stripe live keys are required for real billing.`,
+        type: 'info',
+        message: `${tier.name} preview selected for Florida launch planning. Clinical partner activation is required before live billing.`,
       });
     } finally {
       setSubscribing(false);
@@ -176,7 +185,8 @@ const MembershipPage = () => {
         </Alert>
       </Container>
 
-      {/* Revenue calculator */}
+      {/* Revenue calculator (hidden inside iOS mobile WebView for consumer clarity) */}
+      {!isNativeApp && (
       <Box sx={{ bgcolor: '#0F1C1A', color: '#F4F7F6', py: { xs: 8, md: 10 }, mt: 6 }}>
         <Container maxWidth="md">
           <Typography variant="h3" sx={{ mb: 1, fontSize: { xs: '2rem', md: '2.5rem' } }}>
@@ -251,6 +261,7 @@ const MembershipPage = () => {
           </Box>
         </Container>
       </Box>
+      )}
 
       <Dialog open={Boolean(status)} onClose={() => setStatus(null)} maxWidth="sm" fullWidth>
         <DialogTitle>Membership</DialogTitle>

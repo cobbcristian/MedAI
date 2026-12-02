@@ -184,13 +184,19 @@ const ConsumerLayout = ({ children }) => {
             <Button component={RouterLink} to="/memberships" sx={{ color: '#A8C5BF' }}>
               Memberships
             </Button>
+            <Button component={RouterLink} to="/privacy" sx={{ color: '#A8C5BF' }}>
+              Privacy notice
+            </Button>
+            <Button component={RouterLink} to="/terms" sx={{ color: '#A8C5BF' }}>
+              Terms
+            </Button>
             <Button component={RouterLink} to="/login" sx={{ color: '#A8C5BF' }}>
-              Provider / admin sign in
+              Member sign in
             </Button>
           </Box>
-          <Typography variant="caption" sx={{ opacity: 0.55, display: 'block', maxWidth: 640 }}>
-            MedAI is a technology platform. Clinical services are provided by licensed healthcare professionals.
-            This is not medical advice. Imaging and lab services require appropriate clinical oversight and partner agreements.
+          <Typography variant="caption" sx={{ opacity: 0.65, display: 'block', maxWidth: 680 }}>
+            MedAI is a preventive-health technology platform launching first in Florida. Clinical services are provided by independent licensed healthcare professionals.
+            Information in MedAI is educational and is not medical advice, diagnosis, or treatment. For medical emergencies, call 911.
           </Typography>
         </Container>
       </Box>

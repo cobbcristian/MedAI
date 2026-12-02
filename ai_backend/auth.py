@@ -4,10 +4,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 
-_USE_PG = os.environ.get("DATABASE_URL", "").startswith("postgresql")
+def _use_pg() -> bool:
+    return os.environ.get("DATABASE_URL", "").startswith("postgresql")
+
 
 def _get_conn():
-    if _USE_PG:
+    if _use_pg():
         import psycopg2
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         return conn
@@ -17,10 +19,11 @@ def _get_conn():
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def _init_db():
     conn = _get_conn()
     try:
-        if _USE_PG:
+        if _use_pg():
             conn.cursor().execute("""
                 CREATE TABLE IF NOT EXISTS users (
                     id TEXT PRIMARY KEY,
@@ -57,9 +60,29 @@ def _verify_password(plain: str, hashed: str) -> bool:
     except Exception:
         return False
 
+_INSECURE_DEFAULTS = frozenset({"", "dev-secret-change-in-production", "changeme", "secret"})
+
+
+def get_jwt_secret() -> str:
+    """Return JWT signing secret. Fails closed in production if unset or default."""
+    secret = (os.environ.get("JWT_SECRET") or "").strip()
+    if secret.lower() in _INSECURE_DEFAULTS or len(secret) < 16:
+        if is_dev_environment():
+            return secret or "dev-only-insecure-secret-for-local-tests"
+        raise RuntimeError(
+            "JWT_SECRET must be set to a strong secret (>=16 chars) in production."
+        )
+    return secret
+
+
+def validate_security_config() -> None:
+    """Validate required security environment settings at startup."""
+    get_jwt_secret()
+
+
 def _create_tokens(user_id: str, email: str, role: str) -> Dict[str, str]:
     from jose import jwt
-    secret = os.environ.get("JWT_SECRET") or "dev-secret-change-in-production"
+    secret = get_jwt_secret()
     now = datetime.now(timezone.utc)
     access = jwt.encode(
         {"sub": user_id, "email": email, "role": role, "exp": now + timedelta(hours=1), "type": "access"},
@@ -74,17 +97,17 @@ def _create_tokens(user_id: str, email: str, role: str) -> Dict[str, str]:
 def _decode_token(token: str) -> Optional[Dict]:
     from jose import jwt
     try:
-        return jwt.decode(token, os.environ.get("JWT_SECRET") or "dev-secret-change-in-production", algorithms=["HS256"])
+        return jwt.decode(token, get_jwt_secret(), algorithms=["HS256"])
     except Exception:
         return None
 
 def _row_to_user(row) -> Dict:
-    if _USE_PG:
+    if _use_pg():
         return {"id": str(row[0]), "email": row[1], "name": row[3], "role": row[4]}
     return {"id": row["id"], "email": row["email"], "name": row["name"], "role": row["role"]}
 
 def _get_password_hash(row):
-    return row[2] if _USE_PG else row["password_hash"]
+    return row[2] if _use_pg() else row["password_hash"]
 
 def is_dev_environment() -> bool:
     """True only when MEDAI_ENV is explicitly dev/development/local/test.
@@ -109,7 +132,8 @@ def _create_user(email: str, password: str, name: str, role: str = "patient") ->
     conn = _get_conn()
     try:
         uid = str(uuid.uuid4())
-        if _USE_PG:
+        pg = _use_pg()
+        if pg:
             cur = conn.cursor()
             cur.execute(
                 "INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
@@ -145,7 +169,8 @@ def login_user(email: str, password: str) -> Optional[Dict[str, Any]]:
     _init_db()
     conn = _get_conn()
     try:
-        if _USE_PG:
+        pg = _use_pg()
+        if pg:
             cur = conn.cursor()
             cur.execute("SELECT id, email, password_hash, name, role FROM users WHERE email = %s", (email.lower(),))
             row = cur.fetchone()
@@ -153,7 +178,7 @@ def login_user(email: str, password: str) -> Optional[Dict[str, Any]]:
             row = conn.execute("SELECT * FROM users WHERE email = ?", (email.lower(),)).fetchone()
         if not row or not _verify_password(password, _get_password_hash(row)):
             return None
-        tokens = _create_tokens(row[0] if _USE_PG else row["id"], row[1] if _USE_PG else row["email"], row[4] if _USE_PG else row["role"])
+        tokens = _create_tokens(row[0] if pg else row["id"], row[1] if pg else row["email"], row[4] if pg else row["role"])
         return {
             "user": _row_to_user(row),
             "accessToken": tokens["accessToken"],
@@ -169,7 +194,7 @@ def get_user_by_token(access_token: str) -> Optional[Dict]:
     _init_db()
     conn = _get_conn()
     try:
-        if _USE_PG:
+        if _use_pg():
             cur = conn.cursor()
             cur.execute("SELECT id, email, password_hash, name, role FROM users WHERE id = %s", (payload["sub"],))
             row = cur.fetchone()
@@ -188,7 +213,8 @@ def refresh_tokens(refresh_token: str) -> Optional[Dict[str, str]]:
     _init_db()
     conn = _get_conn()
     try:
-        if _USE_PG:
+        pg = _use_pg()
+        if pg:
             cur = conn.cursor()
             cur.execute("SELECT id, email, role FROM users WHERE id = %s", (payload["sub"],))
             row = cur.fetchone()
@@ -196,11 +222,45 @@ def refresh_tokens(refresh_token: str) -> Optional[Dict[str, str]]:
             row = conn.execute("SELECT id, email, role FROM users WHERE id = ?", (payload["sub"],)).fetchone()
         if not row:
             return None
-        uid = row[0] if _USE_PG else row["id"]
-        email = row[1] if _USE_PG else row["email"]
-        role = row[2] if _USE_PG else row["role"]
+        uid = row[0] if pg else row["id"]
+        email = row[1] if pg else row["email"]
+        role = row[2] if pg else row["role"]
         tokens = _create_tokens(uid, email, role)
         return {"accessToken": tokens["accessToken"], "refreshToken": tokens["refreshToken"]}
+    finally:
+        conn.close()
+
+
+def verify_user_password(user_id: str, password: str) -> bool:
+    _init_db()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        if pg:
+            cur = conn.cursor()
+            cur.execute("SELECT password_hash FROM users WHERE id = %s", (user_id,))
+            row = cur.fetchone()
+            return bool(row and _verify_password(password, row[0]))
+        row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user_id,)).fetchone()
+        return bool(row and _verify_password(password, row["password_hash"]))
+    finally:
+        conn.close()
+
+
+def delete_user_account(user_id: str) -> bool:
+    """Permanently delete a user account row. Returns True if deleted."""
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
+            deleted = cur.rowcount > 0
+            conn.commit()
+            return deleted
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        conn.commit()
+        return cur.rowcount > 0
     finally:
         conn.close()
 

@@ -32,7 +32,7 @@ const ImagingPage = () => (
       },
     ]}
     primaryCta={{ label: 'Explore Premier', path: '/memberships' }}
-    secondaryCta={{ label: 'Scan tools (clinician)', path: '/scan-analysis' }}
+    secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Imaging services require licensed radiologists and imaging-center partnerships. MedAI does not operate MRI facilities and does not promise that scans prevent or detect every disease."
   />
 );

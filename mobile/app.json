@@ -1,0 +1,74 @@
+{
+  "expo": {
+    "name": "MedAI",
+    "slug": "medai",
+    "scheme": "medai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.cristiancobb.medai",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "MedAI uses Face ID to quickly and securely unlock your personal health membership account.",
+        "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising."
+      }
+    },
+    "android": {
+      "package": "com.cristiancobb.medai",
+      "adaptiveIcon": {
+        "backgroundColor": "#0F3D38",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "MedAI uses Face ID to quickly and securely unlock your personal health membership account."
+        }
+      ],
+      "expo-notifications",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising.",
+          "NSHealthUpdateUsageDescription": false,
+          "background": false
+        }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0F3D38"
+        }
+      ]
+    ],
+    "extra": {
+      "region": "Florida",
+      "apiUrl": "https://medai-fl-api.azurewebsites.net",
+      "webUrl": "https://medai-rho.vercel.app",
+      "eas": {
+        "projectId": "c93e9353-30ca-4385-a581-10162fd1e5f3"
+      }
+    },
+    "owner": "cristian.cobb"
+  }
+}

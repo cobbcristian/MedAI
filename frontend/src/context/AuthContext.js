@@ -123,22 +123,25 @@ export const AuthProvider = ({ children }) => {
     };
   }, [state.token, state.refreshToken, navigate]);
 
-  // Check authentication status on mount
+  // Check authentication status on mount & sync with native WebView token injection
   useEffect(() => {
-    const checkAuth = async () => {
+    const syncNativeOrStoredAuth = async () => {
       try {
-        if (state.token) {
-          const response = await api.get('/api/auth/me');
+        const storedToken = localStorage.getItem('token');
+        const storedRefresh = localStorage.getItem('refreshToken');
+        if (storedToken) {
+          const response = await api.get('/api/auth/me', {
+            headers: { Authorization: `Bearer ${storedToken}` },
+          });
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
               user: response.data.user,
-              accessToken: state.token,
-              refreshToken: state.refreshToken,
+              accessToken: storedToken,
+              refreshToken: storedRefresh,
             },
           });
         } else {
-          // No auto-login - user needs to manually select role
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
@@ -147,8 +150,24 @@ export const AuthProvider = ({ children }) => {
       }
     };
 
-    checkAuth();
+    syncNativeOrStoredAuth();
+
+    const handleNativeAuth = () => {
+      syncNativeOrStoredAuth();
+    };
+    window.addEventListener('medai-native-auth', handleNativeAuth);
+    return () => window.removeEventListener('medai-native-auth', handleNativeAuth);
   }, []);
+
+  const postToNative = (payload) => {
+    try {
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+      }
+    } catch (e) {
+      // ignore outside native WebView
+    }
+  };
 
   const login = async (credentials) => {
     try {
@@ -164,6 +183,7 @@ export const AuthProvider = ({ children }) => {
 
       localStorage.setItem('token', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
+      postToNative({ type: 'AUTH_LOGIN', user, accessToken, refreshToken });
 
       return { success: true, user };
     } catch (error) {
@@ -187,8 +207,9 @@ export const AuthProvider = ({ children }) => {
 
       localStorage.setItem('token', accessToken);
       localStorage.setItem('refreshToken', refreshToken);
+      postToNative({ type: 'AUTH_LOGIN', user, accessToken, refreshToken });
 
-      return { success: true };
+      return { success: true, user };
     } catch (error) {
       console.error('Registration failed:', error);
       dispatch({ type: 'SET_LOADING', payload: false });
@@ -200,7 +221,24 @@ export const AuthProvider = ({ children }) => {
     dispatch({ type: 'LOGOUT' });
     localStorage.removeItem('token');
     localStorage.removeItem('refreshToken');
+    postToNative({ type: 'LOGOUT' });
     navigate('/');
+  };
+
+  const deleteAccount = async (password) => {
+    try {
+      const payload = { confirm: true };
+      if (password) payload.password = password;
+      await api.delete('/api/auth/account', { data: payload });
+      dispatch({ type: 'LOGOUT' });
+      localStorage.removeItem('token');
+      localStorage.removeItem('refreshToken');
+      postToNative({ type: 'ACCOUNT_DELETED' });
+      navigate('/');
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: getApiErrorMessage(error) };
+    }
   };
 
   const updateUser = (userData) => {
@@ -245,6 +283,7 @@ export const AuthProvider = ({ children }) => {
     login,
     register,
     logout,
+    deleteAccount,
     updateUser,
     verifyEmail,
     forgotPassword,

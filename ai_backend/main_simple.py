@@ -155,8 +155,9 @@ def _cleanup_old_uploads():
 
 @asynccontextmanager
 async def lifespan(app):
+    from auth import seed_demo_users, validate_security_config
+    validate_security_config()
     try:
-        from auth import seed_demo_users
         seed_demo_users()
     except Exception:
         pass
@@ -168,8 +169,8 @@ async def lifespan(app):
     yield
 
 app = FastAPI(
-    title="AI Telemedicine Analysis API",
-    description="AI-powered medical scan analysis, bloodwork parsing, and recovery prediction",
+    title="MedAI Preventive Health API",
+    description="Consumer preventive-health platform API for Florida-first wellness tracking, clinician-reviewed lab summaries, and Apple HealthKit sync.",
     version="1.0.0",
     lifespan=lifespan
 )
@@ -211,15 +212,16 @@ async def add_security_headers(request, call_next):
 @app.get("/")
 async def root():
     return {
-        "message": "AI Telemedicine Analysis API", 
+        "message": "MedAI Preventive Health Platform API",
         "status": "running",
+        "region": "Florida-first consumer launch",
         "features": [
-            "Bloodwork Analysis with Cancer Risk Assessment",
-            "X-ray AI Analysis with Doctor Notes", 
-            "Medication Tracking and Life Impact Analysis",
-            "Vaccination Records and Missing Vaccines",
-            "Surgical Procedure Guides for Doctors"
-        ]
+            "Preventive Biomarker Overview & Tracking",
+            "Imaging Coordination & Radiologist Report Storage",
+            "Medication Reference & Care Team Messaging",
+            "Apple HealthKit Wellness Sync (Steps, Heart Rate, Sleep)",
+            "Lab Result Push Alerts & In-App Account Deletion",
+        ],
     }
 
 @app.get("/health")
@@ -229,14 +231,25 @@ async def health_check():
 @app.get("/health/ready")
 async def readiness_check():
     """Production readiness: reports configured features (no secrets)."""
+    from auth import get_jwt_secret, is_dev_environment
+    jwt_ok = False
+    try:
+        s = get_jwt_secret()
+        jwt_ok = bool(s) and s.lower() not in ("", "dev-secret-change-in-production")
+    except Exception:
+        jwt_ok = False
     return {
-        "status": "healthy",
+        "status": "healthy" if jwt_ok else "misconfigured",
+        "environment": "development" if is_dev_environment() else "production",
         "features": {
             "openai": bool(os.environ.get("OPENAI_API_KEY")),
             "stripe": bool(os.environ.get("STRIPE_SECRET_KEY")),
             "database": bool(os.environ.get("DATABASE_URL")),
             "crm_leads": crm_storage_backend(),
-            "jwt_secret_set": os.environ.get("JWT_SECRET", "").lower() not in ("", "dev-secret-change-in-production"),
+            "jwt_secret_set": jwt_ok,
+            "push_notifications": True,
+            "healthkit_sync": True,
+            "account_deletion": True,
         },
     }
 
@@ -248,14 +261,14 @@ async def metrics():
 @app.get("/test")
 async def test_endpoint():
     return {
-        "message": "Test endpoint working", 
+        "message": "Test endpoint working",
         "features": [
-            "Bloodwork Analysis with Cancer Risk Assessment",
-            "X-ray AI Analysis with Doctor Notes",
-            "Medication Tracking and Life Impact Analysis", 
-            "Vaccination Records and Missing Vaccines",
-            "Surgical Procedure Guides for Doctors"
-        ]
+            "Preventive Biomarker Overview & Tracking",
+            "Imaging Coordination",
+            "Medication Reference Tracking",
+            "Apple HealthKit Wellness Sync",
+            "Lab Result Push Alerts",
+        ],
     }
 
 
@@ -417,6 +430,276 @@ async def auth_refresh(req: RefreshRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+class DeleteAccountRequest(BaseModel):
+    confirm: bool = True
+    password: Optional[str] = None
+
+
+class PushTokenRequest(BaseModel):
+    expo_push_token: str
+    platform: str = "ios"
+    device_name: Optional[str] = None
+    lab_alerts_enabled: bool = True
+
+
+class NotificationPrefsRequest(BaseModel):
+    lab_alerts_enabled: bool
+
+
+class LabBiomarkerEntry(BaseModel):
+    name: str
+    value: Optional[str] = None
+    unit: Optional[str] = None
+    reference_range: Optional[str] = None
+    status: str = "in_range"
+    educational_note: Optional[str] = None
+
+
+class LabResultCreateRequest(BaseModel):
+    panel_name: str
+    status: str = "ready"
+    collected_at: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    clinician_name: Optional[str] = None
+    summary_note: Optional[str] = None
+    biomarkers: List[LabBiomarkerEntry] = []
+    notify: bool = True
+
+
+class LabReadyNotifyRequest(BaseModel):
+    panel_name: str = "Preventive Biomarker Panel"
+    panel_id: Optional[str] = None
+    create_sample_if_empty: bool = False
+
+
+class HealthKitSyncRequest(BaseModel):
+    recorded_date: str
+    steps: Optional[int] = None
+    heart_rate_avg: Optional[float] = None
+    heart_rate_resting: Optional[float] = None
+    sleep_hours: Optional[float] = None
+    source: str = "apple_healthkit"
+
+
+def _perform_account_deletion(request: Request, current_user: Dict, req: Optional[DeleteAccountRequest]) -> Dict[str, Any]:
+    uid = str(current_user.get("id") or "")
+    if not uid:
+        raise HTTPException(status_code=400, detail="Invalid user session")
+    if req is not None and not req.confirm:
+        raise HTTPException(status_code=400, detail="Account deletion must be confirmed")
+    if req is not None and req.password:
+        from auth import verify_user_password
+        if not verify_user_password(uid, req.password):
+            raise HTTPException(status_code=403, detail="Incorrect password")
+
+    from auth import delete_user_account
+    from chat_store import delete_user_messages
+    from consumer_store import delete_all_consumer_data
+
+    consumer_counts = delete_all_consumer_data(uid)
+    chat_deleted = delete_user_messages(uid)
+    _appointments_store.pop(uid, None)
+    _insurance_store.get("info", {}).pop(uid, None)
+    _insurance_store.get("claims", {}).pop(uid, None)
+    user_deleted = delete_user_account(uid)
+    _log_phi_access_sync(request, current_user, "delete", "account", uid, success=user_deleted)
+
+    return {
+        "success": True,
+        "deleted": user_deleted,
+        "removed": {**consumer_counts, "chat_messages": chat_deleted},
+        "message": "Your MedAI account and associated health records have been permanently deleted.",
+    }
+
+
+@app.delete("/api/auth/account")
+async def delete_account(
+    request: Request,
+    req: Optional[DeleteAccountRequest] = None,
+    current_user: Dict = Depends(get_current_user),
+):
+    return _perform_account_deletion(request, current_user, req)
+
+
+@app.post("/api/auth/delete-account")
+async def delete_account_post(
+    request: Request,
+    req: Optional[DeleteAccountRequest] = None,
+    current_user: Dict = Depends(get_current_user),
+):
+    return _perform_account_deletion(request, current_user, req)
+
+
+@app.post("/api/notifications/register-token")
+async def register_push_token(
+    req: PushTokenRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    tok = (req.expo_push_token or "").strip()
+    if len(tok) < 10:
+        raise HTTPException(status_code=400, detail="Invalid push token")
+    from consumer_store import upsert_push_token
+    saved = upsert_push_token(
+        user_id=str(current_user["id"]),
+        expo_push_token=tok,
+        platform=(req.platform or "ios").strip().lower(),
+        device_name=req.device_name,
+        lab_alerts_enabled=req.lab_alerts_enabled,
+    )
+    return {"success": True, "registered": True, "device": saved}
+
+
+@app.delete("/api/notifications/register-token")
+async def unregister_push_token(
+    expo_push_token: Optional[str] = None,
+    current_user: Dict = Depends(get_current_user),
+):
+    from consumer_store import remove_push_token
+    removed = remove_push_token(str(current_user["id"]), expo_push_token)
+    return {"success": True, "removed": removed}
+
+
+@app.get("/api/notifications/preferences")
+async def get_notification_preferences(current_user: Dict = Depends(get_current_user)):
+    from consumer_store import get_notification_prefs
+    return {"success": True, "preferences": get_notification_prefs(str(current_user["id"]))}
+
+
+@app.put("/api/notifications/preferences")
+async def update_notification_preferences(
+    req: NotificationPrefsRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    from consumer_store import set_notification_prefs
+    prefs = set_notification_prefs(str(current_user["id"]), req.lab_alerts_enabled)
+    return {"success": True, "preferences": prefs}
+
+
+@app.post("/api/notifications/lab-ready")
+async def trigger_lab_ready_notification(
+    req: LabReadyNotifyRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    from consumer_store import create_lab_result, list_lab_results, list_user_push_tokens
+    from services.push_notifications import send_lab_ready_push
+
+    uid = str(current_user["id"])
+    panel_id = req.panel_id
+    if req.create_sample_if_empty and not list_lab_results(uid, limit=1):
+        created = create_lab_result(
+            user_id=uid,
+            panel_name=req.panel_name or "Preventive Biomarker Panel",
+            status="ready",
+            collected_at=datetime.now().date().isoformat(),
+            reviewed_at=datetime.now().isoformat(),
+            clinician_name="MedAI Florida Clinical Review Team",
+            summary_note="Educational biomarker summary ready for discussion with your licensed clinician. Not a diagnosis.",
+            biomarkers=[
+                {"name": "Fasting Glucose", "value": "88", "unit": "mg/dL", "reference_range": "70–99", "status": "in_range", "educational_note": "Within standard fasting reference range."},
+                {"name": "Vitamin D (25-OH)", "value": "34", "unit": "ng/mL", "reference_range": "30–100", "status": "in_range", "educational_note": "Within reference range; review seasonal trends with your clinician."},
+                {"name": "Apolipoprotein B", "value": "84", "unit": "mg/dL", "reference_range": "< 90", "status": "in_range", "educational_note": "Informational lipid marker for preventive discussion."},
+            ],
+        )
+        panel_id = created["id"]
+
+    tokens = list_user_push_tokens(uid)
+    delivery = await send_lab_ready_push(tokens, panel_name=req.panel_name, panel_id=panel_id)
+    return {"success": True, "panel_id": panel_id, "delivery": delivery}
+
+
+@app.get("/api/labs/results")
+async def get_lab_results(
+    request: Request,
+    current_user: Dict = Depends(get_current_user),
+):
+    uid = str(current_user["id"])
+    _log_phi_access_sync(request, current_user, "read", "lab_results", uid)
+    from consumer_store import list_lab_results
+    results = list_lab_results(uid)
+    return {
+        "success": True,
+        "results": results,
+        "disclaimer": "Lab summaries are for educational tracking and clinician review only. MedAI does not diagnose, treat, or cure disease.",
+    }
+
+
+@app.post("/api/labs/results")
+async def add_lab_result(
+    request: Request,
+    req: LabResultCreateRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    uid = str(current_user["id"])
+    _log_phi_access_sync(request, current_user, "create", "lab_results", uid)
+    from consumer_store import create_lab_result, list_user_push_tokens
+    from services.push_notifications import send_lab_ready_push
+
+    created = create_lab_result(
+        user_id=uid,
+        panel_name=req.panel_name.strip(),
+        status=req.status.strip(),
+        collected_at=req.collected_at,
+        reviewed_at=req.reviewed_at,
+        clinician_name=req.clinician_name,
+        summary_note=req.summary_note,
+        biomarkers=[b.model_dump() for b in req.biomarkers],
+    )
+    delivery = None
+    if req.notify and created["status"] == "ready":
+        tokens = list_user_push_tokens(uid)
+        delivery = await send_lab_ready_push(tokens, panel_name=created["panel_name"], panel_id=created["id"])
+    return {
+        "success": True,
+        "result": created,
+        "notification_delivery": delivery,
+        "disclaimer": "Educational information only. Not a medical diagnosis.",
+    }
+
+
+@app.post("/api/wearables/healthkit")
+async def sync_healthkit_metrics(
+    request: Request,
+    req: HealthKitSyncRequest,
+    current_user: Dict = Depends(get_current_user),
+):
+    uid = str(current_user["id"])
+    _log_phi_access_sync(request, current_user, "sync", "healthkit", uid)
+    from consumer_store import upsert_healthkit_metric
+    saved = upsert_healthkit_metric(
+        user_id=uid,
+        recorded_date=req.recorded_date.strip(),
+        steps=req.steps,
+        heart_rate_avg=req.heart_rate_avg,
+        heart_rate_resting=req.heart_rate_resting,
+        sleep_hours=req.sleep_hours,
+        source=req.source.strip() or "apple_healthkit",
+    )
+    return {
+        "success": True,
+        "synced": True,
+        "summary": saved,
+        "disclaimer": "Apple Health data is synced for personal wellness tracking only and is not a medical device reading.",
+    }
+
+
+@app.get("/api/wearables/healthkit")
+async def get_healthkit_metrics(
+    request: Request,
+    limit: int = 14,
+    current_user: Dict = Depends(get_current_user),
+):
+    uid = str(current_user["id"])
+    _log_phi_access_sync(request, current_user, "read", "healthkit", uid)
+    from consumer_store import list_healthkit_metrics
+    rows = list_healthkit_metrics(uid, limit=limit)
+    return {
+        "success": True,
+        "summaries": rows,
+        "latest": rows[0] if rows else None,
+        "disclaimer": "Wellness data from Apple Health is informational only and does not constitute medical advice or diagnosis.",
+    }
+
+
 # --- Chat (WebSocket + persistent storage) ---
 _chat_connections: Dict[str, list] = {}
 
@@ -473,10 +756,11 @@ async def websocket_chat(websocket: WebSocket, room_id: str):
 
 @app.get("/api/security/audit-logs")
 async def get_audit_logs(request: Request, limit: int = 100, current_user: Dict = Depends(get_current_user)):
-    """Return recent PHI audit log entries (admin/doctor only in production)."""
+    """Return recent PHI audit log entries (admin/doctor see all; patient sees only own entries)."""
     role = (current_user.get("role") or "").lower()
     if role not in ("admin", "doctor", "patient"):
         raise HTTPException(status_code=403, detail="Access denied")
+    uid = str(current_user.get("id") or "")
     log_path = os.environ.get("AUDIT_LOG_PATH", "audit_logs.jsonl")
     entries = []
     try:
@@ -487,7 +771,9 @@ async def get_audit_logs(request: Request, limit: int = 100, current_user: Dict 
                 line = line.strip()
                 if line:
                     try:
-                        entries.append(json.loads(line))
+                        parsed = json.loads(line)
+                        if role in ("admin", "doctor") or str(parsed.get("user_id")) == uid:
+                            entries.append(parsed)
                     except json.JSONDecodeError:
                         pass
     except Exception:

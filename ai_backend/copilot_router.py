@@ -2,11 +2,28 @@
 import json
 from typing import Optional
 
-from fastapi import APIRouter, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, Header, HTTPException
+from typing import Dict
 
+from auth import get_user_by_token
 from services.doctor_copilot import DoctorCopilotService, NoteContext
 
-router = APIRouter(tags=["copilot"])
+
+async def _require_clinician_user(authorization: Optional[str] = Header(None)) -> Dict:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    token = authorization.replace("Bearer ", "").strip()
+    result = get_user_by_token(token)
+    if not result:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = result["user"]
+    role = (user.get("role") or "").lower()
+    if role not in ("doctor", "admin"):
+        raise HTTPException(status_code=403, detail="Clinician or admin access required")
+    return user
+
+
+router = APIRouter(tags=["copilot"], dependencies=[Depends(_require_clinician_user)])
 _copilot_svc: DoctorCopilotService | None = None
 
 
