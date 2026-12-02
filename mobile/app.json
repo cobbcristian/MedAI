@@ -12,8 +12,12 @@
       "bundleIdentifier": "com.cristiancobb.medai",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSFaceIDUsageDescription": "MedAI uses Face ID to quickly and securely unlock your personal health membership account.",
-        "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising."
+        "NSFaceIDUsageDescription": "MedAI Health uses Face ID to quickly and securely unlock your health membership account.",
+        "NSHealthShareUsageDescription": "MedAI Health reads steps, heart rate, sleep, and other Apple Health data you allow so it can give you personalized health insights.",
+        "NSHealthUpdateUsageDescription": "MedAI Health saves health data you choose, such as workouts or measurements you log, to Apple Health so your records stay in one place.",
+        "NSCameraUsageDescription": "MedAI Health uses the camera so you can take photos of documents you choose to upload, such as your insurance card or receipts.",
+        "NSPhotoLibraryUsageDescription": "MedAI Health lets you choose photos from your library to upload, such as your insurance card or receipts.",
+        "NSMicrophoneUsageDescription": "MedAI Health uses the microphone only if you choose to record a video or audio file to upload."
       }
     },
     "android": {
@@ -38,15 +42,15 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "MedAI uses Face ID to quickly and securely unlock your personal health membership account."
+          "faceIDPermission": "MedAI Health uses Face ID to quickly and securely unlock your health membership account."
         }
       ],
       "expo-notifications",
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising.",
-          "NSHealthUpdateUsageDescription": false,
+          "NSHealthShareUsageDescription": "MedAI Health reads steps, heart rate, sleep, and other Apple Health data you allow so it can give you personalized health insights.",
+          "NSHealthUpdateUsageDescription": "MedAI Health saves health data you choose, such as workouts or measurements you log, to Apple Health so your records stay in one place.",
           "background": false
         }
       ],
