@@ -100,6 +100,7 @@ import MenHealthPage from './components/consumer/services/MenHealthPage';
 import WomenHealthPage from './components/consumer/services/WomenHealthPage';
 import LongevityPage from './components/consumer/services/LongevityPage';
 import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
+import SupportPage from './components/consumer/SupportPage';
 import { useAuth } from './context/AuthContext';
 
 const NotFoundPage = () => {
@@ -381,7 +382,7 @@ const Dashboard = () => {
 };
 
 const routerBasename =
-  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
+  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.startsWith('/') && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
 
 function App() {
   return (
@@ -461,6 +462,14 @@ function App() {
               element={
                 <ConsumerLayout>
                   <TermsPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/support"
+              element={
+                <ConsumerLayout>
+                  <SupportPage />
                 </ConsumerLayout>
               }
             />

@@ -25,6 +25,7 @@ import torch.nn as nn
 from transformers import AutoTokenizer, AutoModel
 import openai
 from openai import AsyncOpenAI
+from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ class ContinuousLearningService:
     """
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        self.client = get_async_openai_client()
+        self.model = get_openai_model()
         self.knowledge_base_path = "data/knowledge_base"
         self.model_registry_path = "data/model_registry"
         self.performance_log_path = "data/performance_logs"
@@ -321,7 +323,7 @@ class ContinuousLearningService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
+                model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=10,
                 temperature=0.1

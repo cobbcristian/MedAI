@@ -196,7 +196,7 @@ const ConsumerLayout = ({ children }) => {
           </Box>
           <Typography variant="caption" sx={{ opacity: 0.65, display: 'block', maxWidth: 680 }}>
             MedAI is a preventive-health technology platform launching first in Florida. Clinical services are provided by independent licensed healthcare professionals.
-            Information in MedAI is educational and is not medical advice, diagnosis, or treatment. For medical emergencies, call 911.
+            For medical emergencies, call 911.
           </Typography>
         </Container>
       </Box>

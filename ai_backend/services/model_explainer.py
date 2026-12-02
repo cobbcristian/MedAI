@@ -15,14 +15,12 @@ from sklearn.preprocessing import StandardScaler
 import joblib
 import os
 from datetime import datetime
-import openai
+from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Load OpenAI API key from environment
-openai.api_key = os.getenv('OPENAI_API_KEY')
 
 class ExplanationType(Enum):
     LIME = "lime"
@@ -289,9 +287,11 @@ class ModelExplainer:
     
     async def _generate_openai_explanation(self, patient_data: Dict[str, Any], 
                                          prediction: int, confidence_score: float) -> Dict[str, Any]:
-        """Generate explanation using OpenAI GPT-4"""
+        """Generate explanation using the configured OpenAI chat model."""
         try:
-            if not openai.api_key:
+            client = get_async_openai_client()
+            model = get_openai_model()
+            if not client:
                 logger.warning("OpenAI API key not found, using fallback explanation")
                 return self._generate_fallback_explanation(np.array([[0]]))
             
@@ -318,8 +318,8 @@ class ModelExplainer:
             - recommendations: list of next steps
             """
             
-            response = await openai.ChatCompletion.acreate(
-                model="gpt-4",
+            response = await client.chat.completions.create(
+                model=model,
                 messages=[
                     {"role": "system", "content": "You are a medical AI assistant providing clear, accurate explanations of diagnoses."},
                     {"role": "user", "content": prompt}
@@ -344,7 +344,7 @@ class ModelExplainer:
                 'feature_contributions': {},  # OpenAI doesn't provide feature contributions
                 'visualization_data': {
                     'openai_explanation': openai_explanation,
-                    'model_used': 'gpt-4'
+                    'model_used': model
                 }
             }
             
@@ -667,7 +667,7 @@ class ModelExplainer:
             'classes': self.class_names,
             'features': self.feature_names,
             'explanation_types': [e.value for e in ExplanationType],
-            'openai_available': bool(openai.api_key)
+            'openai_available': is_openai_configured()
         }
 
 # Global instance for easy access

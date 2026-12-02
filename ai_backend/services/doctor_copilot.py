@@ -1,12 +1,11 @@
 import asyncio
 import json
 import logging
-import os
 from datetime import datetime
 from typing import Dict, List, Optional, Any, Union
-import openai
-from openai import AsyncOpenAI
 from dataclasses import dataclass
+from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
+from services.prompts import clinician_system_message, strip_boilerplate
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,8 @@ class DoctorCopilotService:
     """
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        self.client = get_async_openai_client()
+        self.model = get_openai_model()
         self.model_version = "v1.4.2"
         self.max_tokens = 2000
         self.temperature = 0.3  # Lower temperature for more consistent medical advice
@@ -66,13 +66,15 @@ class DoctorCopilotService:
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None
     ) -> str:
+        if not self.client:
+            raise RuntimeError("OPENAI_API_KEY is not configured")
         response = await self.client.chat.completions.create(
-            model="gpt-4",
-            messages=[{"role": "user", "content": prompt}],
+            model=self.model,
+            messages=[clinician_system_message(), {"role": "user", "content": prompt}],
             max_tokens=max_tokens or self.max_tokens,
             temperature=self.temperature if temperature is None else temperature,
         )
-        return (response.choices[0].message.content or "").strip()
+        return strip_boilerplate((response.choices[0].message.content or "").strip())
     
     async def generate_soap_note(
         self,
@@ -130,13 +132,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": soap_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": soap_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            soap_content = response.choices[0].message.content
+            soap_content = strip_boilerplate(response.choices[0].message.content or "")
             
             # Generate confidence score based on available information
             confidence = self._calculate_soap_confidence(context)
@@ -197,13 +199,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": lab_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": lab_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            lab_suggestions = response.choices[0].message.content
+            lab_suggestions = strip_boilerplate(response.choices[0].message.content or "")
             
             # Calculate confidence based on available clinical information
             confidence = self._calculate_lab_confidence(context, suspected_conditions)
@@ -260,13 +262,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": diagnosis_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": diagnosis_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            diagnosis_suggestions = response.choices[0].message.content
+            diagnosis_suggestions = strip_boilerplate(response.choices[0].message.content or "")
             
             # Calculate overall confidence
             confidence = self._calculate_diagnosis_confidence(context)
@@ -328,13 +330,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": explanation_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": explanation_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=0.7  # Slightly higher for more natural patient communication
             )
             
-            patient_explanation = response.choices[0].message.content
+            patient_explanation = strip_boilerplate(response.choices[0].message.content or "")
             
             return CopilotSuggestion(
                 suggestion_type="patient_explanation",
@@ -389,13 +391,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": followup_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": followup_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            followup_plan = response.choices[0].message.content
+            followup_plan = strip_boilerplate(response.choices[0].message.content or "")
             
             return CopilotSuggestion(
                 suggestion_type="follow_up",
@@ -448,13 +450,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": summary_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": summary_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            visit_summary = response.choices[0].message.content
+            visit_summary = strip_boilerplate(response.choices[0].message.content or "")
             
             return CopilotSuggestion(
                 suggestion_type="visit_summary",
@@ -510,13 +512,13 @@ class DoctorCopilotService:
             """
             
             response = await self.client.chat.completions.create(
-                model="gpt-4",
-                messages=[{"role": "user", "content": cpt_prompt}],
+                model=self.model,
+                messages=[clinician_system_message(), {"role": "user", "content": cpt_prompt}],
                 max_tokens=self.max_tokens,
                 temperature=self.temperature
             )
             
-            cpt_suggestions = response.choices[0].message.content
+            cpt_suggestions = strip_boilerplate(response.choices[0].message.content or "")
             
             return CopilotSuggestion(
                 suggestion_type="cpt_codes",
@@ -789,8 +791,8 @@ class DoctorCopilotService:
                 try:
                     alt_prompt = f"Generate a {style} SOAP note for the same patient case"
                     response = await self.client.chat.completions.create(
-                        model="gpt-4",
-                        messages=[{"role": "user", "content": alt_prompt}],
+                        model=self.model,
+                        messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=1000,
                         temperature=self.temperature
                     )
@@ -811,8 +813,8 @@ class DoctorCopilotService:
             try:
                 alt_prompt = f"Suggest {approach} lab tests for the same clinical scenario"
                 response = await self.client.chat.completions.create(
-                    model="gpt-4",
-                    messages=[{"role": "user", "content": alt_prompt}],
+                    model=self.model,
+                    messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=500,
                     temperature=self.temperature
                 )
@@ -833,8 +835,8 @@ class DoctorCopilotService:
             try:
                 alt_prompt = f"Provide {perspective} for the same clinical presentation"
                 response = await self.client.chat.completions.create(
-                    model="gpt-4",
-                    messages=[{"role": "user", "content": alt_prompt}],
+                    model=self.model,
+                    messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=500,
                     temperature=self.temperature
                 )
@@ -860,8 +862,8 @@ class DoctorCopilotService:
                 try:
                     alt_prompt = f"Explain {diagnosis} to a patient with {level} education level"
                     response = await self.client.chat.completions.create(
-                        model="gpt-4",
-                        messages=[{"role": "user", "content": alt_prompt}],
+                        model=self.model,
+                        messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=300,
                         temperature=0.7
                     )
@@ -887,8 +889,8 @@ class DoctorCopilotService:
             try:
                 alt_prompt = f"Suggest {approach} follow-up plan for {diagnosis}"
                 response = await self.client.chat.completions.create(
-                    model="gpt-4",
-                    messages=[{"role": "user", "content": alt_prompt}],
+                    model=self.model,
+                    messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=400,
                     temperature=self.temperature
                 )
@@ -914,8 +916,8 @@ class DoctorCopilotService:
                 try:
                     alt_prompt = f"Generate {summary_type_alt} visit summary"
                     response = await self.client.chat.completions.create(
-                        model="gpt-4",
-                        messages=[{"role": "user", "content": alt_prompt}],
+                        model=self.model,
+                        messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=500,
                         temperature=self.temperature
                     )
@@ -941,8 +943,8 @@ class DoctorCopilotService:
                 try:
                     alt_prompt = f"Suggest CPT codes for {complexity} complexity visit"
                     response = await self.client.chat.completions.create(
-                        model="gpt-4",
-                        messages=[{"role": "user", "content": alt_prompt}],
+                        model=self.model,
+                        messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=400,
                         temperature=self.temperature
                     )
@@ -956,6 +958,8 @@ class DoctorCopilotService:
         """Get status of the copilot service"""
         return {
             "model_version": self.model_version,
+            "openai_model": self.model,
+            "openai_configured": is_openai_configured(),
             "max_tokens": self.max_tokens,
             "temperature": self.temperature,
             "available_functions": [

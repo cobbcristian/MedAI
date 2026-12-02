@@ -99,7 +99,7 @@ class AIService {
       diagnosis: d.primary || 'Clinical evaluation required',
       summary:
         rec[0] ||
-        'These suggestions are informational only. Consult a licensed clinician for diagnosis and treatment.',
+        'See the recommendations and next steps below.',
       recommendations: rec.length ? rec : ['Schedule care with your healthcare provider'],
       suggestedActions: [...monitoring, ...follow].filter(Boolean),
       labWorkRecommendations: riskLabs.length ? riskLabs : ['Review indicated tests with your clinician'],

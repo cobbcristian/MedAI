@@ -19,6 +19,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.decomposition import PCA
 import openai
 from openai import AsyncOpenAI
+from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,8 @@ class SymptomTimelineService:
     """
     
     def __init__(self):
-        self.client = AsyncOpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+        self.client = get_async_openai_client()
+        self.model = get_openai_model()
         self.model_version = "v1.2.1"
         
         # Initialize clustering for pattern detection

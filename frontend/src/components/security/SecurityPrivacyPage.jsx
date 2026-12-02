@@ -125,15 +125,14 @@ const SecurityPrivacyPage = () => {
             <CardContent>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
                 <Security color="primary" />
-                <Typography variant="h6">Data Protection & Educational Notice</Typography>
+                <Typography variant="h6">Data Protection</Typography>
               </Box>
               <Typography variant="body2" color="text.secondary" paragraph>
                 Sessions use encrypted HTTPS and signed JWT authentication. On the MedAI iOS app, Face ID unlock stores
                 session tokens in the Apple Keychain, and Apple Health permissions remain strictly under your control in iOS Settings.
               </Typography>
-              <Alert severity="info">
-                MedAI provides educational wellness tracking only and does not diagnose, treat, cure, or prevent any disease.
-                In an emergency, call 911.
+              <Alert severity="warning">
+                If this is an emergency, call 911 or go to the ER now.
               </Alert>
             </CardContent>
           </Card>
