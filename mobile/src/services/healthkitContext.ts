@@ -366,7 +366,10 @@ async function readQuantities(
       return null;
     }
   });
-  return rows.filter((row): row is QuantitySummary => row != null).slice(0, 80);
+  const present = rows.filter((row): row is QuantitySummary => row != null);
+  const primary = present.filter((row) => !row.id.includes('Dietary'));
+  const dietary = present.filter((row) => row.id.includes('Dietary'));
+  return [...primary, ...dietary].slice(0, 80);
 }
 
 async function readSleep(
@@ -403,7 +406,7 @@ async function readCategories(
   const rows = await mapPool(ids, 6, async (id) => {
     try {
       const samples = await hk.queryCategorySamples(id as CategoryTypeIdentifier, {
-        limit: 12,
+        limit: 200,
         ascending: false,
         filter: { date: { startDate: daysAgo(30, now), endDate: now } },
       });
@@ -438,7 +441,7 @@ async function readWorkouts(
 ): Promise<HealthContextPayload['workouts']> {
   try {
     const workouts = await hk.queryWorkoutSamples({
-      limit: 20,
+      limit: 200,
       ascending: false,
       filter: { date: { startDate: daysAgo(30, now), endDate: now } },
     });

@@ -543,3 +543,64 @@ def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
         conn.close()
     assert count == 0
 
+
+def test_health_brief_omits_gaps_and_keeps_vitals_ahead_of_nutrition():
+    from services.health_context import MAX_BRIEF_CHARS, MAX_METRICS, render_health_brief, sanitize_health_context
+
+    dietary = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "g",
+            "latest": index + 1,
+            "avg_7d": index + 1,
+            "avg_30d": index + 1,
+            "trend": "flat",
+        }
+        for index in range(90)
+    ]
+    steps = {
+        "id": "HKQuantityTypeIdentifierStepCount",
+        "unit": "count",
+        "latest": 9000,
+        "avg_7d": 8000,
+        "avg_30d": 7500,
+        "trend": "up",
+    }
+    heart = {
+        "id": "HKQuantityTypeIdentifierHeartRate",
+        "unit": "count/min",
+        "latest": 72,
+        "avg_7d": 70,
+        "avg_30d": 68,
+        "trend": "flat",
+    }
+    payload = {
+        "metrics": dietary + [steps, heart],
+        "sleep": {"last_hours": None, "avg_7d": 7.5, "avg_30d": None, "trend": "flat"},
+        "workouts": {
+            "count_7d": 4,
+            "count_30d": 40,
+            "recent": [{"activity": "running", "minutes": None, "date": "2026-12-01"}],
+        },
+        "clinical": {"conditions": [{"name": "Hypertension"}]},
+        "medications": {"names": ["lisinopril"]},
+    }
+    clean = sanitize_health_context(payload)
+    ids = [item["id"] for item in clean["metrics"]]
+    assert len(ids) == MAX_METRICS
+    assert "HKQuantityTypeIdentifierStepCount" in ids
+    assert "HKQuantityTypeIdentifierHeartRate" in ids
+
+    brief = render_health_brief(clean)
+    assert "None" not in brief
+    assert "8000" in brief
+    assert "Step Count" in brief
+    assert "Heart Rate" in brief
+    assert "7.5" in brief
+    assert "running" in brief
+    assert "Hypertension" in brief
+    assert "lisinopril" in brief
+    assert len(brief) <= MAX_BRIEF_CHARS
+    # Nutrition is the tail, so a full dietary list cannot push vitals out of the brief.
+    assert brief.index("Step Count") < brief.index("Dietary")
+

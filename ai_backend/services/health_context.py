@@ -14,6 +14,8 @@ MAX_BRIEF_CHARS = 4500
 MAX_DEPTH = 6
 MAX_LIST = 24
 MAX_METRICS = 80
+# Read past the stored cap so a vital that arrives after a long nutrition list is not dropped.
+MAX_METRICS_SCAN = 400
 MAX_STRING = 180
 MAX_KEYS = 40
 
@@ -123,7 +125,7 @@ def _text(value: Any, limit: int = MAX_STRING) -> Optional[str]:
 
 def _list_limit(key: str) -> int:
     if key == "metrics":
-        return MAX_METRICS
+        return MAX_METRICS_SCAN
     return MAX_LIST
 
 
@@ -227,7 +229,7 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
             clean["characteristics"] = {k: kept[k] for k in CHARACTERISTIC_KEYS if k in kept}
 
     metrics = [_metric(item) for item in raw.get("metrics") or []]
-    metrics = [item for item in metrics if item][:80]
+    metrics = _cap_metrics([item for item in metrics if item])
     if metrics:
         clean["metrics"] = metrics
 
@@ -321,6 +323,19 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
     return {key: clean[key] for key in ALLOWED_TOP if key in clean}
 
 
+def _cap_metrics(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep every reading up to the cap. Past the cap, keep non-dietary rows first."""
+    if len(metrics) <= MAX_METRICS:
+        return metrics
+    primary = [item for item in metrics if not _is_dietary(item.get("id", ""))]
+    dietary = [item for item in metrics if _is_dietary(item.get("id", ""))]
+    return (primary + dietary)[:MAX_METRICS]
+
+
+def _is_dietary(identifier: str) -> bool:
+    return "dietary" in identifier.lower()
+
+
 def _label(identifier: str) -> str:
     name = identifier
     for prefix in _PREFIXES:
@@ -337,11 +352,40 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def _metric_line(metric: Dict[str, Any]) -> str:
+    parts = []
+    if metric.get("latest") is not None:
+        parts.append(f"latest {_fmt(metric['latest'])}")
+    if metric.get("avg_7d") is not None:
+        parts.append(f"7-day average {_fmt(metric['avg_7d'])}")
+    if metric.get("avg_30d") is not None:
+        parts.append(f"30-day average {_fmt(metric['avg_30d'])}")
+    if metric.get("trend"):
+        parts.append(f"trend {metric['trend']}")
+    unit = f" {metric['unit']}" if metric.get("unit") else ""
+    return f"{_label(metric.get('id', 'Metric'))}:{unit} " + ", ".join(parts)
+
+
+def _fit_lines(lines: List[str], limit: int = MAX_BRIEF_CHARS) -> str:
+    """Keep whole lines, dropping the tail once the character budget is spent."""
+    kept: List[str] = []
+    used = 0
+    for line in lines:
+        if not line.strip():
+            continue
+        extra = len(line) + (1 if kept else 0)
+        if used + extra > limit:
+            break
+        kept.append(line)
+        used += extra
+    return "\n".join(kept)
+
+
 def render_health_brief(context: Dict[str, Any]) -> str:
-    lines: List[str] = []
+    head: List[str] = []
     characteristics = context.get("characteristics") or {}
     if characteristics.get("age_years") is not None:
-        lines.append(f"Age: {characteristics['age_years']} years")
+        head.append(f"Age: {characteristics['age_years']} years")
     for key, title in (
         ("biological_sex", "Sex"),
         ("blood_type", "Blood type"),
@@ -349,63 +393,72 @@ def render_health_brief(context: Dict[str, Any]) -> str:
         ("wheelchair_use", "Wheelchair use"),
     ):
         if characteristics.get(key):
-            lines.append(f"{title}: {characteristics[key]}")
+            head.append(f"{title}: {characteristics[key]}")
 
+    dietary: List[str] = []
     for metric in context.get("metrics") or []:
-        parts = []
-        if metric.get("latest") is not None:
-            parts.append(f"latest {_fmt(metric['latest'])}")
-        if metric.get("avg_7d") is not None:
-            parts.append(f"7-day average {_fmt(metric['avg_7d'])}")
-        if metric.get("avg_30d") is not None:
-            parts.append(f"30-day average {_fmt(metric['avg_30d'])}")
-        if metric.get("trend"):
-            parts.append(f"trend {metric['trend']}")
-        unit = f" {metric['unit']}" if metric.get("unit") else ""
-        lines.append(f"{_label(metric.get('id', 'Metric'))}:{unit} " + ", ".join(parts))
+        line = _metric_line(metric)
+        if _is_dietary(str(metric.get("id") or "")):
+            dietary.append(line)
+        else:
+            head.append(line)
 
     sleep = context.get("sleep") or {}
-    if any(sleep.get(key) is not None for key in ("last_hours", "avg_7d", "avg_30d")):
-        lines.append(
-            "Sleep hours: "
-            f"last {sleep.get('last_hours')}, 7-day {sleep.get('avg_7d')}, 30-day {sleep.get('avg_30d')}"
-        )
+    sleep_parts = []
+    if sleep.get("last_hours") is not None:
+        sleep_parts.append(f"last {_fmt(sleep['last_hours'])}")
+    if sleep.get("avg_7d") is not None:
+        sleep_parts.append(f"7-day {_fmt(sleep['avg_7d'])}")
+    if sleep.get("avg_30d") is not None:
+        sleep_parts.append(f"30-day {_fmt(sleep['avg_30d'])}")
+    if sleep_parts:
+        head.append("Sleep hours: " + ", ".join(sleep_parts))
 
     workouts = context.get("workouts") or {}
     if workouts:
-        lines.append(
+        head.append(
             "Workouts: "
             f"{workouts.get('count_7d', 0)} in 7 days, {workouts.get('count_30d', 0)} in 30 days"
         )
         for item in workouts.get("recent") or []:
-            lines.append(f"Workout {item.get('activity')} on {item.get('date')} ({item.get('minutes')} min)")
+            activity = item.get("activity") or "workout"
+            date = item.get("date") or ""
+            when = f" on {date}" if date else ""
+            minutes = item.get("minutes")
+            duration = f" ({_fmt(minutes)} min)" if minutes is not None else ""
+            head.append(f"Workout {activity}{when}{duration}")
 
     for key, title in (("cycle", "Cycle"), ("categories", "Category")):
         for item in context.get(key) or []:
-            lines.append(f"{title} {item.get('name') or item.get('id')}: {item.get('latest') or item.get('count_30d')}")
+            label = item.get("name") or item.get("id")
+            value = item.get("latest")
+            if value is None:
+                value = item.get("count_30d")
+            if label and value is not None:
+                head.append(f"{title} {label}: {value}")
 
     clinical = context.get("clinical") or {}
     for group, rows in clinical.items():
         names = ", ".join(row.get("name", "") for row in rows if row.get("name"))
         if names:
-            lines.append(f"Clinical {group}: {names}")
+            head.append(f"Clinical {group}: {names}")
 
     medications = context.get("medications") or {}
     if medications.get("names"):
-        lines.append("Medications: " + ", ".join(medications["names"][:12]))
+        head.append("Medications: " + ", ".join(medications["names"][:12]))
 
     ecg = context.get("ecg") or {}
     if ecg.get("classification"):
-        lines.append(f"ECG classification: {ecg['classification']}")
+        head.append(f"ECG classification: {ecg['classification']}")
 
     mood = context.get("state_of_mind") or {}
     if mood.get("valence") or mood.get("labels"):
-        lines.append(f"State of mind: {mood.get('valence') or ''} {', '.join(mood.get('labels') or [])}".strip())
+        head.append(f"State of mind: {mood.get('valence') or ''} {', '.join(mood.get('labels') or [])}".strip())
 
+    tail = list(dietary)
     if context.get("types_requested"):
-        lines.append(f"Apple Health types included in the last read request: {context['types_requested']}")
+        tail.append(f"Apple Health types included in the last read request: {context['types_requested']}")
 
-    text = "\n".join(line for line in lines if line.strip())
-    if len(text) > MAX_BRIEF_CHARS:
-        return text[: MAX_BRIEF_CHARS - 3] + "..."
-    return text
+    # Vitals, sleep, workouts, and clinical rows are placed before nutrition so a
+    # long dietary list is what the character budget drops.
+    return _fit_lines(head + tail)
