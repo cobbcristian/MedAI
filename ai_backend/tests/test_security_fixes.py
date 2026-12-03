@@ -87,6 +87,36 @@ def test_sparse_health_sync_does_not_erase_stored_metrics():
     assert kept["sleep"]["last_hours"] == 7
 
 
+def test_yearless_aca_key_does_not_crash_the_marketplace_fallback(monkeypatch):
+    monkeypatch.setattr("services.meds.marketplace.enabled", lambda: True)
+
+    async def unused(*_args, **_kwargs):
+        raise AssertionError("marketplace should not be called without a plan year")
+
+    monkeypatch.setattr("services.meds.marketplace.drugs_covered", unused)
+    from services.meds.answer import _coverage_for
+
+    result = asyncio.run(_coverage_for("aca:short", ["617310"], 30))
+    assert result["data_available"] is False
+
+
+def test_chat_fallback_does_not_use_the_client_sender(monkeypatch):
+    headers, user = _headers()
+    room = f"user_{user['id']}"
+
+    def fail_store(*_args, **_kwargs):
+        raise RuntimeError("chat store unavailable")
+
+    monkeypatch.setattr("chat_store.add_message", fail_store)
+    sent = client.post(
+        f"/api/chat/{room}/send",
+        json={"sender": "admin", "message": "hello"},
+        headers=headers,
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["message"]["sender"] == "patient"
+
+
 def test_malformed_plan_keys_do_not_crash_and_brand_queries_stay_on_brand_products():
     parsed = parse_stored_plan_key("partd:H1036-025")
     assert parsed["segment_id"] == "000"

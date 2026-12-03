@@ -1218,11 +1218,12 @@ async def send_chat_message(room_id: str, request: Request, req: ChatMessageRequ
     _log_phi_access_sync(request, current_user, "send", "chat", room_id)
     if req.health_context is not None:
         _store_health_context(str(current_user.get("id") or ""), req.health_context)
+    sender = _chat_sender(current_user)
     try:
         from chat_store import add_message
-        msg = add_message(room_id, _chat_sender(current_user), req.message)
+        msg = add_message(room_id, sender, req.message)
     except Exception:
-        msg = {"sender": req.sender, "text": req.message, "timestamp": datetime.now().isoformat()}
+        msg = {"sender": sender, "text": req.message, "timestamp": datetime.now().isoformat()}
     for conn in _chat_connections.get(room_id, []):
         try:
             await conn.send_json(msg)

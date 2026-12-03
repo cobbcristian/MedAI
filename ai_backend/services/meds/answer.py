@@ -72,9 +72,13 @@ async def _coverage_for(plan_key: Optional[str], rxcuis: List[str], days_supply:
     if not plan_key:
         return {"plan_key": None, "data_available": False, "covered": None, "entries": [], "best": None}
     cov = refdata.coverage(plan_key, rxcuis, days_supply)
-    if not cov["data_available"] and plan_key.startswith("aca:") and marketplace.enabled():
-        hios = plan_key.split(":")[1]
-        year = int(plan_key.split(":")[2])
+    parsed = refdata.parse_stored_plan_key(plan_key)
+    year = parsed.get("year") if parsed and parsed.get("kind") == "aca" else None
+    if year is None and parsed and parsed.get("kind") == "aca":
+        plan = refdata.get_aca_plan(parsed["hios"])
+        year = plan.get("year") if plan else None
+    if not cov["data_available"] and parsed and parsed.get("kind") == "aca" and year is not None and marketplace.enabled():
+        hios = parsed["hios"]
         mk = await marketplace.drugs_covered(rxcuis[:10], [hios], year)
         if mk is not None:
             covered = [m for m in mk if (m.get("coverage") or "").lower() == "covered"]
