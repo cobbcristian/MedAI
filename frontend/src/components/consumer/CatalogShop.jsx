@@ -22,6 +22,7 @@ import { useSearchParams } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
 
 const CART_KEY = 'medai.catalog.cart';
+const PENDING_KEY = 'medai.catalog.pending';
 const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'panel', label: 'Blood panels' },
@@ -30,10 +31,12 @@ const FILTERS = [
 ];
 const GOALS = ['Heart', 'Hormones', 'Thyroid', 'Nutrients', 'Inflammation', 'Body composition', 'Imaging', 'Full body'];
 const STATUS_LABEL = {
+  pending_payment: 'Awaiting payment',
   ordered: 'Ordered',
   scheduled: 'Scheduled',
   collected: 'Collected',
   results_ready: 'Results ready',
+  cancelled: 'Cancelled',
 };
 
 function money(cents) {
@@ -47,6 +50,16 @@ function readCart() {
   } catch {
     return [];
   }
+}
+
+function writeCart(ids) {
+  localStorage.setItem(CART_KEY, JSON.stringify(ids));
+}
+
+function dropFromCart(ids) {
+  const remaining = readCart().filter((id) => !ids.includes(id));
+  writeCart(remaining);
+  return remaining;
 }
 
 const CatalogShop = () => {
@@ -92,8 +105,42 @@ const CatalogShop = () => {
   }, [cart]);
 
   useEffect(() => {
-    if (params.get('checkout') === 'success') {
-      setNotice('Checkout returned from Stripe. Your order stays in Ordered until the visit is scheduled.');
+    const checkout = params.get('checkout');
+    const orderId = params.get('order_id');
+    if (!checkout || !orderId) return;
+    let pending = [];
+    try {
+      const parsed = JSON.parse(sessionStorage.getItem(PENDING_KEY) || '[]');
+      pending = Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch {
+      pending = [];
+    }
+    if (pending.length) setCart(dropFromCart(pending));
+    sessionStorage.removeItem(PENDING_KEY);
+    if (checkout === 'success') {
+      const sessionId = params.get('session_id');
+      if (!sessionId) {
+        setError('Stripe did not return a checkout session.');
+        return;
+      }
+      api.post(`/api/catalog/orders/${orderId}/confirm`, { session_id: sessionId })
+        .then(() => {
+          setNotice('Payment received. The order is Ordered until the visit is scheduled.');
+          return load();
+        })
+        .catch((err) => setError(getApiErrorMessage(err)));
+      return;
+    }
+    if (checkout === 'cancel') {
+      api.post(`/api/catalog/orders/${orderId}/cancel`)
+        .then((response) => {
+          const status = response.data?.order?.status;
+          setNotice(status === 'cancelled'
+            ? 'Checkout was cancelled. Nothing was charged.'
+            : 'This order was already paid, so it was not cancelled.');
+          return load();
+        })
+        .catch((err) => setError(getApiErrorMessage(err)));
     }
   }, [params]);
 
@@ -144,10 +191,12 @@ const CatalogShop = () => {
         suggestion_note: note || undefined,
       });
       if (data.checkout_url) {
+        sessionStorage.setItem(PENDING_KEY, JSON.stringify(ids));
+        setCart(dropFromCart(ids));
         window.location.assign(data.checkout_url);
         return;
       }
-      setCart((current) => current.filter((id) => !ids.includes(id)));
+      setCart(dropFromCart(ids));
       setNotice(data.message || 'Order saved.');
       setSuggestion(null);
       await load();

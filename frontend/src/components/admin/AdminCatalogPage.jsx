@@ -118,11 +118,20 @@ const AdminCatalogPage = () => {
               <Typography fontWeight={700}>{order.items.map((item) => item.name).join(', ')}</Typography>
               <Typography variant="body2" color="text.secondary">{money(order.total_cents)} · member {order.user_id}</Typography>
             </Box>
-            <TextField select size="small" value={order.status} onChange={(event) => setStatus(order, event.target.value)}>
-              {STATUSES.map((status) => (
-                <MenuItem key={status.id} value={status.id}>{status.label}</MenuItem>
-              ))}
-            </TextField>
+            {order.status === 'pending_payment' || order.status === 'cancelled' ? (
+              <Box>
+                <Typography>{order.status === 'pending_payment' ? 'Awaiting payment' : 'Cancelled'}</Typography>
+                {order.status === 'pending_payment' ? (
+                  <Button size="small" onClick={() => setStatus(order, 'cancelled')}>Cancel unpaid order</Button>
+                ) : null}
+              </Box>
+            ) : (
+              <TextField select size="small" value={order.status} onChange={(event) => setStatus(order, event.target.value)}>
+                {STATUSES.map((status) => (
+                  <MenuItem key={status.id} value={status.id}>{status.label}</MenuItem>
+                ))}
+              </TextField>
+            )}
           </Box>
         ))}
       </Box>

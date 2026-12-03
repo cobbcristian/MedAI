@@ -11,7 +11,8 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from consumer_store import _get_conn, _init, _use_pg
 
-ORDER_STATUSES = ("ordered", "scheduled", "collected", "results_ready")
+ORDER_STATUSES = ("pending_payment", "ordered", "scheduled", "collected", "results_ready", "cancelled")
+FULFILLMENT_STATUSES = ("ordered", "scheduled", "collected", "results_ready")
 PLACEHOLDER_NOTE = "Placeholder price. Not a contracted partner rate."
 
 # id, kind, slug, name, category, sex, description, what_it_checks, prep, turnaround, price_cents, sort
@@ -566,7 +567,10 @@ def create_order(
     *,
     suggestion_note: Optional[str] = None,
     stripe_session_id: Optional[str] = None,
+    status: str = "ordered",
 ) -> Dict[str, Any]:
+    if status not in ORDER_STATUSES:
+        raise ValueError("invalid status")
     ensure_catalog()
     order_id = str(uuid.uuid4())
     now = _now()
@@ -580,9 +584,9 @@ def create_order(
                 """
                 INSERT INTO catalog_orders (
                     id, user_id, status, total_cents, currency, stripe_session_id, suggestion_note, created_at, updated_at
-                ) VALUES (%s, %s, 'ordered', %s, 'usd', %s, %s, %s, %s)
+                ) VALUES (%s, %s, %s, %s, 'usd', %s, %s, %s, %s)
                 """,
-                (order_id, user_id, total, stripe_session_id, suggestion_note, now, now),
+                (order_id, user_id, status, total, stripe_session_id, suggestion_note, now, now),
             )
             for item in items:
                 cur.execute(
@@ -597,9 +601,9 @@ def create_order(
                 """
                 INSERT INTO catalog_orders (
                     id, user_id, status, total_cents, currency, stripe_session_id, suggestion_note, created_at, updated_at
-                ) VALUES (?, ?, 'ordered', ?, 'usd', ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, 'usd', ?, ?, ?, ?)
                 """,
-                (order_id, user_id, total, stripe_session_id, suggestion_note, now, now),
+                (order_id, user_id, status, total, stripe_session_id, suggestion_note, now, now),
             )
             for item in items:
                 cur.execute(
@@ -681,9 +685,28 @@ def list_orders(user_id: Optional[str] = None, limit: int = 50) -> List[Dict[str
     return [order for order in (get_order(order_id, user_id=None) for order_id in ids) if order]
 
 
+def _can_set_status(current: str, status: str) -> bool:
+    if current == status:
+        return True
+    if current == "pending_payment":
+        return status == "cancelled"
+    if current == "cancelled":
+        return False
+    if current in FULFILLMENT_STATUSES and status in FULFILLMENT_STATUSES:
+        return True
+    if current in FULFILLMENT_STATUSES and status == "cancelled":
+        return True
+    return False
+
+
 def set_order_status(order_id: str, status: str) -> Optional[Dict[str, Any]]:
     if status not in ORDER_STATUSES:
         raise ValueError("invalid status")
+    current = get_order(order_id, user_id=None)
+    if not current:
+        return None
+    if not _can_set_status(current["status"], status):
+        raise ValueError("invalid transition")
     ensure_catalog()
     conn = _get_conn()
     try:
@@ -697,6 +720,42 @@ def set_order_status(order_id: str, status: str) -> Optional[Dict[str, Any]]:
     finally:
         conn.close()
     return get_order(order_id, user_id=None)
+
+
+def mark_order_paid(order_id: str) -> Optional[Dict[str, Any]]:
+    """Move a pending Stripe order to ordered. Leave an already-paid order as it is."""
+    current = get_order(order_id, user_id=None)
+    if not current:
+        return None
+    if current["status"] in FULFILLMENT_STATUSES:
+        return current
+    if current["status"] != "pending_payment":
+        return None
+    ensure_catalog()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        q = (
+            "UPDATE catalog_orders SET status = 'ordered', updated_at = %s WHERE id = %s AND status = 'pending_payment'"
+            if pg
+            else "UPDATE catalog_orders SET status = 'ordered', updated_at = ? WHERE id = ? AND status = 'pending_payment'"
+        )
+        cur.execute(q, (_now(), order_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return get_order(order_id, user_id=None)
+
+
+def cancel_pending_order(order_id: str) -> Optional[Dict[str, Any]]:
+    """Cancel only an unpaid checkout. A paid order is left unchanged."""
+    current = get_order(order_id, user_id=None)
+    if not current:
+        return None
+    if current["status"] != "pending_payment":
+        return current
+    return set_order_status(order_id, "cancelled")
 
 
 def attach_stripe_session(order_id: str, session_id: str) -> None:

@@ -5,6 +5,7 @@ import json
 import os
 from datetime import datetime
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
@@ -14,12 +15,14 @@ from catalog_store import (
     ORDER_STATUSES,
     PLACEHOLDER_NOTE,
     attach_stripe_session,
+    cancel_pending_order,
     create_order,
     delete_order,
     get_item,
     get_order,
     list_items,
     list_orders,
+    mark_order_paid,
     set_order_status,
     update_item,
 )
@@ -71,6 +74,10 @@ class SuggestRequest(BaseModel):
 class CheckoutRequest(BaseModel):
     item_ids: List[str] = Field(default_factory=list)
     suggestion_note: Optional[str] = None
+
+
+class ConfirmPaymentRequest(BaseModel):
+    session_id: str
 
 
 class ItemUpdateRequest(BaseModel):
@@ -161,6 +168,40 @@ def _stripe_enabled() -> bool:
     return bool(os.environ.get("STRIPE_SECRET_KEY"))
 
 
+def _catalog_return_origin() -> str:
+    """Public site origin for Stripe return URLs. Never invent localhost."""
+    raw = (os.environ.get("WEB_URL") or os.environ.get("STRIPE_SUCCESS_URL") or "").strip()
+    parsed = urlparse(raw)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    raise HTTPException(
+        status_code=503,
+        detail="Set WEB_URL or STRIPE_SUCCESS_URL to the public site before starting Stripe checkout.",
+    )
+
+
+def _owned_order(order_id: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if (user.get("role") or "").lower() == "admin":
+        return get_order(order_id, user_id=None)
+    return get_order(order_id, user_id=str(user["id"]))
+
+
+def _retrieve_checkout_session(session_id: str) -> Dict[str, Any]:
+    import stripe
+
+    stripe.api_key = os.environ["STRIPE_SECRET_KEY"]
+    session = stripe.checkout.Session.retrieve(session_id)
+    metadata = session.get("metadata") or {}
+    meta_order = metadata.get("order_id") if hasattr(metadata, "get") else None
+    return {
+        "id": session.get("id"),
+        "payment_status": session.get("payment_status"),
+        "amount_total": session.get("amount_total"),
+        "client_reference_id": session.get("client_reference_id"),
+        "metadata_order_id": meta_order,
+    }
+
+
 @router.post("/api/catalog/checkout")
 async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
     if not req.item_ids:
@@ -176,8 +217,8 @@ async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
             raise HTTPException(status_code=400, detail="One of the selected items is not available")
         chosen.append(item)
     note = (req.suggestion_note or "").strip()[:500] or None
-    order = create_order(str(user["id"]), chosen, suggestion_note=note)
     if not _stripe_enabled():
+        order = create_order(str(user["id"]), chosen, suggestion_note=note, status="ordered")
         return {
             "success": True,
             "demo": True,
@@ -186,11 +227,12 @@ async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
             "price_note": PLACEHOLDER_NOTE,
             "message": "Order saved. Stripe is not enabled, so this checkout did not charge a card. Prices are placeholders.",
         }
+    origin = _catalog_return_origin()
+    order = create_order(str(user["id"]), chosen, suggestion_note=note, status="pending_payment")
     try:
         import stripe
 
         stripe.api_key = os.environ["STRIPE_SECRET_KEY"]
-        web = os.environ.get("WEB_URL", "http://localhost:3000").rstrip("/")
         session = stripe.checkout.Session.create(
             mode="payment",
             line_items=[
@@ -207,11 +249,14 @@ async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
                 }
                 for item in chosen
             ],
-            success_url=f"{web}/shop?checkout=success&order_id={order['id']}",
-            cancel_url=f"{web}/shop?checkout=cancel&order_id={order['id']}",
+            success_url=f"{origin}/shop?checkout=success&order_id={order['id']}&session_id={{CHECKOUT_SESSION_ID}}",
+            cancel_url=f"{origin}/shop?checkout=cancel&order_id={order['id']}",
             client_reference_id=order["id"],
             metadata={"order_id": order["id"]},
         )
+    except HTTPException:
+        delete_order(order["id"])
+        raise
     except Exception:
         delete_order(order["id"])
         raise HTTPException(status_code=502, detail="Stripe checkout could not be started.")
@@ -242,10 +287,51 @@ async def catalog_order_status(order_id: str, req: OrderStatusRequest, user: Dic
     _require_admin(user)
     if req.status not in ORDER_STATUSES:
         raise HTTPException(status_code=400, detail="Unknown order status")
-    updated = set_order_status(order_id, req.status)
+    try:
+        updated = set_order_status(order_id, req.status)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="That status change is not allowed.")
     if not updated:
         raise HTTPException(status_code=404, detail="Order not found")
     return {"success": True, "order": updated}
+
+
+@router.post("/api/catalog/orders/{order_id}/confirm")
+async def catalog_confirm_payment(order_id: str, req: ConfirmPaymentRequest, user: Dict = Depends(_user)):
+    order = _owned_order(order_id, user)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    if order["status"] != "pending_payment":
+        if order["status"] in ("ordered", "scheduled", "collected", "results_ready"):
+            return {"success": True, "paid": True, "order": order}
+        raise HTTPException(status_code=409, detail="This order is not awaiting payment.")
+    session_id = req.session_id.strip()
+    if not session_id or session_id != order.get("stripe_session_id"):
+        raise HTTPException(status_code=400, detail="Checkout session does not match this order.")
+    try:
+        session = _retrieve_checkout_session(session_id)
+    except Exception:
+        raise HTTPException(status_code=502, detail="Stripe payment could not be confirmed.")
+    paid = session.get("payment_status") == "paid"
+    amount_ok = session.get("amount_total") == order["total_cents"]
+    same_order = session.get("client_reference_id") == order_id and session.get("metadata_order_id") == order_id
+    if not (paid and amount_ok and same_order and session.get("id") == session_id):
+        raise HTTPException(status_code=409, detail="Payment is not complete.")
+    updated = mark_order_paid(order_id)
+    if not updated or updated["status"] == "pending_payment":
+        raise HTTPException(status_code=409, detail="Payment is not complete.")
+    return {"success": True, "paid": True, "order": updated}
+
+
+@router.post("/api/catalog/orders/{order_id}/cancel")
+async def catalog_cancel_payment(order_id: str, user: Dict = Depends(_user)):
+    order = _owned_order(order_id, user)
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+    updated = cancel_pending_order(order_id)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Order not found")
+    return {"success": True, "order": updated, "cancelled": updated["status"] == "cancelled"}
 
 
 @router.patch("/api/catalog/items/{item_id}")

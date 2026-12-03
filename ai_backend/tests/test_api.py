@@ -671,3 +671,144 @@ def test_catalog_orders_suggestions_and_entered_labs(tmp_path, monkeypatch):
     assert remaining == 0
     assert "482" not in json.dumps(deleted.json())
 
+
+def test_catalog_stripe_checkout_requires_payment(tmp_path, monkeypatch):
+    import sqlite3
+    import uuid
+
+    import catalog_router
+    import stripe
+
+    consumer_db = str(tmp_path / "stripe-catalog.db")
+    monkeypatch.setenv("CONSUMER_DB_PATH", consumer_db)
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
+    monkeypatch.delenv("CATALOG_STRIPE_CHECKOUT", raising=False)
+    monkeypatch.delenv("WEB_URL", raising=False)
+    monkeypatch.delenv("STRIPE_SUCCESS_URL", raising=False)
+
+    email = f"stripe-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Stripe Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg.json()['accessToken']}"}
+
+    missing = client.post("/api/catalog/checkout", json={"item_ids": ["essentials-baseline"]}, headers=headers)
+    assert missing.status_code == 503, missing.text
+    empty = client.get("/api/catalog/orders", headers=headers)
+    assert empty.json()["orders"] == []
+
+    holder = {"kwargs": None, "id": None, "paid": False, "amount": None, "order_id": None}
+
+    def fake_create(**kwargs):
+        holder["kwargs"] = kwargs
+
+        class Session:
+            pass
+
+        session = Session()
+        session.id = "cs_test_catalog"
+        session.url = "https://checkout.stripe.com/c/pay/cs_test_catalog"
+        holder["id"] = session.id
+        return session
+
+    def fake_retrieve(session_id):
+        return {
+            "id": session_id,
+            "payment_status": "paid" if holder["paid"] else "unpaid",
+            "amount_total": holder["amount"],
+            "client_reference_id": holder["order_id"],
+            "metadata_order_id": holder["order_id"],
+        }
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create))
+    monkeypatch.setattr(catalog_router, "_retrieve_checkout_session", fake_retrieve)
+    monkeypatch.setenv("WEB_URL", "https://shop.example.com/ignored")
+
+    checkout = client.post("/api/catalog/checkout", json={"item_ids": ["essentials-baseline"]}, headers=headers)
+    assert checkout.status_code == 200, checkout.text
+    order = checkout.json()["order"]
+    assert checkout.json()["demo"] is False
+    assert order["status"] == "pending_payment"
+    assert checkout.json()["checkout_url"] == "https://checkout.stripe.com/c/pay/cs_test_catalog"
+    success_url = holder["kwargs"]["success_url"]
+    assert success_url.startswith("https://shop.example.com/shop?checkout=success")
+    assert "session_id={CHECKOUT_SESSION_ID}" in success_url
+    assert "localhost" not in success_url
+    assert holder["kwargs"]["cancel_url"].startswith("https://shop.example.com/shop?checkout=cancel")
+    holder["amount"] = order["total_cents"]
+    holder["order_id"] = order["id"]
+
+    auth_conn = sqlite3.connect(os.environ["AUTH_DB_PATH"])
+    try:
+        auth_conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (user_id,))
+        auth_conn.commit()
+    finally:
+        auth_conn.close()
+
+    blocked = client.patch(f"/api/catalog/orders/{order['id']}", json={"status": "scheduled"}, headers=headers)
+    assert blocked.status_code == 400, blocked.text
+
+    unpaid = client.post(
+        f"/api/catalog/orders/{order['id']}/confirm",
+        json={"session_id": "cs_test_catalog"},
+        headers=headers,
+    )
+    assert unpaid.status_code == 409, unpaid.text
+    still = client.get("/api/catalog/orders", headers=headers)
+    assert still.json()["orders"][0]["status"] == "pending_payment"
+
+    holder["paid"] = True
+    paid = client.post(
+        f"/api/catalog/orders/{order['id']}/confirm",
+        json={"session_id": "cs_test_catalog"},
+        headers=headers,
+    )
+    assert paid.status_code == 200, paid.text
+    assert paid.json()["order"]["status"] == "ordered"
+    again = client.post(
+        f"/api/catalog/orders/{order['id']}/confirm",
+        json={"session_id": "cs_test_catalog"},
+        headers=headers,
+    )
+    assert again.status_code == 200
+    assert again.json()["order"]["status"] == "ordered"
+    keep = client.post(f"/api/catalog/orders/{order['id']}/cancel", headers=headers)
+    assert keep.status_code == 200
+    assert keep.json()["order"]["status"] == "ordered"
+
+    scheduled = client.patch(f"/api/catalog/orders/{order['id']}", json={"status": "scheduled"}, headers=headers)
+    assert scheduled.status_code == 200
+    assert scheduled.json()["order"]["status"] == "scheduled"
+
+    monkeypatch.delenv("WEB_URL", raising=False)
+    monkeypatch.setenv("STRIPE_SUCCESS_URL", "https://members.example.com/patient-dashboard?subscribed=1")
+
+    def fake_create_again(**kwargs):
+        holder["kwargs"] = kwargs
+
+        class Session:
+            pass
+
+        session = Session()
+        session.id = "cs_test_catalog_2"
+        session.url = "https://checkout.stripe.com/c/pay/cs_test_catalog_2"
+        return session
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create_again))
+    second = client.post("/api/catalog/checkout", json={"item_ids": ["apob"]}, headers=headers)
+    assert second.status_code == 200, second.text
+    assert second.json()["order"]["status"] == "pending_payment"
+    assert holder["kwargs"]["success_url"].startswith("https://members.example.com/shop?")
+    cancelled = client.post(f"/api/catalog/orders/{second.json()['order']['id']}/cancel", headers=headers)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["order"]["status"] == "cancelled"
+    still_cancelled = client.patch(
+        f"/api/catalog/orders/{second.json()['order']['id']}",
+        json={"status": "scheduled"},
+        headers=headers,
+    )
+    assert still_cancelled.status_code == 400
+
