@@ -158,18 +158,16 @@ def fetch_records(
     lab_status, labs = session.get(f"{base}/Observation?patient={patient}&category=laboratory&_count=50")
     vital_status, vitals = session.get(f"{base}/Observation?patient={patient}&category=vital-signs&_count=20")
     token_fields = {"access_token": session.access_token, "refresh_token": session.refresh_token}
-    if lab_status != 200 and vital_status != 200:
+    if lab_status != 200 or vital_status != 200:
         return {
             "ok": False,
-            "message": "Epic did not return records. Stored results were left unchanged.",
+            "message": "Epic did not return every observation category. Stored results were left unchanged.",
             "clinical_summary": {},
             **token_fields,
         }
     observations: List[Dict[str, Any]] = []
-    if lab_status == 200:
-        observations.extend(normalize_fhir_payload(labs, "epic"))
-    if vital_status == 200:
-        observations.extend(normalize_fhir_payload(vitals, "epic"))
+    observations.extend(normalize_fhir_payload(labs, "epic"))
+    observations.extend(normalize_fhir_payload(vitals, "epic"))
     summary: Dict[str, List[str]] = {}
     for key, path, code_keys in (
         ("conditions", "Condition", ("code",)),

@@ -463,6 +463,67 @@ def test_epic_sync_keeps_stored_labs_when_fhir_fails(tmp_path, monkeypatch):
     assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
 
 
+HEART_RATE = {
+    "resourceType": "Observation",
+    "status": "final",
+    "effectiveDateTime": "2026-11-03",
+    "code": {"coding": [{"system": "http://loinc.org", "code": "8867-4", "display": "Heart rate"}]},
+    "valueQuantity": {"value": 72, "unit": "/min"},
+}
+
+HDL = {
+    "resourceType": "Observation",
+    "status": "final",
+    "effectiveDateTime": "2026-11-04",
+    "code": {"coding": [{"system": "http://loinc.org", "code": "2085-9", "display": "HDL"}]},
+    "valueQuantity": {"value": 55, "unit": "mg/dL"},
+}
+
+
+def test_epic_sync_keeps_stored_labs_when_one_observation_query_fails(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    _token_key(monkeypatch)
+    started = client.post("/api/connections/epic/start", headers=headers)
+    state = started.json()["state"]
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        if "category=vital-signs" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": HEART_RATE}]}
+        if "/Condition" in url:
+            return 200, {
+                "resourceType": "Bundle",
+                "entry": [{"resource": {"resourceType": "Condition", "code": {"text": "Hypertension"}}}],
+            }
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    monkeypatch.setattr("services.records.smart.request_json", fake_request)
+    done = client.post("/api/connections/epic/complete", json={"code": "auth-code", "state": state}, headers=headers)
+    assert done.status_code == 200, done.text
+    assert done.json()["observation_count"] == 2
+
+    def partial_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": HDL}]}
+        if "category=vital-signs" in url:
+            return 500, {"message": "vitals down"}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    monkeypatch.setattr("services.records.smart.request_json", partial_request)
+    synced = client.post("/api/connections/epic/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["status"] == "error"
+    loincs = sorted(row["loinc"] for row in synced.json()["observations"])
+    assert loincs == ["2345-7", "8867-4"]
+    connections = client.get("/api/connections", headers=headers).json()["providers"]
+    epic = next(row for row in connections if row["id"] == "epic")
+    assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
+
+
 def _connect_epic(monkeypatch, headers):
     started = client.post("/api/connections/epic/start", headers=headers)
     assert started.status_code == 200, started.text
