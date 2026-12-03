@@ -79,6 +79,10 @@ const CUMULATIVE_MARKERS = [
   'TimeInDaylight',
   'SleepingBreathingDisturbances',
   'UVExposure',
+  'InsulinDelivery',
+  'AudioExposure',
+  'PhysicalEffort',
+  'NikeFuel',
 ];
 
 const LEGACY_AUDIO_EXPOSURE = 'HKCategoryTypeIdentifierAudioExposureEvent';

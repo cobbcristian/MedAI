@@ -13,6 +13,7 @@ from typing import Any, Dict, List, Optional
 MAX_BRIEF_CHARS = 4500
 MAX_DEPTH = 6
 MAX_LIST = 24
+MAX_METRICS = 80
 MAX_STRING = 180
 MAX_KEYS = 40
 
@@ -120,7 +121,13 @@ def _text(value: Any, limit: int = MAX_STRING) -> Optional[str]:
     return cleaned[:limit]
 
 
-def _sanitize_value(value: Any, depth: int) -> Any:
+def _list_limit(key: str) -> int:
+    if key == "metrics":
+        return MAX_METRICS
+    return MAX_LIST
+
+
+def _sanitize_value(value: Any, depth: int, list_limit: int = MAX_LIST) -> Any:
     if depth > MAX_DEPTH:
         return None
     if isinstance(value, dict):
@@ -130,15 +137,15 @@ def _sanitize_value(value: Any, depth: int) -> Any:
                 continue
             if _key_name(key) in FORBIDDEN_KEYS:
                 continue
-            cleaned = _sanitize_value(item, depth + 1)
+            cleaned = _sanitize_value(item, depth + 1, _list_limit(key))
             if cleaned is None:
                 continue
             out[key] = cleaned
         return out
     if isinstance(value, list):
         items = []
-        for item in value[:MAX_LIST]:
-            cleaned = _sanitize_value(item, depth + 1)
+        for item in value[:list_limit]:
+            cleaned = _sanitize_value(item, depth + 1, MAX_LIST)
             if cleaned is not None:
                 items.append(cleaned)
         return items

@@ -213,15 +213,31 @@ function categoryLabel(id: string, value: number): string | undefined {
   return enumName(CategoryValueSeverity as unknown as Record<number, string>, value) ?? undefined;
 }
 
+function lastNightWindow(now: Date): { start: number; end: number } {
+  const morningCutoff = new Date(now);
+  morningCutoff.setHours(14, 0, 0, 0);
+  const end = now.getTime() < morningCutoff.getTime() ? now : morningCutoff;
+  const start = new Date(end);
+  start.setDate(start.getDate() - 1);
+  start.setHours(18, 0, 0, 0);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
 function mergeSleepHours(
   samples: ReadonlyArray<{ value: number; startDate: Date | string; endDate: Date | string }>,
+  clip?: { start: number; end: number },
 ): number | null {
   const intervals = samples
     .filter((sample) => ASLEEP_VALUES.has(Number(sample.value)))
-    .map((sample) => ({
-      start: new Date(sample.startDate).getTime(),
-      end: new Date(sample.endDate).getTime(),
-    }))
+    .map((sample) => {
+      let start = new Date(sample.startDate).getTime();
+      let end = new Date(sample.endDate).getTime();
+      if (clip) {
+        start = Math.max(start, clip.start);
+        end = Math.min(end, clip.end);
+      }
+      return { start, end };
+    })
     .filter((interval) => Number.isFinite(interval.start) && Number.isFinite(interval.end) && interval.end > interval.start)
     .sort((a, b) => a.start - b.start);
   if (!intervals.length) return null;
@@ -307,26 +323,36 @@ async function readQuantities(
     const unit = unitForQuantity(id);
     if (!unit) return null;
     const cumulative = isCumulativeQuantity(id);
-    const stats = cumulative
+    const preferred = cumulative
       ? (['cumulativeSum', 'mostRecent'] as const)
       : (['discreteAverage', 'mostRecent'] as const);
+    const alternate = cumulative
+      ? (['discreteAverage', 'mostRecent'] as const)
+      : (['cumulativeSum', 'mostRecent'] as const);
     const identifier = id as QuantityTypeIdentifier;
+    const queryWindow = async (startDate: Date, stats: readonly ['cumulativeSum' | 'discreteAverage' | 'mostRecent', ...Array<'cumulativeSum' | 'discreteAverage' | 'mostRecent'>]) =>
+      hk.queryStatisticsForQuantity(identifier, [...stats], {
+        filter: { date: { startDate, endDate: now } },
+        unit,
+      });
     try {
-      const [week, month] = await Promise.all([
-        hk.queryStatisticsForQuantity(identifier, [...stats], {
-          filter: { date: { startDate: start7, endDate: now } },
-          unit,
-        }),
-        hk.queryStatisticsForQuantity(identifier, [...stats], {
-          filter: { date: { startDate: start30, endDate: now } },
-          unit,
-        }),
-      ]);
-      const weekValue = finite(cumulative ? week.sumQuantity?.quantity : week.averageQuantity?.quantity);
-      const monthValue = finite(cumulative ? month.sumQuantity?.quantity : month.averageQuantity?.quantity);
+      const load = async (startDate: Date) => {
+        try {
+          return await queryWindow(startDate, preferred);
+        } catch {
+          return queryWindow(startDate, alternate);
+        }
+      };
+      const [week, month] = await Promise.all([load(start7), load(start30)]);
+      const weekSum = finite(week.sumQuantity?.quantity);
+      const weekAvg = finite(week.averageQuantity?.quantity);
+      const monthSum = finite(month.sumQuantity?.quantity);
+      const monthAvg = finite(month.averageQuantity?.quantity);
+      const weekValue = cumulative ? (weekSum ?? weekAvg) : (weekAvg ?? weekSum);
+      const monthValue = cumulative ? (monthSum ?? monthAvg) : (monthAvg ?? monthSum);
       const latest = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
-      const avg7 = cumulative && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
-      const avg30 = cumulative && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
+      const avg7 = cumulative && weekSum != null && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
+      const avg30 = cumulative && monthSum != null && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
       if (latest == null && avg7 == null && avg30 == null) return null;
       return {
         id,
@@ -359,8 +385,7 @@ async function readSleep(
       endDate: sample.endDate,
     }));
     const recent = normalized.filter((sample) => new Date(sample.endDate).getTime() >= daysAgo(8, now).getTime());
-    const lastWindow = normalized.filter((sample) => new Date(sample.endDate).getTime() >= daysAgo(1.5, now).getTime());
-    const lastHours = mergeSleepHours(lastWindow);
+    const lastHours = mergeSleepHours(normalized, lastNightWindow(now));
     const avg7 = averageDailySleep(recent);
     const avg30 = averageDailySleep(normalized);
     if (lastHours == null && avg7 == null && avg30 == null) return undefined;

@@ -481,6 +481,38 @@ def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
     assert "8000" not in audit
     assert "1990-01-01" not in audit
 
+    many_metrics = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "mg",
+            "latest": index + 1,
+            "avg_7d": index + 1,
+            "avg_30d": index + 1,
+            "trend": "flat",
+        }
+        for index in range(29)
+    ]
+    many_metrics.append(
+        {
+            "id": "HKQuantityTypeIdentifierHeartRate",
+            "unit": "count/min",
+            "latest": 72,
+            "avg_7d": 70,
+            "avg_30d": 68,
+            "trend": "flat",
+        }
+    )
+    wide = client.post(
+        "/api/wearables/health-context",
+        json={"generated_at": "2026-12-03T00:00:00Z", "types_requested": 30, "metrics": many_metrics},
+        headers=headers,
+    )
+    assert wide.status_code == 200, wide.text
+    stored_metrics = client.get("/api/wearables/health-context", headers=headers).json()["context"]["metrics"]
+    assert len(stored_metrics) == 30
+    assert stored_metrics[-1]["id"] == "HKQuantityTypeIdentifierHeartRate"
+    assert stored_metrics[-1]["avg_7d"] == 70
+
     room = f"user_{user_id}"
     chat = client.post(
         f"/api/chat/{room}/send",
