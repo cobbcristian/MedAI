@@ -90,6 +90,15 @@ def _init() -> None:
                 )
                 """
             )
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS health_context (
+                    user_id TEXT PRIMARY KEY,
+                    context_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
         else:
             conn.execute(
                 """
@@ -143,6 +152,15 @@ def _init() -> None:
                     summary_note TEXT,
                     biomarkers_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS health_context (
+                    user_id TEXT PRIMARY KEY,
+                    context_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 )
                 """
             )
@@ -555,15 +573,64 @@ def list_lab_results(user_id: str, limit: int = 50) -> List[Dict[str, Any]]:
         conn.close()
 
 
+def save_health_context(user_id: str, context_json: str) -> str:
+    _init()
+    now = _now_iso()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        if pg:
+            cur.execute(
+                """
+                INSERT INTO health_context (user_id, context_json, updated_at)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    context_json = EXCLUDED.context_json,
+                    updated_at = EXCLUDED.updated_at
+                """,
+                (user_id, context_json, now),
+            )
+        else:
+            cur.execute(
+                """
+                INSERT INTO health_context (user_id, context_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT (user_id) DO UPDATE SET
+                    context_json = excluded.context_json,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, context_json, now),
+            )
+        conn.commit()
+        return now
+    finally:
+        conn.close()
+
+
+def get_health_context(user_id: str) -> Optional[str]:
+    _init()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        q = "SELECT context_json FROM health_context WHERE user_id = %s" if pg else "SELECT context_json FROM health_context WHERE user_id = ?"
+        cur.execute(q, (user_id,))
+        row = cur.fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
 def delete_all_consumer_data(user_id: str) -> Dict[str, int]:
-    """Delete all consumer records (push tokens, preferences, HealthKit metrics, labs) for user_id."""
+    """Delete all consumer records (push tokens, preferences, HealthKit metrics, labs, health context) for user_id."""
     _init()
     conn = _get_conn()
     counts: Dict[str, int] = {}
     try:
         pg = _use_pg()
         cur = conn.cursor()
-        for table in ("push_tokens", "notification_preferences", "healthkit_metrics", "lab_results"):
+        for table in ("push_tokens", "notification_preferences", "healthkit_metrics", "lab_results", "health_context"):
             q = f"DELETE FROM {table} WHERE user_id = %s" if pg else f"DELETE FROM {table} WHERE user_id = ?"
             cur.execute(q, (user_id,))
             counts[table] = cur.rowcount or 0

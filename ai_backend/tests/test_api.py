@@ -410,3 +410,134 @@ def test_push_notifications_healthkit_labs_and_account_deletion(tmp_path, monkey
     assert client.get("/api/auth/me", headers=headers).status_code == 401
     assert client.post("/api/auth/login", json={"email": email, "password": "strongpassword123"}).status_code == 401
 
+
+def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import uuid
+
+    db_file = str(tmp_path / "health_context.db")
+    audit_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("AUTH_DB_PATH", db_file)
+    monkeypatch.setenv("CONSUMER_DB_PATH", db_file)
+    monkeypatch.setenv("AUDIT_LOG_PATH", str(audit_file))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    import main_simple
+
+    main_simple._medical_knowledge_service = None
+
+    email = f"health-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Health Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg.json()['accessToken']}"}
+    payload = {
+        "generated_at": "2026-12-03T00:00:00Z",
+        "types_requested": 12,
+        "characteristics": {"age_years": 36, "date_of_birth": "1990-01-01"},
+        "metrics": [
+            {
+                "id": "HKQuantityTypeIdentifierStepCount",
+                "unit": "count",
+                "latest": 9000,
+                "avg_7d": 8000,
+                "avg_30d": 7500,
+                "trend": "up",
+                "latitude": 25.1,
+                "longitude": -80.2,
+                "voltages": [0.1, 0.2],
+            }
+        ],
+    }
+    saved = client.post("/api/wearables/health-context", json=payload, headers=headers)
+    assert saved.status_code == 200
+    assert saved.json() == {"success": True, "stored": True}
+
+    fetched = client.get("/api/wearables/health-context", headers=headers)
+    assert fetched.status_code == 200
+    body = json.dumps(fetched.json())
+    assert "1990-01-01" not in body
+    assert "25.1" not in body
+    assert fetched.json()["context"]["characteristics"]["age_years"] == 36
+    assert fetched.json()["context"]["metrics"][0]["avg_7d"] == 8000
+
+    answer = client.post(
+        "/api/knowledge/query",
+        json={"question": "How many steps have I been averaging?", "top_k": 3},
+        headers=headers,
+    )
+    assert answer.status_code == 200, answer.text
+    text = answer.json()["answer"]
+    assert "8000" in text
+    assert "36" in text
+    assert "1990-01-01" not in text
+    assert "health_context" not in answer.json()
+
+    audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
+    assert "8000" not in audit
+    assert "1990-01-01" not in audit
+
+    many_metrics = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "mg",
+            "latest": index + 1,
+            "avg_7d": index + 1,
+            "avg_30d": index + 1,
+            "trend": "flat",
+        }
+        for index in range(29)
+    ]
+    many_metrics.append(
+        {
+            "id": "HKQuantityTypeIdentifierHeartRate",
+            "unit": "count/min",
+            "latest": 72,
+            "avg_7d": 70,
+            "avg_30d": 68,
+            "trend": "flat",
+        }
+    )
+    wide = client.post(
+        "/api/wearables/health-context",
+        json={"generated_at": "2026-12-03T00:00:00Z", "types_requested": 30, "metrics": many_metrics},
+        headers=headers,
+    )
+    assert wide.status_code == 200, wide.text
+    stored_metrics = client.get("/api/wearables/health-context", headers=headers).json()["context"]["metrics"]
+    assert len(stored_metrics) == 30
+    assert stored_metrics[-1]["id"] == "HKQuantityTypeIdentifierHeartRate"
+    assert stored_metrics[-1]["avg_7d"] == 70
+
+    room = f"user_{user_id}"
+    chat = client.post(
+        f"/api/chat/{room}/send",
+        json={"message": "hello care team", "sender": "patient", "health_context": payload},
+        headers=headers,
+    )
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["message"]["text"] == "hello care team"
+    assert "8000" not in json.dumps(chat.json()["message"])
+
+    huge = {"generated_at": "2026-12-03T00:00:00Z", "notes": "Z" * 200_000}
+    too_big = client.post(
+        "/api/wearables/health-context",
+        content=json.dumps(huge),
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert too_big.status_code == 413
+    assert "ZZZZ" not in too_big.text
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200
+    conn = sqlite3.connect(db_file)
+    try:
+        count = conn.execute("SELECT COUNT(*) FROM health_context").fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 0
+

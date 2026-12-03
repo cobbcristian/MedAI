@@ -26,7 +26,7 @@ const JOURNEY = [
   },
   {
     title: 'Longevity & Apple Health',
-    subtitle: 'Steps, heart rate, and sleep trends',
+    subtitle: 'Apple Health activity, vitals, sleep, workouts, and records',
     path: '/services/longevity',
     action: 'Explore longevity →',
   },
@@ -104,9 +104,17 @@ const HealthHubDashboard = () => {
     setLoading(true);
     setAnswer('');
     try {
+      let healthContext;
+      try {
+        const stored = await api.get('/api/wearables/health-context');
+        healthContext = stored.data?.context || undefined;
+      } catch {
+        healthContext = undefined;
+      }
       const { data } = await api.post('/api/knowledge/query', {
         question: question.trim(),
         top_k: 4,
+        ...(healthContext ? { health_context: healthContext } : {}),
       });
       setAnswer(
         [

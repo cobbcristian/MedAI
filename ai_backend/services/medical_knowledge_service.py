@@ -229,9 +229,15 @@ class MedicalKnowledgeService:
         scored.sort(key=lambda item: item["score"], reverse=True)
         return scored[:top_k]
 
-    def answer_with_citations(self, question: str, top_k: int = 5) -> Dict[str, Any]:
+    def answer_with_citations(
+        self,
+        question: str,
+        top_k: int = 5,
+        health_brief: Optional[str] = None,
+    ) -> Dict[str, Any]:
         hits = self.search(question, top_k=top_k)
-        if not hits:
+        brief = (health_brief or "").strip()
+        if not hits and not brief:
             return {
                 "answer": "I do not have enough indexed medical knowledge yet. Please ingest trusted medical sources first.",
                 "citations": [],
@@ -243,24 +249,27 @@ class MedicalKnowledgeService:
             for idx, item in enumerate(hits)
         ]
         context = "\n".join(context_lines)
+        system = (
+            "You are MedAI, a cautious educational health assistant. "
+            "Use the member's Apple Health summary when it is relevant, and the cited sources for general medical context. "
+            "Do not invent measurements that are not in the summary or the sources. "
+            "Cite sources like [1]. This is not a diagnosis. "
+            "If the question may be an emergency, tell the person to call 911."
+        )
+        if brief:
+            system = f"{system}\n\nApple Health summary:\n{brief}"
 
-        if self._client:
+        if self._client and (hits or brief):
             try:
                 completion = self._client.chat.completions.create(
                     model="gpt-4o-mini",
                     messages=[
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are a cautious medical knowledge assistant. Use only the provided context, "
-                                "cite source numbers like [1], and clearly state uncertainty."
-                            ),
-                        },
+                        {"role": "system", "content": system},
                         {
                             "role": "user",
                             "content": (
-                                f"Question: {question}\n\nContext:\n{context}\n\n"
-                                "Answer in plain English with citations."
+                                f"Question: {question}\n\nContext:\n{context or 'No indexed sources.'}\n\n"
+                                "Answer in plain English with citations when sources are present."
                             ),
                         },
                     ],
@@ -272,11 +281,21 @@ class MedicalKnowledgeService:
                     "I found relevant medical references but could not generate a full synthesis. "
                     "Review the cited sources directly."
                 )
-        else:
+                if brief:
+                    answer = f"{answer}\n\nApple Health summary:\n{brief}"
+        elif hits:
             answer = (
                 "Based on indexed references: "
                 + " ".join(f"[{i + 1}] {hit['text'][:220]}..." for i, hit in enumerate(hits))
             )
+        else:
+            answer = (
+                "Indexed medical sources are not available yet. "
+                "This educational note uses the Apple Health summary on file and is not a diagnosis."
+            )
+
+        if brief and not self._client:
+            answer = f"{answer}\n\nApple Health summary:\n{brief}"
 
         citations = [
             {
