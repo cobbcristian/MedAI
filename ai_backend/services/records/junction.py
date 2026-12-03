@@ -7,6 +7,7 @@ the Junction lab order API. Failures become a message and an empty list.
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from services.records.http_json import request_json
 from services.records.normalize import normalize_junction_payload
@@ -52,6 +53,73 @@ SANDBOX_OBSERVATIONS: List[Dict[str, Any]] = [
 ]
 
 
+LAB_SLUGS = {
+    "quest": "quest",
+    "labcorp": "labcorp",
+}
+
+
+def client_user_id(user_id: str, provider_id: str) -> str:
+    """Quest and Labcorp each get their own Junction user."""
+    return f"{user_id}:{provider_id}"
+
+
+def _lab_text(order: Dict[str, Any]) -> str:
+    parts: List[str] = []
+
+    def take(value: Any, keys: tuple) -> None:
+        if not isinstance(value, dict):
+            return
+        for key in keys:
+            item = value.get(key)
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip().lower())
+
+    take(order, ("lab_slug", "provider_slug"))
+    take(order.get("lab"), ("slug", "name"))
+    lab_test = order.get("lab_test")
+    if isinstance(lab_test, dict):
+        take(lab_test.get("lab"), ("slug", "name"))
+    return " ".join(parts)
+
+
+def order_belongs_to(order: Dict[str, Any], provider_id: str) -> bool:
+    """Keep untagged orders (this user's own Junction account). Drop the other lab."""
+    text = _lab_text(order)
+    if not text:
+        return True
+    wanted = LAB_SLUGS.get(provider_id, provider_id)
+    if wanted in text:
+        return True
+    for other_id, slug in LAB_SLUGS.items():
+        if other_id != provider_id and slug in text:
+            return False
+    return True
+
+
+def _orders_of(payload: Any) -> List[Dict[str, Any]]:
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict):
+        rows = payload.get("orders") or payload.get("data") or []
+        if isinstance(rows, list):
+            return [item for item in rows if isinstance(item, dict)]
+    return []
+
+
+def _with_orders(payload: Any, orders: List[Dict[str, Any]]) -> Any:
+    if isinstance(payload, list):
+        return orders
+    if isinstance(payload, dict):
+        copied = dict(payload)
+        if "orders" in copied or "data" not in copied:
+            copied["orders"] = orders
+        else:
+            copied["data"] = orders
+        return copied
+    return payload
+
+
 def sandbox_rows(provider: str) -> List[Dict[str, Any]]:
     rows = []
     for item in SANDBOX_OBSERVATIONS:
@@ -92,7 +160,7 @@ def ensure_user(client_user_id: str) -> Dict[str, Any]:
     headers = _headers(settings["api_key"])
     status, payload = request_json(
         "GET",
-        f"{settings['base']}/v2/user/resolve/{client_user_id}",
+        f"{settings['base']}/v2/user/resolve/{quote(client_user_id, safe='')}",
         headers=headers,
     )
     user_id = _find_user_id(payload) if status == 200 else None
@@ -110,13 +178,17 @@ def ensure_user(client_user_id: str) -> Dict[str, Any]:
     return {"ok": True, "user_id": user_id}
 
 
-def link_url(vital_user_id: str) -> Dict[str, Any]:
+def link_url(vital_user_id: str, provider_id: str = "") -> Dict[str, Any]:
     settings = junction_settings()
+    body: Dict[str, Any] = {"user_id": vital_user_id, "redirect_url": settings["redirect_uri"]}
+    slug = LAB_SLUGS.get(provider_id)
+    if slug:
+        body["filter_on_providers"] = [slug]
     status, payload = request_json(
         "POST",
         f"{settings['base']}/v2/link/token",
         headers=_headers(settings["api_key"]),
-        body={"user_id": vital_user_id, "redirect_url": settings["redirect_uri"]},
+        body=body,
     )
     if status not in (200, 201) or not isinstance(payload, dict):
         message = payload.get("message") if isinstance(payload, dict) else "Junction link is unavailable."
@@ -125,12 +197,12 @@ def link_url(vital_user_id: str) -> Dict[str, Any]:
     return {"ok": True, "link_url": url, "link_token": payload.get("link_token")}
 
 
-def fetch_results(vital_user_id: str) -> Dict[str, Any]:
+def fetch_results(vital_user_id: str, provider_id: str = "") -> Dict[str, Any]:
     settings = junction_settings()
     headers = _headers(settings["api_key"])
     status, payload = request_json(
         "GET",
-        f"{settings['base']}/v3/order?user_id={vital_user_id}",
+        f"{settings['base']}/v3/order?user_id={quote(vital_user_id, safe='')}",
         headers=headers,
     )
     if status == 0:
@@ -138,15 +210,11 @@ def fetch_results(vital_user_id: str) -> Dict[str, Any]:
     if status != 200:
         message = payload.get("message") if isinstance(payload, dict) else "Junction returned no lab orders."
         return {"ok": False, "observations": [], "message": str(message)[:300]}
-    observations = normalize_junction_payload(payload, "junction")
-    orders = []
-    if isinstance(payload, dict):
-        orders = payload.get("orders") or payload.get("data") or []
-    if isinstance(payload, list):
-        orders = payload
-    if isinstance(orders, list):
+    orders = [order for order in _orders_of(payload) if order_belongs_to(order, provider_id)]
+    observations = normalize_junction_payload(_with_orders(payload, orders), "junction")
+    if orders:
         for order in orders[:15]:
-            if not isinstance(order, dict) or not order.get("id"):
+            if not order.get("id"):
                 continue
             result_status, result_payload = request_json(
                 "GET",

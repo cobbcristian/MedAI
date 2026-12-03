@@ -44,13 +44,10 @@ def _conn() -> sqlite3.Connection:
 
 def _fernet():
     from cryptography.fernet import Fernet
-    secret = os.environ.get("MEDS_ENCRYPTION_KEY")
+    secret = (os.environ.get("MEDS_ENCRYPTION_KEY") or "").strip()
     if not secret:
-        try:
-            from auth import get_jwt_secret
-            secret = get_jwt_secret()
-        except Exception:
-            secret = os.environ.get("JWT_SECRET", "dev-meds-key")
+        from auth import get_jwt_secret
+        secret = get_jwt_secret()
     key = base64.urlsafe_b64encode(hashlib.sha256(("medai-meds-v1:" + str(secret)).encode()).digest())
     return Fernet(key)
 

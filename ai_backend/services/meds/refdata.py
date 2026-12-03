@@ -231,8 +231,41 @@ def match_plans(payer: Optional[str] = None, plan_name: Optional[str] = None, st
 
 # ---------------------------------------------------------------- coverage
 
+def parse_stored_plan_key(plan_key: str) -> Optional[Dict[str, Any]]:
+    """Accept the stored two-part Part D card form and a year-less ACA key."""
+    if not isinstance(plan_key, str) or ":" not in plan_key:
+        return None
+    kind, body = plan_key.split(":", 1)
+    if kind == "partd":
+        parts = body.replace("–", "-").split("-")
+        if len(parts) < 2 or not parts[0] or not parts[1]:
+            return None
+        segment = parts[2] if len(parts) > 2 and parts[2] else "000"
+        return {
+            "kind": "partd",
+            "contract_id": parts[0],
+            "plan_id": parts[1],
+            "segment_id": segment,
+            "normalized": f"partd:{parts[0]}-{parts[1]}-{segment}",
+        }
+    if kind == "aca":
+        parts = body.split(":")
+        if not parts or not parts[0]:
+            return None
+        year = None
+        if len(parts) > 1:
+            if not parts[1].isdigit():
+                return None
+            year = int(parts[1])
+        return {"kind": "aca", "hios": parts[0][:14], "year": year, "normalized": plan_key}
+    return None
+
+
 def _partd_cost(conn, plan_key: str, tier: int, days_supply: int) -> Optional[Dict[str, Any]]:
-    cid, pid, seg = plan_key.split(":", 1)[1].split("-")
+    parsed = parse_stored_plan_key(plan_key)
+    if not parsed or parsed["kind"] != "partd":
+        return None
+    cid, pid, seg = parsed["contract_id"], parsed["plan_id"], parsed["segment_id"]
     code = DAYS_SUPPLY_CODE.get(days_supply, 1)
     r = conn.execute("""SELECT * FROM partd_cost WHERE contract_id=? AND plan_id=? AND segment_id=? AND tier=?
                         AND days_supply=? ORDER BY (coverage_level=1) DESC, coverage_level LIMIT 1""",
@@ -295,14 +328,17 @@ def coverage(plan_key: str, rxcuis: Iterable[str], days_supply: int = 30) -> Dic
     Returns {data_available, covered, entries:[...], best:{...}}. ``covered`` is None when we
     have no formulary data for the plan (caller must say it's an estimate)."""
     rx = [str(r) for r in rxcuis if r]
-    conn = _conn()
     base = {"plan_key": plan_key, "data_available": False, "covered": None, "entries": [], "best": None}
+    parsed = parse_stored_plan_key(plan_key)
+    if not parsed:
+        return base
+    conn = _conn()
     if not conn or not rx:
         return base
     try:
         qmarks = ",".join("?" * len(rx))
-        if plan_key.startswith("partd:"):
-            cid, pid, seg = plan_key.split(":", 1)[1].split("-")
+        if parsed["kind"] == "partd":
+            cid, pid, seg = parsed["contract_id"], parsed["plan_id"], parsed["segment_id"]
             p = conn.execute("SELECT formulary_id FROM partd_plans WHERE contract_id=? AND plan_id=? AND segment_id=?",
                              (cid, pid, seg)).fetchone()
             if not p:
@@ -320,8 +356,14 @@ def coverage(plan_key: str, rxcuis: Iterable[str], days_supply: int = 30) -> Dic
             return {**base, "data_available": True, "covered": bool(entries), "entries": entries,
                     "best": entries[0] if entries else None, "source": "CMS Part D formulary file",
                     "formulary_id": p["formulary_id"]}
-        if plan_key.startswith("aca:"):
-            _, hios, year = plan_key.split(":")
+        if parsed["kind"] == "aca":
+            hios = parsed["hios"]
+            year = parsed["year"]
+            if year is None:
+                plan = get_aca_plan(hios)
+                if not plan or not plan.get("year"):
+                    return base
+                year = plan["year"]
             g = conn.execute("SELECT group_id FROM aca_plan_formulary WHERE plan_id=? AND year=?", (hios, int(year))).fetchone()
             if not g:
                 return base

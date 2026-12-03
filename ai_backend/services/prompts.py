@@ -297,11 +297,18 @@ def strip_boilerplate(text: str) -> str:
             continue
         kept = []
         for sent in _SENT_SPLIT.split(line):
-            if _BANNED.search(sent):
-                continue
-            if _GENERIC_REFER.search(sent) and not _CONDITIONAL.search(sent):
-                continue
-            kept.append(sent)
+            piece = sent
+            if _BANNED.search(piece):
+                piece = _BANNED.sub("", piece).strip(" \t;,-")
+                if len(piece) < 40:
+                    continue
+            if _GENERIC_REFER.search(piece) and not _CONDITIONAL.search(piece):
+                piece = _GENERIC_REFER.sub("", piece, count=1)
+                piece = re.sub(r"^[\s,;:\-]*(but|and)\s+", "", piece, flags=re.I).strip(" \t;,.-")
+                if len(piece) < 40:
+                    continue
+            if piece:
+                kept.append(piece)
         if kept:
             cleaned_lines.append(" ".join(kept))
     out = "\n".join(cleaned_lines)

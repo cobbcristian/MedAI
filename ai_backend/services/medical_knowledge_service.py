@@ -18,6 +18,17 @@ from services.openai_client import (
 )
 
 
+def _fallback_answer(lead: str, brief: str, context: str) -> str:
+    """Keep external records out of the Apple Health heading."""
+    parts = [lead]
+    if brief:
+        parts.append(f"Apple Health summary:\n{brief}")
+    extra = (context or "").strip()
+    if extra:
+        parts.append(f"Known context:\n{extra}")
+    return "\n\n".join(parts)
+
+
 def _safe_text(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip())
 
@@ -278,13 +289,17 @@ class MedicalKnowledgeService:
                 )
                 answer = strip_boilerplate((completion.choices[0].message.content or "").strip())
             except Exception:
-                answer = "The assistant could not generate an answer just now. Please try again in a moment."
-                if brief:
-                    answer = f"{answer}\n\nApple Health summary:\n{brief}"
+                answer = _fallback_answer(
+                    "The assistant could not generate an answer just now. Please try again in a moment.",
+                    brief,
+                    context,
+                )
         else:
-            answer = "The AI assistant is not configured on this server yet."
-            if brief:
-                answer = f"{answer}\n\nApple Health summary:\n{brief}"
+            answer = _fallback_answer(
+                "The AI assistant is not configured on this server yet.",
+                brief,
+                context,
+            )
 
         citations = [
             {

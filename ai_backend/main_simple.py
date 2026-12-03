@@ -7,6 +7,8 @@ from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 import uvicorn
 import os
+import secrets
+import time
 import uuid
 import base64
 from datetime import datetime
@@ -198,13 +200,22 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={"success": False, "message": "An unexpected error occurred. Please try again.", "detail": str(exc) if os.environ.get("DEBUG") else None}
     )
 
-# CORS: restrict in production via CORS_ORIGINS env (comma-separated). "*" for dev.
-_cors_origins = os.environ.get("CORS_ORIGINS", "*")
-_cors_list = [o.strip() for o in _cors_origins.split(",") if o.strip()] if _cors_origins != "*" else ["*"]
+def _cors_origins() -> list:
+    """Production refuses a wildcard. Dev and test keep * when CORS_ORIGINS is unset."""
+    from auth import is_dev_environment
+
+    raw = os.environ.get("CORS_ORIGINS", "").strip()
+    listed = [origin.strip() for origin in raw.split(",") if origin.strip() and origin.strip() != "*"]
+    if is_dev_environment() and not listed:
+        return ["*"]
+    return listed
+
+
+_cors_list = _cors_origins()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_list,
-    allow_credentials=True,
+    allow_credentials=_cors_list != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -466,7 +477,7 @@ _HEALTH_CONTEXT_STORED_MAX = 48_000
 def _store_health_context(user_id: str, incoming: Optional[Dict[str, Any]]) -> Optional[str]:
     """Persist a sanitized summary and return the prompt brief. Never logs the payload."""
     from consumer_store import get_health_context, save_health_context
-    from services.health_context import render_health_brief, sanitize_health_context
+    from services.health_context import merge_health_context, render_health_brief, sanitize_health_context
 
     if incoming is None:
         stored = get_health_context(user_id)
@@ -486,6 +497,15 @@ def _store_health_context(user_id: str, incoming: Optional[Dict[str, Any]]) -> O
     if len(encoded.encode("utf-8")) > _HEALTH_CONTEXT_MAX_BYTES:
         raise HTTPException(status_code=413, detail="Health context is too large.")
     clean = sanitize_health_context(incoming)
+    previous = None
+    stored_raw = get_health_context(user_id)
+    if stored_raw:
+        try:
+            parsed_previous = json.loads(stored_raw)
+            previous = parsed_previous if isinstance(parsed_previous, dict) else None
+        except json.JSONDecodeError:
+            previous = None
+    clean = merge_health_context(previous, clean)
     stored = json.dumps(clean, separators=(",", ":"))
     if len(stored.encode("utf-8")) > _HEALTH_CONTEXT_STORED_MAX:
         raise HTTPException(status_code=413, detail="Health context is too large.")
@@ -493,14 +513,40 @@ def _store_health_context(user_id: str, incoming: Optional[Dict[str, Any]]) -> O
     brief = render_health_brief(clean)
     return brief or None
 
+_login_failures: Dict[str, list] = {}
+_LOGIN_LOCK_WINDOW = 15 * 60
+_LOGIN_LOCK_LIMIT = 8
+
+
+def _login_locked(email: str) -> bool:
+    now = time.time()
+    key = email.strip().lower()
+    recent = [stamp for stamp in _login_failures.get(key, []) if now - stamp < _LOGIN_LOCK_WINDOW]
+    _login_failures[key] = recent
+    return len(recent) >= _LOGIN_LOCK_LIMIT
+
+
+def _note_login_failure(email: str) -> None:
+    key = email.strip().lower()
+    _login_failures.setdefault(key, []).append(time.time())
+
+
+def _clear_login_failures(email: str) -> None:
+    _login_failures.pop(email.strip().lower(), None)
+
+
 @app.post("/api/auth/login")
 @limiter.limit("20/minute")
 async def auth_login(request: Request, req: LoginRequest):
     try:
         from auth import login_user
+        if _login_locked(req.email):
+            raise HTTPException(status_code=429, detail="Too many sign-in attempts. Try again later.")
         result = login_user(req.email, req.password)
         if not result:
+            _note_login_failure(req.email)
             raise HTTPException(status_code=401, detail="Invalid email or password")
+        _clear_login_failures(req.email)
         return {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
     except HTTPException:
         raise
@@ -624,12 +670,16 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     from chat_store import delete_user_messages
     from consumer_store import delete_all_consumer_data
 
-    consumer_counts = delete_all_consumer_data(uid)
     try:
         from services.meds.store import delete_all_for_user as delete_meds_data
-        consumer_counts.update(delete_meds_data(uid))
+        meds_counts = delete_meds_data(uid)
     except Exception:
-        pass
+        raise HTTPException(
+            status_code=500,
+            detail="Medication records could not be deleted. The account was kept so you can retry.",
+        )
+    consumer_counts = delete_all_consumer_data(uid)
+    consumer_counts.update(meds_counts)
     chat_deleted = delete_user_messages(uid)
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)
@@ -866,17 +916,61 @@ async def read_member_health_context(request: Request, current_user: Dict = Depe
 # --- Chat (WebSocket + persistent storage) ---
 _chat_connections: Dict[str, list] = {}
 
+_ws_tickets: Dict[str, Any] = {}
+
+
+def _issue_ws_ticket(user: Dict) -> str:
+    now = time.time()
+    expired = [key for key, row in _ws_tickets.items() if row["expires"] < now]
+    for key in expired:
+        _ws_tickets.pop(key, None)
+    ticket = secrets.token_urlsafe(32)
+    _ws_tickets[ticket] = {
+        "expires": now + 60,
+        "user": {
+            "id": user.get("id"),
+            "email": user.get("email"),
+            "name": user.get("name"),
+            "role": user.get("role"),
+        },
+    }
+    return ticket
+
+
+def _consume_ws_ticket(ticket: str) -> Optional[Dict]:
+    row = _ws_tickets.pop(ticket, None)
+    if not row or row["expires"] < time.time():
+        return None
+    return row["user"]
+
+
+def _chat_sender(user: Dict) -> str:
+    role = (user.get("role") or "patient").lower()
+    return "clinician" if role in ("doctor", "admin") else "patient"
+
+
 def _get_ws_user(websocket: WebSocket) -> Dict:
-    """Extract and validate user from WebSocket connection (header or query param; browsers can't set headers)."""
+    """Authenticate a chat socket from the Authorization header or a one-time ticket.
+
+    The long-lived access JWT is not accepted in the query string, because proxies
+    and access logs keep the full URL.
+    """
+    from urllib.parse import parse_qs
+
     token = None
     for h, v in websocket.scope.get("headers", []):
         if h.lower() == b"authorization":
             token = v.decode().replace("Bearer ", "").strip()
             break
-    if not token:
-        token = websocket.scope.get("query_string", b"").decode()
-        if "token=" in token:
-            token = token.split("token=")[-1].split("&")[0]
+    query = parse_qs(websocket.scope.get("query_string", b"").decode())
+    if query.get("token"):
+        raise HTTPException(status_code=401, detail="Use a short-lived chat ticket, not an access token.")
+    ticket = (query.get("ticket") or [None])[0]
+    if ticket:
+        user = _consume_ws_ticket(ticket)
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid or expired chat ticket")
+        return user
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required")
     from auth import get_user_by_token
@@ -887,13 +981,15 @@ def _get_ws_user(websocket: WebSocket) -> Dict:
 
 @app.websocket("/ws/chat/{room_id}")
 async def websocket_chat(websocket: WebSocket, room_id: str):
+    await websocket.accept()
     try:
         user = _get_ws_user(websocket)
-        if not _can_access_chat_room(room_id, user):
-            return  # Reject connection
     except HTTPException:
-        return  # Reject connection by not accepting
-    await websocket.accept()
+        await websocket.close(code=1008)
+        return
+    if not _can_access_chat_room(room_id, user):
+        await websocket.close(code=1008)
+        return
     if room_id not in _chat_connections:
         _chat_connections[room_id] = []
     _chat_connections[room_id].append(websocket)
@@ -905,7 +1001,8 @@ async def websocket_chat(websocket: WebSocket, room_id: str):
             data = await websocket.receive_json()
             data["timestamp"] = datetime.now().isoformat()
             from chat_store import add_message
-            add_message(room_id, data.get("sender", "patient"), data.get("text", ""), extra={k: v for k, v in data.items() if k not in ("sender", "text")})
+            data["sender"] = _chat_sender(user)
+            add_message(room_id, data["sender"], data.get("text", ""), extra={k: v for k, v in data.items() if k not in ("sender", "text")})
             for conn in _chat_connections[room_id]:
                 if conn != websocket:
                     try:
@@ -916,6 +1013,12 @@ async def websocket_chat(websocket: WebSocket, room_id: str):
         pass
     finally:
         _chat_connections[room_id] = [c for c in _chat_connections[room_id] if c != websocket]
+
+@app.post("/api/chat/ws-ticket")
+@limiter.limit("30/minute")
+async def create_ws_ticket(request: Request, current_user: Dict = Depends(get_current_user)):
+    return {"ticket": _issue_ws_ticket(current_user), "expires_in": 60}
+
 
 @app.get("/api/security/audit-logs")
 async def get_audit_logs(request: Request, limit: int = 100, current_user: Dict = Depends(get_current_user)):
@@ -991,14 +1094,24 @@ MEMBERSHIP_PLANS = [
     },
 ]
 
+CONSULT_PRICES = [
+    {"id": "consult_basic", "name": "Basic Consultation", "price": 4900, "duration": "15 min", "features": ["Video call", "Basic assessment", "Prescription if needed"]},
+    {"id": "consult_standard", "name": "Standard Consultation", "price": 9900, "duration": "30 min", "features": ["Video call", "Full assessment", "Lab review", "Follow-up plan"]},
+    {"id": "consult_premium", "name": "Premium Consultation", "price": 14900, "duration": "45 min", "features": ["Extended video call", "Comprehensive review", "Care coordination", "30-day follow-up"]},
+]
+
+
+def _catalog_amount(item_id: str) -> int:
+    for item in CONSULT_PRICES + MEMBERSHIP_PLANS:
+        if item["id"] == item_id:
+            return int(item["price"])
+    raise HTTPException(status_code=400, detail="Unknown catalog item")
+
+
 @app.get("/payments/pricing")
 async def get_pricing():
     return {
-        "pricing": [
-            {"id": "consult_basic", "name": "Basic Consultation", "price": 4900, "duration": "15 min", "features": ["Video call", "Basic assessment", "Prescription if needed"]},
-            {"id": "consult_standard", "name": "Standard Consultation", "price": 9900, "duration": "30 min", "features": ["Video call", "Full assessment", "Lab review", "Follow-up plan"]},
-            {"id": "consult_premium", "name": "Premium Consultation", "price": 14900, "duration": "45 min", "features": ["Extended video call", "Comprehensive review", "Care coordination", "30-day follow-up"]},
-        ],
+        "pricing": CONSULT_PRICES,
         "memberships": MEMBERSHIP_PLANS,
     }
 
@@ -1007,8 +1120,9 @@ async def get_memberships():
     return {"success": True, "memberships": MEMBERSHIP_PLANS}
 
 class PaymentIntentRequest(BaseModel):
-    amount: int
+    item_id: str
     currency: str = "usd"
+    amount: Optional[int] = None
     patient_id: Optional[str] = None
 
 class SubscriptionRequest(BaseModel):
@@ -1039,26 +1153,32 @@ async def create_video_room(request: Request, consultation_id: Optional[str] = N
     return {"success": True, "url": "https://meet.jit.si/medai-" + str(uuid.uuid4())[:8], "demo": True}
 
 @app.post("/payments/create-payment-intent")
+@limiter.limit("20/minute")
 async def create_payment_intent(request: Request, req: PaymentIntentRequest, current_user: Dict = Depends(get_current_user)):
-    _log_phi_access_sync(request, current_user, "create", "payment_intent", req.patient_id or current_user.get("id", ""))
+    _log_phi_access_sync(request, current_user, "create", "payment_intent", str(current_user.get("id") or ""))
+    amount = _catalog_amount(req.item_id)
+    currency = (req.currency or "usd").lower()
+    if currency != "usd":
+        raise HTTPException(status_code=400, detail="Only usd is accepted.")
     sk = os.environ.get("STRIPE_SECRET_KEY")
     if sk:
         try:
             import stripe
             stripe.api_key = sk
-            pi = stripe.PaymentIntent.create(amount=req.amount, currency=req.currency, automatic_payment_methods={"enabled": True})
-            return {"success": True, "payment_intent_id": pi.id, "client_secret": pi.client_secret}
+            pi = stripe.PaymentIntent.create(amount=amount, currency=currency, automatic_payment_methods={"enabled": True})
+            return {"success": True, "payment_intent_id": pi.id, "client_secret": pi.client_secret, "amount": amount, "item_id": req.item_id}
         except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
-    return {"success": True, "payment_intent_id": "pi_demo_" + str(uuid.uuid4())[:8], "client_secret": None}
+            raise HTTPException(status_code=500, detail="Payment could not be started.")
+    return {"success": True, "payment_intent_id": "pi_demo_" + str(uuid.uuid4())[:8], "client_secret": None, "amount": amount, "item_id": req.item_id}
 
 @app.post("/payments/create-subscription")
-async def create_subscription(req: SubscriptionRequest):
+@limiter.limit("10/minute")
+async def create_subscription(request: Request, req: SubscriptionRequest, current_user: Dict = Depends(get_current_user)):
     """Start a MedAI membership. Uses Stripe Checkout when configured; otherwise demo mode."""
     plan = next((p for p in MEMBERSHIP_PLANS if p["id"] == req.plan_id), None)
     if not plan:
         raise HTTPException(status_code=400, detail="Unknown membership plan")
-    amount = req.amount or plan["price"]
+    amount = int(plan["price"])
     interval = req.interval or plan.get("interval", "month")
     sk = os.environ.get("STRIPE_SECRET_KEY")
     price_env = {
@@ -1076,11 +1196,11 @@ async def create_subscription(req: SubscriptionRequest):
                 line_items=[{"price": price_env[req.plan_id], "quantity": 1}],
                 success_url=os.environ.get("STRIPE_SUCCESS_URL", "http://localhost:3000/patient-dashboard?subscribed=1"),
                 cancel_url=os.environ.get("STRIPE_CANCEL_URL", "http://localhost:3000/memberships"),
-                customer_email=req.email,
+                customer_email=current_user.get("email") or None,
             )
             return {"success": True, "checkout_url": session.url, "session_id": session.id, "plan_id": req.plan_id}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=str(e))
+        except Exception:
+            raise HTTPException(status_code=500, detail="Subscription could not be started.")
     return {
         "success": True,
         "demo": True,
@@ -1098,11 +1218,12 @@ async def send_chat_message(room_id: str, request: Request, req: ChatMessageRequ
     _log_phi_access_sync(request, current_user, "send", "chat", room_id)
     if req.health_context is not None:
         _store_health_context(str(current_user.get("id") or ""), req.health_context)
+    sender = _chat_sender(current_user)
     try:
         from chat_store import add_message
-        msg = add_message(room_id, req.sender, req.message)
+        msg = add_message(room_id, sender, req.message)
     except Exception:
-        msg = {"sender": req.sender, "text": req.message, "timestamp": datetime.now().isoformat()}
+        msg = {"sender": sender, "text": req.message, "timestamp": datetime.now().isoformat()}
     for conn in _chat_connections.get(room_id, []):
         try:
             await conn.send_json(msg)
@@ -1181,6 +1302,16 @@ def _bloodwork_extension(filename: Optional[str], content_type: Optional[str]) -
     return ".bin"
 
 
+_MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+
+
+async def _read_limited(upload: UploadFile, limit: int = _MAX_UPLOAD_BYTES) -> bytes:
+    body = await upload.read(limit + 1)
+    if len(body) > limit:
+        raise HTTPException(status_code=413, detail="File is larger than 8 MB.")
+    return body
+
+
 def _bloodwork_allowed_content_types() -> frozenset:
     return frozenset(
         {
@@ -1223,10 +1354,10 @@ async def analyze_medical_scan(
             detail="Unsupported file type. Use PNG, JPEG, WebP, GIF, TIFF, BMP, or DICOM (.dcm). "
             "HEIC: export to JPEG first.",
         )
-    _log_phi_access_sync(request, current_user, "analyze", "scan", patient_id or current_user.get("id", ""))
+    _log_phi_access_sync(request, current_user, "analyze", "scan", str(current_user.get("id") or ""))
     try:
         os.makedirs("uploads", exist_ok=True)
-        raw = await file.read()
+        raw = await _read_limited(file)
         try:
             file_path, vision_mime = prepare_scan_for_vision(raw, file.filename or "scan", file.content_type, "uploads")
         except ValueError as ve:
@@ -1276,7 +1407,8 @@ async def analyze_bloodwork(
             status_code=400,
             detail="Use PDF, CSV, TSV, XLS, or XLSX lab export.",
         )
-    _log_phi_access_sync(request, current_user, "analyze", "bloodwork", patient_id or current_user.get("id", ""))
+    scoped = _scoped_patient_id(current_user, str(patient_id or current_user.get("id") or ""))
+    _log_phi_access_sync(request, current_user, "analyze", "bloodwork", scoped)
     try:
         os.makedirs("uploads", exist_ok=True)
         ext = _bloodwork_extension(file.filename, file.content_type)
@@ -1284,7 +1416,7 @@ async def analyze_bloodwork(
             raise HTTPException(status_code=400, detail="Could not detect lab file type. Use .pdf, .csv, .tsv, .xls, or .xlsx filename.")
         file_path = f"uploads/{uuid.uuid4()}{ext}"
         with open(file_path, "wb") as f:
-            f.write(await file.read())
+            f.write(await _read_limited(file))
         try:
             svc = _get_bloodwork_service()
             result = await svc.analyze_bloodwork(file_path)
@@ -1325,7 +1457,7 @@ async def analyze_bloodwork_enhanced(
             raise HTTPException(status_code=400, detail="Could not detect lab file type. Use .pdf, .csv, .tsv, .xls, or .xlsx filename.")
         file_path = f"uploads/{uuid.uuid4()}{ext}"
         with open(file_path, "wb") as f:
-            f.write(await file.read())
+            f.write(await _read_limited(file))
         try:
             svc = _get_bloodwork_service()
             analysis = await svc.analyze_bloodwork_enhanced(file_path, patient_age, patient_gender)
@@ -1484,6 +1616,7 @@ async def get_comprehensive_medical_analysis(
     Comprehensive medical analysis combining bloodwork, medications, and vaccinations.
     Uses real services when data is provided.
     """
+    patient_id = _scoped_patient_id(current_user, patient_id)
     _log_phi_access_sync(request, current_user, "analyze", "comprehensive", patient_id)
     try:
         bloodwork_analysis = None
@@ -1495,7 +1628,7 @@ async def get_comprehensive_medical_analysis(
 
         if bloodwork_file:
             os.makedirs("uploads", exist_ok=True)
-            bw_body = await bloodwork_file.read()
+            bw_body = await _read_limited(bloodwork_file)
             ext = _bloodwork_extension(bloodwork_file.filename, bloodwork_file.content_type)
             if ext == ".bin":
                 raise HTTPException(status_code=400, detail="Bloodwork file must be .pdf, .csv, .tsv, .xls, or .xlsx")
@@ -1583,6 +1716,7 @@ async def get_comprehensive_medical_analysis(
 
 # --- Medications API ---
 @app.post("/api/medications/recommendations")
+@limiter.limit("20/minute")
 async def get_medication_recommendations(request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
     """Return medication recommendations based on symptoms and patient info."""
     _log_phi_access_sync(request, current_user, "read", "medication_recommendations", req.get("patientId", ""))
@@ -1661,13 +1795,31 @@ async def create_prescription(request: Request, req: dict, current_user: Dict = 
 # --- Insurance API (in-memory store) ---
 _insurance_store: Dict[str, Any] = {"info": {}, "claims": {}, "mappings": []}
 
+
+def _scoped_patient_id(current_user: Dict, patient_id: str) -> str:
+    role = (current_user.get("role") or "").lower()
+    uid = str(current_user.get("id") or "")
+    if role in ("admin", "doctor"):
+        return str(patient_id)
+    if str(patient_id) != uid:
+        raise HTTPException(status_code=403, detail="You can only access your own records.")
+    return uid
+
+
+def _require_clinician(current_user: Dict) -> None:
+    if (current_user.get("role") or "").lower() not in ("admin", "doctor"):
+        raise HTTPException(status_code=403, detail="Clinician or admin access required")
+
+
 @app.get("/api/insurance/info/patient/{patient_id}")
 async def get_insurance_info(request: Request, patient_id: str, current_user: Dict = Depends(get_current_user)):
+    patient_id = _scoped_patient_id(current_user, patient_id)
     _log_phi_access_sync(request, current_user, "read", "insurance", patient_id)
     return _insurance_store.get("info", {}).get(patient_id, {"patient_id": patient_id, "provider": "", "plan": "", "policy_number": ""})
 
 @app.get("/api/insurance/claims/patient/{patient_id}")
 async def get_insurance_claims(request: Request, patient_id: str, current_user: Dict = Depends(get_current_user)):
+    patient_id = _scoped_patient_id(current_user, patient_id)
     return _insurance_store.get("claims", {}).get(patient_id, [])
 
 @app.get("/api/insurance/code-mappings")
@@ -1676,15 +1828,24 @@ async def get_code_mappings(current_user: Dict = Depends(get_current_user)):
 
 @app.post("/api/insurance/info")
 async def create_insurance_info(request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
-    pid = req.get("patient_id") or req.get("patientId") or current_user.get("id", str(uuid.uuid4()))
-    _insurance_store.setdefault("info", {})[pid] = {**req, "id": str(uuid.uuid4())}
-    return {"success": True, "id": _insurance_store["info"][pid]["id"]}
+    requested = str(req.get("patient_id") or req.get("patientId") or current_user.get("id") or "")
+    role = (current_user.get("role") or "").lower()
+    pid = requested if role in ("admin", "doctor") else str(current_user.get("id") or "")
+    if not pid:
+        raise HTTPException(status_code=400, detail="Missing patient id")
+    stored = {key: value for key, value in req.items() if key not in ("patient_id", "patientId")}
+    stored["patient_id"] = pid
+    stored["id"] = str(uuid.uuid4())
+    _insurance_store.setdefault("info", {})[pid] = stored
+    return {"success": True, "id": stored["id"]}
 
 @app.put("/api/insurance/info/{item_id}")
 async def update_insurance_info(item_id: str, request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
     for pid, info in _insurance_store.get("info", {}).items():
         if info.get("id") == item_id:
-            _insurance_store["info"][pid] = {**info, **req, "id": item_id}
+            _scoped_patient_id(current_user, pid)
+            safe = {key: value for key, value in req.items() if key not in ("patient_id", "patientId", "id")}
+            _insurance_store["info"][pid] = {**info, **safe, "id": item_id, "patient_id": pid}
             return {"success": True}
     raise HTTPException(status_code=404, detail="Not found")
 
@@ -1692,17 +1853,20 @@ async def update_insurance_info(item_id: str, request: Request, req: dict, curre
 async def delete_insurance_info(item_id: str, current_user: Dict = Depends(get_current_user)):
     for pid in list(_insurance_store.get("info", {}).keys()):
         if _insurance_store["info"][pid].get("id") == item_id:
+            _scoped_patient_id(current_user, pid)
             del _insurance_store["info"][pid]
             return {"success": True}
     raise HTTPException(status_code=404, detail="Not found")
 
 @app.post("/api/insurance/code-mappings")
 async def create_code_mapping(request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
+    _require_clinician(current_user)
     _insurance_store.setdefault("mappings", []).append({**req, "id": str(uuid.uuid4())})
     return {"success": True}
 
 @app.put("/api/insurance/code-mappings/{item_id}")
 async def update_code_mapping(item_id: str, req: dict, current_user: Dict = Depends(get_current_user)):
+    _require_clinician(current_user)
     for i, m in enumerate(_insurance_store.get("mappings", [])):
         if m.get("id") == item_id:
             _insurance_store["mappings"][i] = {**m, **req, "id": item_id}
@@ -1711,12 +1875,14 @@ async def update_code_mapping(item_id: str, req: dict, current_user: Dict = Depe
 
 @app.delete("/api/insurance/code-mappings/{item_id}")
 async def delete_code_mapping(item_id: str, current_user: Dict = Depends(get_current_user)):
+    _require_clinician(current_user)
     _insurance_store["mappings"] = [m for m in _insurance_store.get("mappings", []) if m.get("id") != item_id]
     return {"success": True}
 
 @app.post("/api/insurance/claims/generate/{appointment_id}")
 async def generate_claim(request: Request, appointment_id: str, patient_id: Optional[str] = None, current_user: Dict = Depends(get_current_user)):
-    pid = patient_id or request.query_params.get("patient_id") or current_user.get("id", "unknown")
+    requested = patient_id or request.query_params.get("patient_id") or current_user.get("id", "")
+    pid = _scoped_patient_id(current_user, str(requested))
     _insurance_store.setdefault("claims", {}).setdefault(pid, [])
     claim = {"appointment_id": appointment_id, "claim_id": str(uuid.uuid4()), "status": "created", "patient_id": pid}
     _insurance_store["claims"][pid].append(claim)
@@ -1741,6 +1907,7 @@ async def predict_progression(request: Request, patient_data: str = Form(...), c
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/ai/clinical-decision-support")
+@limiter.limit("20/minute")
 async def clinical_decision_support(request: Request, patient_data: str = Form(...), symptoms: str = Form("[]"), lab_results: str = Form("{}"), current_user: Dict = Depends(get_current_user)):
     _log_phi_access_sync(request, current_user, "analyze", "clinical_decision", current_user.get("id", ""))
     try:
@@ -1765,6 +1932,7 @@ async def clinical_decision_support(request: Request, patient_data: str = Form(.
     return result
 
 @app.post("/api/ai/comprehensive-diagnosis")
+@limiter.limit("20/minute")
 async def comprehensive_diagnosis(request: Request, req: dict, current_user: Dict = Depends(get_current_user)):
     _log_phi_access_sync(request, current_user, "analyze", "comprehensive_diagnosis", current_user.get("id", ""))
     pd = req.get("patientData", req)
@@ -1805,7 +1973,7 @@ async def ingest_medical_knowledge(
     if not filename.lower().endswith(supported):
         raise HTTPException(status_code=400, detail="Unsupported file type. Use .txt, .md, or .pdf.")
 
-    body = await file.read()
+    body = await _read_limited(file)
     if not body:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
@@ -1833,9 +2001,6 @@ async def query_medical_knowledge(
     uid = str(current_user.get("id") or "")
     context = _assistant_context(current_user, payload.context)
     brief = _store_health_context(uid, payload.health_context)
-    records = _records_context(uid)
-    if records:
-        brief = f"{brief}\n{records}" if brief else records
     response = await run_in_threadpool(
         svc.answer_with_citations,
         payload.question,

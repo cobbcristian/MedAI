@@ -22,6 +22,7 @@ import {
   isQuantityIdentifier,
   unitForQuantity,
 } from './healthkitCatalog';
+import { latestQuantity, overlapMinutes } from './healthWindows';
 import type {
   ClinicalItem,
   HealthContextPayload,
@@ -350,7 +351,13 @@ async function readQuantities(
       const monthAvg = finite(month.averageQuantity?.quantity);
       const weekValue = cumulative ? (weekSum ?? weekAvg) : (weekAvg ?? weekSum);
       const monthValue = cumulative ? (monthSum ?? monthAvg) : (monthAvg ?? monthSum);
-      const latest = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      const recent = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      let todayTotal: number | null = null;
+      if (cumulative) {
+        const day = await load(daysAgo(1, now));
+        todayTotal = finite(day.sumQuantity?.quantity) ?? finite(day.averageQuantity?.quantity);
+      }
+      const latest = latestQuantity(cumulative, todayTotal, recent);
       const avg7 = cumulative && weekSum != null && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
       const avg30 = cumulative && monthSum != null && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
       if (latest == null && avg7 == null && avg30 == null) return null;
@@ -372,16 +379,6 @@ async function readQuantities(
   return [...primary, ...dietary].slice(0, 80);
 }
 
-function minutesBetween(start: Date | string, end: Date | string, clipStart: number, clipEnd: number): number | null {
-  let from = new Date(start).getTime();
-  let to = new Date(end).getTime();
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
-  from = Math.max(from, clipStart);
-  to = Math.min(to, clipEnd);
-  if (to <= from) return null;
-  return (to - from) / 60_000;
-}
-
 async function readMindful(
   hk: typeof HealthKit,
   now: Date,
@@ -392,17 +389,19 @@ async function readMindful(
       ascending: false,
       filter: { date: { startDate: daysAgo(30, now), endDate: now } },
     });
+    const windowEnd = now.getTime();
+    const windowStart30 = daysAgo(30, now).getTime();
     const cutoff7 = daysAgo(7, now).getTime();
     let minutes7 = 0;
     let minutes30 = 0;
     let counted = 0;
     for (const sample of samples) {
-      const end = new Date(sample.endDate).getTime();
-      const minutes = minutesBetween(sample.startDate, sample.endDate, daysAgo(30, now).getTime(), now.getTime());
+      const minutes = overlapMinutes(sample.startDate, sample.endDate, windowStart30, windowEnd);
       if (minutes == null) continue;
       counted += 1;
       minutes30 += minutes;
-      if (end >= cutoff7) minutes7 += minutes;
+      const recent = overlapMinutes(sample.startDate, sample.endDate, cutoff7, windowEnd);
+      if (recent != null) minutes7 += recent;
     }
     if (!counted) return undefined;
     return {

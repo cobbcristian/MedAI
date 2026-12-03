@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
 from services.health_dashboard import group_health_context
-from services.records.junction import ensure_user, fetch_results, link_url, sandbox_rows
+from services.records.junction import client_user_id, ensure_user, fetch_results, link_url, sandbox_rows
 from services.records.providers import (
     epic_settings,
     junction_settings,
@@ -19,7 +19,25 @@ from services.records.providers import (
     provider_by_id,
     public_provider,
 )
-from services.records.smart import authorize_url, exchange_code, fetch_records, new_pkce
+from services.records.smart import (
+    authorize_url,
+    exchange_code,
+    fetch_records,
+    new_pkce,
+    refresh_access_token,
+    revoke_token,
+)
+from consumer_store import (
+    delete_connected_account,
+    get_connected_account,
+    get_health_context,
+    list_connected_accounts,
+    list_lab_observations,
+    pop_oauth_state,
+    replace_lab_observations,
+    save_oauth_state,
+    upsert_connected_account,
+)
 
 router = APIRouter()
 
@@ -80,8 +98,6 @@ def _needs(provider: str, message: str, status: str = "needs_credentials") -> Di
 
 @router.get("/api/connections")
 async def list_connections(request: Request, user: Dict = Depends(current_user)):
-    from consumer_store import list_connected_accounts
-
     _audit(request, user, "list", "connections")
     accounts = {row["provider"]: row for row in list_connected_accounts(str(user["id"]))}
     providers = []
@@ -92,8 +108,6 @@ async def list_connections(request: Request, user: Dict = Depends(current_user))
 
 @router.get("/api/labs/observations")
 async def lab_observations(request: Request, user: Dict = Depends(current_user)):
-    from consumer_store import list_lab_observations
-
     _audit(request, user, "read", "lab_observations")
     rows = list_lab_observations(str(user["id"]))
     return {
@@ -105,8 +119,6 @@ async def lab_observations(request: Request, user: Dict = Depends(current_user))
 
 @router.get("/api/wearables/health-dashboard")
 async def health_dashboard(request: Request, user: Dict = Depends(current_user)):
-    from consumer_store import get_health_context
-
     _audit(request, user, "read", "health_dashboard")
     raw = get_health_context(str(user["id"]))
     context = None
@@ -144,8 +156,6 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
                 provider_id,
                 "Epic SMART on FHIR needs EPIC_CLIENT_ID from an open.epic app with patient-standalone launch.",
             )
-        from consumer_store import save_oauth_state
-
         verifier, challenge = new_pkce()
         state = secrets.token_urlsafe(24)
         save_oauth_state(state, str(user["id"]), provider_id, verifier)
@@ -175,7 +185,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             provider_id,
             "Quest and Labcorp results need JUNCTION_API_KEY. Set JUNCTION_ENV=sandbox to load labeled samples without a key.",
         )
-    created = ensure_user(str(user["id"]))
+    created = ensure_user(client_user_id(str(user["id"]), provider_id))
     if not created.get("ok"):
         return {
             "success": True,
@@ -184,8 +194,6 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             "status": created.get("status") or "error",
             "message": created.get("message") or "Junction could not start a connection.",
         }
-    from consumer_store import upsert_connected_account
-
     upsert_connected_account(
         str(user["id"]),
         provider_id,
@@ -194,7 +202,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
         created["user_id"],
         {"aggregator": "junction"},
     )
-    linked = link_url(created["user_id"])
+    linked = link_url(created["user_id"], provider_id)
     return {
         "success": True,
         "provider": provider_id,
@@ -235,8 +243,6 @@ async def complete_connection(
         }
     if not body.code or not body.state:
         raise HTTPException(status_code=400, detail="Authorization code and state are required.")
-    from consumer_store import pop_oauth_state, replace_lab_observations, upsert_connected_account
-
     saved = pop_oauth_state(body.state)
     if not saved or saved["user_id"] != str(user["id"]) or saved["provider"] != provider_id:
         raise HTTPException(status_code=400, detail="Authorization state is invalid. Start the connection again.")
@@ -256,25 +262,25 @@ async def complete_connection(
             "status": "error",
             "message": "Epic did not include a patient id. Confirm the app uses patient-standalone launch.",
         }
+    detail = {
+        "access_token": token_payload.get("access_token"),
+        "refresh_token": token_payload.get("refresh_token"),
+    }
     fetched = fetch_records(token_payload["access_token"], patient_id)
-    observations = []
-    for row in fetched["observations"]:
-        item = dict(row)
-        item["provider"] = provider_id
-        observations.append(item)
+    if not fetched.get("ok"):
+        account = upsert_connected_account(str(user["id"]), provider_id, "connected", "live", patient_id, detail)
+        return {
+            "success": True,
+            "provider": provider_id,
+            "status": "error",
+            "message": fetched.get("message") or "Epic records could not be read. Saved labs were kept.",
+            "observation_count": 0,
+            "connection": account,
+        }
+    detail["clinical_summary"] = fetched["clinical_summary"]
+    observations = [dict(row, provider=provider_id) for row in fetched["observations"]]
     stored = replace_lab_observations(str(user["id"]), provider_id, observations)
-    account = upsert_connected_account(
-        str(user["id"]),
-        provider_id,
-        "connected",
-        "live",
-        patient_id,
-        {
-            "clinical_summary": fetched["clinical_summary"],
-            "access_token": token_payload.get("access_token"),
-            "refresh_token": token_payload.get("refresh_token"),
-        },
-    )
+    account = upsert_connected_account(str(user["id"]), provider_id, "connected", "live", patient_id, detail)
     return {
         "success": True,
         "provider": provider_id,
@@ -282,6 +288,25 @@ async def complete_connection(
         "observation_count": stored,
         "connection": account,
     }
+
+
+def _read_epic(user_id: str, account: Dict[str, Any]) -> Dict[str, Any]:
+    detail = dict(account.get("detail") or {})
+    token = detail.get("access_token")
+    refresh = detail.get("refresh_token")
+    patient_id = account.get("external_id")
+    if not token or not patient_id:
+        return {"ok": False, "status": 0, "message": "Connect Epic MyChart before syncing records."}
+    fetched = fetch_records(token, patient_id)
+    if fetched.get("ok") or fetched.get("status") != 401 or not refresh:
+        return fetched
+    refreshed = refresh_access_token(refresh)
+    if not refreshed.get("ok"):
+        return fetched
+    detail["access_token"] = refreshed["access_token"]
+    detail["refresh_token"] = refreshed.get("refresh_token") or refresh
+    upsert_connected_account(user_id, "epic", account.get("status") or "connected", account.get("mode") or "live", patient_id, detail)
+    return fetch_records(detail["access_token"], patient_id)
 
 
 @router.post("/api/connections/{provider_id}/sync")
@@ -293,18 +318,24 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
         status = "device" if provider_id == "apple_health" else "unavailable"
         return _needs(provider_id, public_provider(provider)["description"], status)
 
-    from consumer_store import get_connected_account, list_lab_observations, replace_lab_observations, upsert_connected_account
-
     if provider.get("aggregator") == "smart":
         account = get_connected_account(user_id, provider_id)
         token = (account or {}).get("detail", {}).get("access_token") if account else None
         patient_id = (account or {}).get("external_id") if account else None
         if not token or not patient_id:
             return _needs(provider_id, "Connect Epic MyChart before syncing records.", "needs_connection")
-        fetched = fetch_records(token, patient_id)
+        fetched = _read_epic(user_id, account)
+        if not fetched.get("ok"):
+            return {
+                "success": True,
+                "provider": provider_id,
+                "status": "error",
+                "message": fetched.get("message") or "Epic records could not be read. Saved labs were kept.",
+                "observations": list_lab_observations(user_id),
+            }
         observations = [dict(row, provider=provider_id) for row in fetched["observations"]]
         replace_lab_observations(user_id, provider_id, observations)
-        detail = dict(account["detail"])
+        detail = dict(get_connected_account(user_id, provider_id)["detail"])
         detail["clinical_summary"] = fetched["clinical_summary"]
         upsert_connected_account(user_id, provider_id, "connected", account["mode"], patient_id, detail)
         return {
@@ -337,7 +368,7 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
             "observations": list_lab_observations(user_id),
         }
 
-    created = ensure_user(user_id)
+    created = ensure_user(client_user_id(user_id, provider_id))
     if not created.get("ok"):
         return {
             "success": True,
@@ -346,7 +377,7 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
             "message": created.get("message") or "Junction could not be reached.",
             "observations": [],
         }
-    fetched = fetch_results(created["user_id"])
+    fetched = fetch_results(created["user_id"], provider_id)
     if not fetched.get("ok"):
         return {
             "success": True,
@@ -381,9 +412,15 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
 
 @router.delete("/api/connections/{provider_id}")
 async def disconnect(provider_id: str, request: Request, user: Dict = Depends(current_user)):
-    _require_provider(provider_id)
-    from consumer_store import delete_connected_account
-
+    provider = _require_provider(provider_id)
     _audit(request, user, "disconnect", provider_id)
-    delete_connected_account(str(user["id"]), provider_id)
-    return {"success": True, "provider": provider_id, "status": "disconnected"}
+    user_id = str(user["id"])
+    revoked = False
+    if provider.get("aggregator") == "smart":
+        account = get_connected_account(user_id, provider_id) or {}
+        detail = account.get("detail") or {}
+        token = detail.get("refresh_token") or detail.get("access_token")
+        if token:
+            revoked = revoke_token(token)
+    delete_connected_account(user_id, provider_id)
+    return {"success": True, "provider": provider_id, "status": "disconnected", "revoked": revoked}

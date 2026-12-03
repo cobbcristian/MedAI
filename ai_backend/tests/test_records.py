@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import uuid
+from urllib.parse import unquote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -207,8 +208,12 @@ def test_connections_degrade_without_credentials_and_sandbox_labs_reach_the_assi
         headers=headers,
     )
     assert answer.status_code == 200, answer.text
-    assert "2345-7" in answer.json()["answer"]
-    assert "SANDBOX SAMPLE" in answer.json()["answer"]
+    text = answer.json()["answer"]
+    assert "2345-7" in text
+    assert "SANDBOX SAMPLE" in text
+    apple = text.split("Known context:", 1)[0]
+    assert "SANDBOX SAMPLE" not in apple
+    assert "Apple Health summary" not in apple or "SANDBOX SAMPLE" not in apple.split("Apple Health summary:", 1)[-1].split("Known context:", 1)[0]
 
     audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
     assert "Glucose" not in audit
@@ -245,6 +250,7 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     assert "code_challenge_method=S256" in url
     assert "aud=" in url
     assert "patient%2FObservation.read" in url or "patient/Observation.read" in url
+    assert "offline_access" in url
     assert "sandbox-client" in url
     state = started.json()["state"]
 
@@ -282,6 +288,15 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     epic = next(row for row in connections if row["id"] == "epic")
     assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
     assert "access_token" not in json.dumps(epic["connection"])
+    sealed = sqlite3.connect(_db)
+    try:
+        detail = sealed.execute(
+            "SELECT detail_json FROM connected_accounts WHERE provider = 'epic'"
+        ).fetchone()[0]
+    finally:
+        sealed.close()
+    assert "secret-token" not in detail
+    assert "enc:v1:" in detail
 
     dashboard = client.get("/api/wearables/health-dashboard", headers=headers)
     assert dashboard.status_code == 200
@@ -332,11 +347,12 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
 
     def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
         assert headers["x-vital-api-key"] == "test-key"
-        if url.endswith("/v2/user/resolve/" + _user):
+        if "/v2/user/resolve/" in url and unquote(url).endswith(f"{_user}:labcorp"):
             return 404, {"message": "missing"}
         if url.endswith("/v2/user") and method == "POST":
             return 200, {"user_id": "vital-user"}
         if url.endswith("/v2/link/token"):
+            assert body.get("filter_on_providers") == ["labcorp"]
             return 200, {"link_web_url": "https://link.example/sandbox", "link_token": "link-token"}
         if "/v3/order?" in url:
             return 200, {
@@ -374,3 +390,138 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
     assert row["value"] == "110"
     assert row["reference_range"] == "0-100"
     assert row["provider"] == "labcorp"
+
+
+def _connect_epic(monkeypatch, headers, reads):
+    monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    started = client.post("/api/connections/epic/start", headers=headers)
+    assert started.status_code == 200, started.text
+    state = started.json()["state"]
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        return reads(method, url, headers, body, form)
+
+    monkeypatch.setattr("services.records.smart.request_json", fake_request)
+    done = client.post(
+        "/api/connections/epic/complete",
+        json={"code": "auth-code", "state": state},
+        headers=headers,
+    )
+    assert done.status_code == 200, done.text
+    return done
+
+
+def test_failed_epic_sync_keeps_saved_labs(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+
+    def reads(method, url, headers, body, form):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    done = _connect_epic(monkeypatch, headers, reads)
+    assert done.json()["observation_count"] == 1
+
+    def failed(method, url, headers=None, body=None, form=None, timeout=12):
+        return 500, {"message": "epic down"}
+
+    monkeypatch.setattr("services.records.smart.request_json", failed)
+    synced = client.post("/api/connections/epic/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["status"] == "error"
+    assert synced.json()["observations"][0]["loinc"] == "2345-7"
+
+
+def test_epic_refresh_retries_once_and_persists_the_new_token(tmp_path, monkeypatch):
+    headers, _audit, db_file, _user = _member(tmp_path, monkeypatch)
+    calls = {"refresh": 0, "labs": 0}
+
+    def reads(method, url, headers, body, form):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    _connect_epic(monkeypatch, headers, reads)
+
+    def refreshing(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST" and url.endswith("/token"):
+            calls["refresh"] += 1
+            assert form["refresh_token"] == "secret-refresh"
+            return 200, {"access_token": "rotated-token", "refresh_token": "rotated-refresh"}
+        if "category=laboratory" in url:
+            calls["labs"] += 1
+            if calls["labs"] == 1:
+                return 401, {"message": "expired"}
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    monkeypatch.setattr("services.records.smart.request_json", refreshing)
+    synced = client.post("/api/connections/epic/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["status"] == "connected"
+    assert calls["refresh"] == 1
+    conn = sqlite3.connect(db_file)
+    try:
+        detail = conn.execute("SELECT detail_json FROM connected_accounts WHERE provider = 'epic'").fetchone()[0]
+    finally:
+        conn.close()
+    assert "rotated-token" not in detail
+    assert "secret-refresh" not in detail
+    from services.records.token_crypto import decrypt_secret
+    sealed = json.loads(detail)
+    assert decrypt_secret(sealed["access_token"]) == "rotated-token"
+    assert decrypt_secret(sealed["refresh_token"]) == "rotated-refresh"
+
+
+def test_epic_disconnect_revokes_the_refresh_token(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+    revoked = {"url": None}
+
+    def reads(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST" and form and form.get("token"):
+            revoked["url"] = url
+            return 200, {}
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    _connect_epic(monkeypatch, headers, reads)
+    monkeypatch.setattr("services.records.smart.request_json", reads)
+    gone = client.delete("/api/connections/epic", headers=headers)
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["revoked"] is True
+    assert revoked["url"].endswith("/revoke")
+
+
+def test_quest_orders_are_not_stored_as_labcorp(tmp_path, monkeypatch):
+    headers, _audit, _db, user_id = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("JUNCTION_API_KEY", "test-key")
+    monkeypatch.setenv("JUNCTION_ENV", "sandbox")
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if "/v2/user/resolve/" in url:
+            assert unquote(url).endswith(f"{user_id}:labcorp")
+            return 404, {}
+        if url.endswith("/v2/user"):
+            assert body["client_user_id"].endswith(":labcorp")
+            return 200, {"user_id": "vital-labcorp"}
+        if url.endswith("/v2/link/token"):
+            return 200, {"link_web_url": "https://link.example/sandbox"}
+        if "/v3/order?" in url:
+            return 200, {
+                "orders": [
+                    {"id": "quest-order", "lab": {"slug": "quest"}, "results": [{"name": "LDL", "loinc": "2089-1", "result": "1"}]},
+                    {"id": "labcorp-order", "lab": {"slug": "labcorp"}, "results": [{"name": "HDL", "loinc": "2085-9", "result": "50"}]},
+                ]
+            }
+        return 200, {"results": []}
+
+    monkeypatch.setattr("services.records.junction.request_json", fake_request)
+    started = client.post("/api/connections/labcorp/start", headers=headers)
+    assert started.status_code == 200, started.text
+    synced = client.post("/api/connections/labcorp/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+    loincs = {row["loinc"] for row in synced.json()["observations"]}
+    assert loincs == {"2085-9"}

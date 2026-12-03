@@ -52,7 +52,15 @@ def cache_put(k: str, value: Any, ttl: int) -> None:
     try:
         conn = _cache_conn()
         try:
-            conn.execute("INSERT OR REPLACE INTO api_cache VALUES (?,?,?)", (k, json.dumps(value), time.time() + ttl))
+            now = time.time()
+            conn.execute("DELETE FROM api_cache WHERE exp < ?", (now,))
+            conn.execute("INSERT OR REPLACE INTO api_cache VALUES (?,?,?)", (k, json.dumps(value), now + ttl))
+            count = conn.execute("SELECT COUNT(*) FROM api_cache").fetchone()[0]
+            if count > 2000:
+                conn.execute(
+                    "DELETE FROM api_cache WHERE k IN (SELECT k FROM api_cache ORDER BY exp ASC LIMIT ?)",
+                    (count - 1500,),
+                )
             conn.commit()
         finally:
             conn.close()

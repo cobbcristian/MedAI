@@ -4,7 +4,12 @@ import logging
 from datetime import datetime
 from typing import Dict, List, Optional, Any, Union
 from dataclasses import dataclass
-from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
+from services.openai_client import (
+    get_async_openai_client,
+    get_openai_model,
+    is_openai_configured,
+    require_chat_completion,
+)
 from services.prompts import clinician_system_message, strip_boilerplate
 
 logger = logging.getLogger(__name__)
@@ -68,7 +73,7 @@ class DoctorCopilotService:
     ) -> str:
         if not self.client:
             raise RuntimeError("OPENAI_API_KEY is not configured")
-        response = await self.client.chat.completions.create(
+        response = await require_chat_completion(self.client, 
             model=self.model,
             messages=[clinician_system_message(), {"role": "user", "content": prompt}],
             max_tokens=max_tokens or self.max_tokens,
@@ -131,7 +136,7 @@ class DoctorCopilotService:
             4. Appropriate for medical documentation
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": soap_prompt}],
                 max_tokens=self.max_tokens,
@@ -198,7 +203,7 @@ class DoctorCopilotService:
             - Optional tests (consider if resources allow)
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": lab_prompt}],
                 max_tokens=self.max_tokens,
@@ -261,7 +266,7 @@ class DoctorCopilotService:
             - Age and gender-specific considerations
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": diagnosis_prompt}],
                 max_tokens=self.max_tokens,
@@ -329,7 +334,7 @@ class DoctorCopilotService:
             - Provide hope and positive outlook when appropriate
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": explanation_prompt}],
                 max_tokens=self.max_tokens,
@@ -390,7 +395,7 @@ class DoctorCopilotService:
             - Patient education needs
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": followup_prompt}],
                 max_tokens=self.max_tokens,
@@ -449,7 +454,7 @@ class DoctorCopilotService:
             Style: Professional, concise, and clinically relevant
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": summary_prompt}],
                 max_tokens=self.max_tokens,
@@ -511,7 +516,7 @@ class DoctorCopilotService:
             - Medical necessity criteria
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[clinician_system_message(), {"role": "user", "content": cpt_prompt}],
                 max_tokens=self.max_tokens,
@@ -790,7 +795,7 @@ class DoctorCopilotService:
             if style != style_preference:
                 try:
                     alt_prompt = f"Generate a {style} SOAP note for the same patient case"
-                    response = await self.client.chat.completions.create(
+                    response = await require_chat_completion(self.client, 
                         model=self.model,
                         messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=1000,
@@ -812,7 +817,7 @@ class DoctorCopilotService:
         for approach in approaches:
             try:
                 alt_prompt = f"Suggest {approach} lab tests for the same clinical scenario"
-                response = await self.client.chat.completions.create(
+                response = await require_chat_completion(self.client, 
                     model=self.model,
                     messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=500,
@@ -834,7 +839,7 @@ class DoctorCopilotService:
         for perspective in perspectives:
             try:
                 alt_prompt = f"Provide {perspective} for the same clinical presentation"
-                response = await self.client.chat.completions.create(
+                response = await require_chat_completion(self.client, 
                     model=self.model,
                     messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=500,
@@ -861,7 +866,7 @@ class DoctorCopilotService:
             if level != education_level:
                 try:
                     alt_prompt = f"Explain {diagnosis} to a patient with {level} education level"
-                    response = await self.client.chat.completions.create(
+                    response = await require_chat_completion(self.client, 
                         model=self.model,
                         messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=300,
@@ -888,7 +893,7 @@ class DoctorCopilotService:
         for approach in approaches:
             try:
                 alt_prompt = f"Suggest {approach} follow-up plan for {diagnosis}"
-                response = await self.client.chat.completions.create(
+                response = await require_chat_completion(self.client, 
                     model=self.model,
                     messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                     max_tokens=400,
@@ -915,7 +920,7 @@ class DoctorCopilotService:
             if summary_type_alt != summary_type:
                 try:
                     alt_prompt = f"Generate {summary_type_alt} visit summary"
-                    response = await self.client.chat.completions.create(
+                    response = await require_chat_completion(self.client, 
                         model=self.model,
                         messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=500,
@@ -942,7 +947,7 @@ class DoctorCopilotService:
             if complexity != visit_complexity:
                 try:
                     alt_prompt = f"Suggest CPT codes for {complexity} complexity visit"
-                    response = await self.client.chat.completions.create(
+                    response = await require_chat_completion(self.client, 
                         model=self.model,
                         messages=[clinician_system_message(), {"role": "user", "content": alt_prompt}],
                         max_tokens=400,

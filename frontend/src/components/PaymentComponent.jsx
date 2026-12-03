@@ -117,7 +117,7 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
     setLoading(true);
     try {
       const { data } = await api.post('/payments/create-payment-intent', {
-        amount: plan.price,
+        item_id: plan.id,
         currency: 'usd',
       });
       if (data.success && data.client_secret) {

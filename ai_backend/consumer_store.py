@@ -717,7 +717,36 @@ def _public_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
     return {key: value for key, value in detail.items() if key not in _SECRET_DETAIL_KEYS}
 
 
+def _seal_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
+    from services.records.token_crypto import encrypt_secret
+
+    sealed: Dict[str, Any] = {}
+    for key, value in detail.items():
+        if key in _SECRET_DETAIL_KEYS and isinstance(value, str) and value:
+            sealed[key] = encrypt_secret(value)
+        else:
+            sealed[key] = value
+    return sealed
+
+
+def _open_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
+    from services.records.token_crypto import decrypt_secret
+
+    opened: Dict[str, Any] = {}
+    for key, value in detail.items():
+        if key in _SECRET_DETAIL_KEYS and isinstance(value, str) and value:
+            try:
+                opened[key] = decrypt_secret(value)
+            except Exception:
+                opened[key] = ""
+        else:
+            opened[key] = value
+    return opened
+
+
 def save_oauth_state(state: str, user_id: str, provider: str, verifier: str) -> None:
+    from services.records.token_crypto import encrypt_secret
+
     _init()
     now = _now_iso()
     conn = _get_conn()
@@ -732,7 +761,7 @@ def save_oauth_state(state: str, user_id: str, provider: str, verifier: str) -> 
                 """,
                 pg,
             ),
-            (state, user_id, provider, verifier, now),
+            (state, user_id, provider, encrypt_secret(verifier), now),
         )
         conn.commit()
     finally:
@@ -757,11 +786,18 @@ def pop_oauth_state(state: str) -> Optional[Dict[str, str]]:
             return None
         cur.execute(_sql("DELETE FROM oauth_states WHERE state = ?", pg), (state,))
         conn.commit()
+        from services.records.token_crypto import decrypt_secret
+
+        verifier = row[3] or ""
+        try:
+            verifier = decrypt_secret(verifier) if verifier else ""
+        except Exception:
+            verifier = ""
         return {
             "state": row[0],
             "user_id": row[1],
             "provider": row[2],
-            "verifier": row[3],
+            "verifier": verifier,
             "created_at": row[4],
         }
     finally:
@@ -778,7 +814,7 @@ def upsert_connected_account(
 ) -> Dict[str, Any]:
     _init()
     now = _now_iso()
-    payload = json.dumps(detail, separators=(",", ":"))
+    payload = json.dumps(_seal_detail(detail), separators=(",", ":"))
     conn = _get_conn()
     try:
         pg = _use_pg()
@@ -826,7 +862,7 @@ def _account_from_row(row: Any) -> Dict[str, Any]:
         "status": row[1],
         "mode": row[2],
         "external_id": row[3],
-        "detail": detail,
+        "detail": _open_detail(detail),
         "updated_at": row[5],
     }
 
