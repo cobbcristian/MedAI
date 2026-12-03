@@ -175,7 +175,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             provider_id,
             "Quest and Labcorp results need JUNCTION_API_KEY. Set JUNCTION_ENV=sandbox to load labeled samples without a key.",
         )
-    created = ensure_user(client_user_id_for(str(user["id"]), provider_id))
+    created = _junction_vital_user(str(user["id"]), provider_id)
     if not created.get("ok"):
         return {
             "success": True,
@@ -207,6 +207,22 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
     }
 
 
+def _junction_vital_user(user_id: str, provider_id: str) -> Dict[str, Any]:
+    """Reuse a linked Junction user. A new scoped user is only created when none is stored.
+
+    Accounts connected before the per-lab user id still hold the Vital user that
+    has their orders. Resolving user_id:quest for those rows creates an empty
+    user, and a successful empty fetch would delete the labs already stored.
+    """
+    from consumer_store import get_connected_account
+
+    account = get_connected_account(user_id, provider_id)
+    stored = str((account or {}).get("external_id") or "").strip()
+    if stored:
+        return {"ok": True, "user_id": stored}
+    return ensure_user(client_user_id_for(user_id, provider_id))
+
+
 def _state_is_fresh(created_at: str) -> bool:
     try:
         created = datetime.fromisoformat(created_at)
@@ -235,7 +251,7 @@ async def complete_connection(
         }
     if not body.code or not body.state:
         raise HTTPException(status_code=400, detail="Authorization code and state are required.")
-    from consumer_store import pop_oauth_state, replace_lab_observations, upsert_connected_account
+    from consumer_store import get_connected_account, pop_oauth_state, replace_lab_observations, upsert_connected_account
 
     saved = pop_oauth_state(body.state)
     if not saved or saved["user_id"] != str(user["id"]) or saved["provider"] != provider_id:
@@ -261,8 +277,14 @@ async def complete_connection(
         patient_id,
         token_payload.get("refresh_token"),
     )
+    existing = get_connected_account(str(user["id"]), provider_id)
+    previous = (existing or {}).get("detail") if isinstance((existing or {}).get("detail"), dict) else {}
+    previous_summary = previous.get("clinical_summary") if isinstance(previous.get("clinical_summary"), dict) else {}
+    summary = dict(previous_summary)
+    if fetched.get("ok"):
+        summary.update(fetched.get("clinical_summary") or {})
     detail = {
-        "clinical_summary": fetched.get("clinical_summary") or {},
+        "clinical_summary": summary,
         "access_token": fetched.get("access_token") or token_payload.get("access_token"),
         "refresh_token": fetched.get("refresh_token") or token_payload.get("refresh_token"),
     }
@@ -282,10 +304,14 @@ async def complete_connection(
         patient_id,
         detail,
     )
+    read_ok = bool(fetched.get("ok"))
     return {
         "success": True,
         "provider": provider_id,
-        "status": "connected",
+        "status": "connected" if read_ok else "error",
+        "message": None if read_ok else (
+            fetched.get("message") or "Epic did not return records. Stored results were left unchanged."
+        ),
         "observation_count": stored,
         "connection": account,
     }
@@ -361,7 +387,7 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
             "observations": list_lab_observations(user_id),
         }
 
-    created = ensure_user(client_user_id_for(user_id, provider_id))
+    created = _junction_vital_user(user_id, provider_id)
     if not created.get("ok"):
         return {
             "success": True,
