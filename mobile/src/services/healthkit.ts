@@ -7,6 +7,7 @@ import {
 } from 'medai-health-auth';
 import { syncHealthContextApi, syncHealthKitApi } from './api';
 import { buildHealthContext, type ClinicalReader } from './healthkitContext';
+import { hasHealthReadings } from './healthWindows';
 import {
   currentIosVersion,
   readPlanForIos,
@@ -282,12 +283,15 @@ export async function connectAndSyncHealthKit(syncToBackend = true): Promise<Hea
     await saveHealthKitCache(JSON.stringify({ ...summary, skipped: undefined }));
 
     if (syncToBackend) {
-      const tasks: Array<Promise<unknown>> = [
-        syncHealthContextApi({
-          ...built.context,
-          types_requested: requested.length,
-        }),
-      ];
+      const tasks: Array<Promise<unknown>> = [];
+      if (hasHealthReadings(built.context)) {
+        tasks.push(
+          syncHealthContextApi({
+            ...built.context,
+            types_requested: requested.length,
+          }),
+        );
+      }
       if (
         built.todaySteps != null ||
         built.heartRateAvg != null ||

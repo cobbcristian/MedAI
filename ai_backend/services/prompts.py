@@ -298,7 +298,9 @@ def strip_boilerplate(text: str) -> str:
         kept = []
         for sent in _SENT_SPLIT.split(line):
             if _BANNED.search(sent):
-                continue
+                remainder = _BANNED.sub("", sent).strip(" \t;,-")
+                if len(remainder) < 40:
+                    continue
             if _GENERIC_REFER.search(sent) and not _CONDITIONAL.search(sent):
                 continue
             kept.append(sent)

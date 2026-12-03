@@ -390,8 +390,41 @@ def _fit_lines(lines: List[str], limit: int = MAX_BRIEF_CHARS) -> str:
     return "\n".join(kept)
 
 
+def merge_health_context(previous: Optional[Dict[str, Any]], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep stored sections when a later Apple Health sync sends an empty or partial payload."""
+    if not isinstance(previous, dict) or not previous:
+        return incoming
+    merged = dict(previous)
+    for key, value in incoming.items():
+        if key == "metrics" and isinstance(value, list):
+            by_id = {
+                item.get("id"): item
+                for item in (merged.get("metrics") or [])
+                if isinstance(item, dict) and item.get("id")
+            }
+            for item in value:
+                if isinstance(item, dict) and item.get("id"):
+                    by_id[item["id"]] = item
+            if by_id:
+                merged["metrics"] = _cap_metrics(list(by_id.values()))
+            continue
+        if key == "clinical" and isinstance(value, dict):
+            groups = dict(merged.get("clinical") or {})
+            for group, rows in value.items():
+                if rows:
+                    groups[group] = rows
+            if groups:
+                merged["clinical"] = groups
+            continue
+        if value in (None, "", [], {}):
+            continue
+        merged[key] = value
+    return merged
+
+
 def render_health_brief(context: Dict[str, Any]) -> str:
     head: List[str] = []
+    metric_lines: List[str] = []
     characteristics = context.get("characteristics") or {}
     if characteristics.get("age_years") is not None:
         head.append(f"Age: {characteristics['age_years']} years")
@@ -410,7 +443,7 @@ def render_health_brief(context: Dict[str, Any]) -> str:
         if _is_dietary(str(metric.get("id") or "")):
             dietary.append(line)
         else:
-            head.append(line)
+            metric_lines.append(line)
 
     sleep = context.get("sleep") or {}
     sleep_parts = []
@@ -477,6 +510,6 @@ def render_health_brief(context: Dict[str, Any]) -> str:
     if context.get("types_requested"):
         tail.append(f"Apple Health types included in the last read request: {context['types_requested']}")
 
-    # Vitals, sleep, workouts, and clinical rows are placed before nutrition so a
-    # long dietary list is what the character budget drops.
-    return _fit_lines(head + tail)
+    # Clinical rows and sleep are placed before quantity lines so a long metric
+    # list is what the character budget drops, after nutrition.
+    return _fit_lines(head + metric_lines + tail)

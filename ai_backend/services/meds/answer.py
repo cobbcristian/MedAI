@@ -12,6 +12,27 @@ DISPENSING_FEE_ESTIMATE = 10.0  # typical pharmacy dispensing fee added to NADAC
 NO_DATA_KINDS = ("employer", "commercial", "tricare_va", "medicaid", "unknown", None, "")
 
 
+def products_for_coverage(concept: Dict[str, Any], products: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Brand queries stay on brand products so a generic tier is not reported as the brand's tier."""
+    is_brand = concept.get("tty") in ("SBD", "BPCK", "BN") or bool(concept.get("is_brand"))
+    if is_brand:
+        brand = [p for p in products if p.get("tty") in ("SBD", "BPCK")]
+        return brand or products
+    generic = [p for p in products if p.get("tty") in ("SCD", "GPCK")]
+    if not generic:
+        return products
+    return generic + [p for p in products if p not in generic]
+
+
+def _tier_rank(tier: Any) -> int:
+    if isinstance(tier, int):
+        return tier
+    if isinstance(tier, str):
+        order = {name: index for index, name in enumerate(refdata.ACA_TIER_RANK)}
+        return order.get(tier, 50)
+    return 50
+
+
 def _money(v: Optional[float]) -> str:
     return "unknown" if v is None else f"${v:,.2f}"
 
@@ -77,12 +98,7 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
     strength = concept.get("strength")
     products = await _safe(rxnorm.product_rxcuis(concept["rxcui"], strength), []) or []
     is_brand_query = bool(concept.get("tty") in ("SBD", "BPCK", "BN") or info.get("is_brand"))
-    if is_brand_query:
-        brand_prods = [p for p in products if p.get("tty") in ("SBD", "BPCK")]
-        products_for_cov = brand_prods or products
-    else:
-        generic_prods = [p for p in products if p.get("tty") in ("SCD", "GPCK")]
-        products_for_cov = products if not generic_prods else generic_prods + [p for p in products if p not in generic_prods]
+    products_for_cov = products_for_coverage({**concept, "is_brand": is_brand_query}, products)
     prod_ids = [p["rxcui"] for p in products_for_cov]
     names = {p["rxcui"]: p["name"] for p in products}
     ingredient = (info.get("ingredients") or [{}])[0] if info.get("ingredients") else {}
@@ -91,10 +107,14 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
 
     pk = resolve_plan_key(card, plan_key)
     plan = None
-    if pk and pk.startswith("partd:"):
-        plan = refdata.get_partd_plan(pk.split(":", 1)[1])
-    elif pk and pk.startswith("aca:"):
-        plan = refdata.get_aca_plan(pk.split(":")[1], int(pk.split(":")[2]))
+    parsed_plan = refdata.parse_stored_plan_key(pk) if pk else None
+    if parsed_plan and parsed_plan["kind"] == "partd":
+        plan = refdata.get_partd_plan(parsed_plan["normalized"].split(":", 1)[1])
+        pk = parsed_plan["normalized"]
+    elif parsed_plan and parsed_plan["kind"] == "aca":
+        plan = refdata.get_aca_plan(parsed_plan["hios"], parsed_plan["year"])
+        if plan and plan.get("plan_key"):
+            pk = plan["plan_key"]
 
     cov = await _coverage_for(pk, prod_ids, days_supply)
     # The product we price = the covered product we report on, else the top-ranked product
@@ -179,8 +199,7 @@ async def answer(drug: str, card: Optional[Dict[str, Any]] = None, plan_key: Opt
                 res = [r for r in res if r["covered"]] or res
 
             def rank(r):
-                t = (r.get("coverage") or {}).get("tier")
-                return (0 if r.get("covered") else 1, t if isinstance(t, int) else 9,
+                return (0 if r.get("covered") else 1, _tier_rank((r.get("coverage") or {}).get("tier")),
                         (r.get("cheapest_cash_price") or {}).get("price_total_with_shipping") or 1e9)
             alternatives.extend(sorted(res, key=rank)[:4])
 

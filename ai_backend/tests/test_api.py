@@ -130,11 +130,26 @@ def test_payments_memberships_and_subscription_demo():
     r = client.get("/payments/memberships")
     assert r.status_code == 200
     assert r.json().get("success") is True
-    sub = client.post("/payments/create-subscription", json={"plan_id": "plus"})
+    headers = _auth_headers()
+    refused = client.post("/payments/create-subscription", json={"plan_id": "plus", "amount": 1})
+    assert refused.status_code == 401
+    sub = client.post(
+        "/payments/create-subscription",
+        json={"plan_id": "plus", "amount": 1},
+        headers=headers,
+    )
     assert sub.status_code == 200
     body = sub.json()
     assert body.get("success") is True
     assert body.get("plan_id") == "plus"
+    assert body.get("amount") == 39900
+    intent = client.post(
+        "/payments/create-payment-intent",
+        json={"item_id": "consult_basic", "amount": 1},
+        headers=headers,
+    )
+    assert intent.status_code == 200
+    assert intent.json()["amount"] == 4900
 
 
 def test_video_room():
@@ -511,9 +526,11 @@ def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
     )
     assert wide.status_code == 200, wide.text
     stored_metrics = client.get("/api/wearables/health-context", headers=headers).json()["context"]["metrics"]
-    assert len(stored_metrics) == 30
-    assert stored_metrics[-1]["id"] == "HKQuantityTypeIdentifierHeartRate"
-    assert stored_metrics[-1]["avg_7d"] == 70
+    heart = next(item for item in stored_metrics if item["id"] == "HKQuantityTypeIdentifierHeartRate")
+    steps = next(item for item in stored_metrics if item["id"] == "HKQuantityTypeIdentifierStepCount")
+    assert heart["avg_7d"] == 70
+    assert steps["avg_7d"] == 8000
+    assert len(stored_metrics) <= 80
 
     room = f"user_{user_id}"
     chat = client.post(

@@ -25,18 +25,7 @@ import {
 } from '../services/api';
 import { AppleHealthScreen } from './AppleHealthScreen';
 import { getCachedHealthKitSummary, HealthKitSummary } from '../services/healthkit';
-
-function callbackParams(url: string): { code?: string; state?: string } | null {
-  if (!url.includes('records/callback')) return null;
-  const query = url.split('?')[1] || '';
-  const params: Record<string, string> = {};
-  for (const part of query.split('&')) {
-    if (!part) continue;
-    const [key, value = ''] = part.split('=');
-    params[decodeURIComponent(key)] = decodeURIComponent(value);
-  }
-  return params;
-}
+import { claimCallback } from '../services/oauthCallback';
 
 export const ConnectAccountsScreen: React.FC = () => {
   const [providers, setProviders] = useState<ConnectionProvider[]>([]);
@@ -69,8 +58,8 @@ export const ConnectAccountsScreen: React.FC = () => {
 
   const finishEpic = useCallback(
     async (url: string) => {
-      const params = callbackParams(url);
-      if (!params?.code || !params.state) return;
+      const params = claimCallback(url);
+      if (!params) return;
       setBusy('epic');
       setNote(null);
       try {

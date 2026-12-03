@@ -46,7 +46,7 @@ def get_messages(room_id: str, limit: int = 100) -> List[Dict]:
     _init()
     conn = _get_conn()
     try:
-        cur = conn.cursor() if _USE_PG else conn
+        cur = conn.cursor()
         cur.execute(
             "SELECT room_id, sender, text, data, created_at FROM chat_messages WHERE room_id = %s ORDER BY id DESC LIMIT %s" if _USE_PG else
             "SELECT room_id, sender, text, data, created_at FROM chat_messages WHERE room_id = ? ORDER BY id DESC LIMIT ?",

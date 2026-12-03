@@ -77,12 +77,14 @@ def epic_settings() -> Dict[str, Any]:
     ).strip()
     token = (os.environ.get("EPIC_TOKEN_URL") or "https://fhir.epic.com/interconnect-fhir-oauth/oauth2/token").strip()
     redirect = (os.environ.get("EPIC_REDIRECT_URI") or "medai://records/callback").strip()
+    revoke = (os.environ.get("EPIC_REVOCATION_URL") or "").strip()
     return {
         "client_id": client_id,
         "client_secret": (os.environ.get("EPIC_CLIENT_SECRET") or "").strip(),
         "base": base,
         "authorize_url": authorize,
         "token_url": token,
+        "revoke_url": revoke,
         "redirect_uri": redirect,
         "configured": bool(client_id),
     }
