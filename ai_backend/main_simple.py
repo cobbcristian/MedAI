@@ -18,6 +18,7 @@ from contextlib import asynccontextmanager
 
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
+from records_router import router as records_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -210,6 +211,7 @@ app.add_middleware(
 
 app.include_router(copilot_router)
 app.include_router(meds_router)
+app.include_router(records_router)
 
 # Security headers
 @app.middleware("http")
@@ -399,21 +401,38 @@ class MedicalKnowledgeQueryRequest(BaseModel):
     health_context: Optional[Dict[str, Any]] = None
 
 
+def _records_context(user_id: str) -> str:
+    """Normalized external labs and health-system names for the model. Empty on failure."""
+    if not user_id:
+        return ""
+    try:
+        from consumer_store import list_connected_accounts, list_lab_observations
+        from services.records.normalize import render_records_brief
+
+        return render_records_brief(list_lab_observations(user_id, 16), list_connected_accounts(user_id))
+    except Exception:
+        return ""
+
+
 def _assistant_context(current_user: Dict, extra: Optional[Dict[str, Any]] = None) -> str:
     """Profile + latest labs + recent wearable data for the signed-in user."""
     profile: Dict[str, Any] = {}
     if isinstance(extra, dict):
         profile.update({k: v for k, v in extra.items() if k not in ("password", "token", "email")})
     labs = wearables = None
+    uid = str(current_user.get("id") or "")
     try:
         from consumer_store import list_healthkit_metrics, list_lab_results
-        uid = str(current_user.get("id") or "")
         if uid:
             labs = list_lab_results(uid, 2)
             wearables = list_healthkit_metrics(uid, 7)
     except Exception:
         pass
-    return build_user_context(profile, labs, wearables)
+    text = build_user_context(profile, labs, wearables)
+    records = _records_context(uid)
+    if records:
+        text = f"{text}\n{records}" if text else records
+    return text
 
 
 async def _llm_json(user_prompt: str, max_tokens: int = 1000, system_extra: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -1811,8 +1830,12 @@ async def query_medical_knowledge(
         raise HTTPException(status_code=400, detail="Question is required.")
 
     svc = _get_medical_knowledge_service()
+    uid = str(current_user.get("id") or "")
     context = _assistant_context(current_user, payload.context)
-    brief = _store_health_context(str(current_user.get("id") or ""), payload.health_context)
+    brief = _store_health_context(uid, payload.health_context)
+    records = _records_context(uid)
+    if records:
+        brief = f"{brief}\n{records}" if brief else records
     response = await run_in_threadpool(
         svc.answer_with_citations,
         payload.question,

@@ -33,6 +33,7 @@ ALLOWED_TOP = {
     "medications",
     "ecg",
     "state_of_mind",
+    "mindful",
 }
 
 FORBIDDEN_KEYS = {
@@ -311,6 +312,14 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
             "date": _text(ecg.get("date"), 20),
         }
 
+    mindful = raw.get("mindful")
+    if isinstance(mindful, dict):
+        clean["mindful"] = {
+            "minutes_7d": _number(mindful.get("minutes_7d")),
+            "minutes_30d": _number(mindful.get("minutes_30d")),
+            "trend": mindful.get("trend") if mindful.get("trend") in TRENDS else "unknown",
+        }
+
     mood = raw.get("state_of_mind")
     if isinstance(mood, dict):
         labels = [_text(label, 40) for label in (mood.get("labels") or [])[:4]]
@@ -413,6 +422,15 @@ def render_health_brief(context: Dict[str, Any]) -> str:
         sleep_parts.append(f"30-day {_fmt(sleep['avg_30d'])}")
     if sleep_parts:
         head.append("Sleep hours: " + ", ".join(sleep_parts))
+
+    mindful = context.get("mindful") or {}
+    mindful_parts = []
+    if mindful.get("minutes_7d") is not None:
+        mindful_parts.append(f"7-day {_fmt(mindful['minutes_7d'])}")
+    if mindful.get("minutes_30d") is not None:
+        mindful_parts.append(f"30-day {_fmt(mindful['minutes_30d'])}")
+    if mindful_parts:
+        head.append("Mindful minutes: " + ", ".join(mindful_parts))
 
     workouts = context.get("workouts") or {}
     if workouts:

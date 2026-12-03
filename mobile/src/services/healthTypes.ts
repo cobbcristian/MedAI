@@ -32,6 +32,11 @@ export interface HealthContextPayload {
     avg_30d: number | null;
     trend: HealthTrend;
   };
+  mindful?: {
+    minutes_7d: number | null;
+    minutes_30d: number | null;
+    trend: HealthTrend;
+  };
   workouts?: {
     count_7d: number;
     count_30d: number;

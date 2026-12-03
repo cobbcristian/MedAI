@@ -372,6 +372,49 @@ async function readQuantities(
   return [...primary, ...dietary].slice(0, 80);
 }
 
+function minutesBetween(start: Date | string, end: Date | string, clipStart: number, clipEnd: number): number | null {
+  let from = new Date(start).getTime();
+  let to = new Date(end).getTime();
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
+  from = Math.max(from, clipStart);
+  to = Math.min(to, clipEnd);
+  if (to <= from) return null;
+  return (to - from) / 60_000;
+}
+
+async function readMindful(
+  hk: typeof HealthKit,
+  now: Date,
+): Promise<HealthContextPayload['mindful']> {
+  try {
+    const samples = await hk.queryCategorySamples('HKCategoryTypeIdentifierMindfulSession', {
+      limit: 400,
+      ascending: false,
+      filter: { date: { startDate: daysAgo(30, now), endDate: now } },
+    });
+    const cutoff7 = daysAgo(7, now).getTime();
+    let minutes7 = 0;
+    let minutes30 = 0;
+    let counted = 0;
+    for (const sample of samples) {
+      const end = new Date(sample.endDate).getTime();
+      const minutes = minutesBetween(sample.startDate, sample.endDate, daysAgo(30, now).getTime(), now.getTime());
+      if (minutes == null) continue;
+      counted += 1;
+      minutes30 += minutes;
+      if (end >= cutoff7) minutes7 += minutes;
+    }
+    if (!counted) return undefined;
+    return {
+      minutes_7d: roundMetric(minutes7),
+      minutes_30d: roundMetric(minutes30),
+      trend: trendOf(minutes7 / 7, minutes30 / 30),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 async function readSleep(
   hk: typeof HealthKit,
   now: Date,
@@ -676,20 +719,25 @@ export async function buildHealthContext(
   const now = new Date();
   const quantityIds = requestedIds.filter(isQuantityIdentifier);
   const categoryIds = requestedIds.filter(
-    (id) => isCategoryIdentifier(id) && id !== 'HKCategoryTypeIdentifierSleepAnalysis',
+    (id) =>
+      isCategoryIdentifier(id) &&
+      id !== 'HKCategoryTypeIdentifierSleepAnalysis' &&
+      id !== 'HKCategoryTypeIdentifierMindfulSession',
   );
   const clinicalIds = requestedIds.filter((id) => id.startsWith('HKClinicalTypeIdentifier'));
   const wantsEcg = requestedIds.includes('HKElectrocardiogramType');
   const wantsMood = requestedIds.includes('HKStateOfMindTypeIdentifier');
   const wantsSleep = requestedIds.includes('HKCategoryTypeIdentifierSleepAnalysis');
+  const wantsMindful = requestedIds.includes('HKCategoryTypeIdentifierMindfulSession');
   const wantsWorkouts = requestedIds.includes('HKWorkoutTypeIdentifier');
   const wantsRings = requestedIds.includes('HKActivitySummaryTypeIdentifier');
 
-  const [characteristics, metrics, sleep, categorySummary, workouts, rings, clinical, ecg, mood, medications, todaySteps] =
+  const [characteristics, metrics, sleep, mindful, categorySummary, workouts, rings, clinical, ecg, mood, medications, todaySteps] =
     await Promise.all([
       readCharacteristics(hk, now),
       readQuantities(hk, quantityIds, now),
       wantsSleep ? readSleep(hk, now) : Promise.resolve(undefined),
+      wantsMindful ? readMindful(hk, now) : Promise.resolve(undefined),
       readCategories(hk, categoryIds, now),
       wantsWorkouts ? readWorkouts(hk, now) : Promise.resolve(undefined),
       wantsRings ? readActivityRings(hk, now) : Promise.resolve(undefined),
@@ -708,6 +756,7 @@ export async function buildHealthContext(
     ...(characteristics ? { characteristics } : {}),
     ...(metrics.length ? { metrics } : {}),
     ...(sleep ? { sleep } : {}),
+    ...(mindful ? { mindful } : {}),
     ...(workouts ? { workouts } : {}),
     ...(categorySummary.cycle ? { cycle: categorySummary.cycle } : {}),
     ...(categorySummary.categories ? { categories: categorySummary.categories } : {}),

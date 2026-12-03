@@ -102,6 +102,7 @@ function countSummaries(built: Awaited<ReturnType<typeof buildHealthContext>>): 
   return (
     (context.metrics?.length ?? 0) +
     (context.sleep ? 1 : 0) +
+    (context.mindful ? 1 : 0) +
     (context.workouts ? 1 : 0) +
     (context.cycle?.length ?? 0) +
     (context.categories?.length ?? 0) +

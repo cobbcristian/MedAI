@@ -152,6 +152,18 @@ export const AccountScreen: React.FC = () => {
 
           <View style={styles.divider} />
 
+          <TouchableOpacity style={styles.actionRow} onPress={() => navigation.navigate('Connect')}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.settingTitle}>Connect accounts</Text>
+              <Text style={styles.settingSub}>
+                Apple Health, Quest, Labcorp, Function Health, and Epic MyChart.
+              </Text>
+            </View>
+            <Text style={styles.actionLink}>Open</Text>
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
+
           <TouchableOpacity
             style={styles.actionRow}
             onPress={() => navigation.navigate('Overview', { openHealth: true })}

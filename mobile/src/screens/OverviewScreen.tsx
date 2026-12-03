@@ -156,6 +156,10 @@ export const OverviewScreen: React.FC = () => {
             </Text>
           ) : null}
 
+          <TouchableOpacity style={styles.secondaryLink} onPress={() => navigation.navigate('Health')}>
+            <Text style={styles.linkText}>Open Health dashboard →</Text>
+          </TouchableOpacity>
+
           <TouchableOpacity style={styles.primaryBtn} onPress={() => setHealthOpen(true)}>
             <Ionicons name="heart-outline" size={18} color="#FFFFFF" />
             <Text style={styles.primaryBtnText}>
@@ -288,6 +292,7 @@ const styles = StyleSheet.create({
   metricValue: { fontSize: 22, fontWeight: '700', color: COLORS.primaryDark, marginTop: 4 },
   metricUnit: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
   noteText: { fontSize: 12, color: COLORS.muted, marginBottom: 12 },
+  secondaryLink: { marginBottom: 12 },
   primaryBtn: {
     backgroundColor: COLORS.primary,
     borderRadius: 12,
