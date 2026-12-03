@@ -624,6 +624,12 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     from chat_store import delete_user_messages
     from consumer_store import delete_all_consumer_data
 
+    try:
+        from services.records.smart import revoke_user_epic_grants
+
+        revoke_user_epic_grants(uid)
+    except Exception:
+        pass
     consumer_counts = delete_all_consumer_data(uid)
     try:
         from services.meds.store import delete_all_for_user as delete_meds_data

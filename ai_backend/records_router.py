@@ -409,5 +409,12 @@ async def disconnect(provider_id: str, request: Request, user: Dict = Depends(cu
     from consumer_store import delete_connected_account
 
     _audit(request, user, "disconnect", provider_id)
+    if provider_id == "epic":
+        from consumer_store import get_connected_account
+        from services.records.smart import revoke_epic_grant
+
+        account = get_connected_account(str(user["id"]), provider_id)
+        if account:
+            revoke_epic_grant(account.get("detail") or {})
     delete_connected_account(str(user["id"]), provider_id)
     return {"success": True, "provider": provider_id, "status": "disconnected"}

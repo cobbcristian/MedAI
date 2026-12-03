@@ -88,6 +88,36 @@ def refresh_access_token(refresh_token: str) -> Tuple[int, Any]:
     )
 
 
+def revoke_epic_grant(detail: Dict[str, Any]) -> None:
+    """Best-effort RFC 7009 revocation. Never raises and never logs the token."""
+    settings = epic_settings()
+    refresh = str((detail or {}).get("refresh_token") or "")
+    access = str((detail or {}).get("access_token") or "")
+    for token, hint in ((refresh, "refresh_token"), (access, "access_token")):
+        if not token:
+            continue
+        try:
+            request_json(
+                "POST",
+                settings["revoke_url"],
+                form=_token_form({"token": token, "token_type_hint": hint}),
+            )
+        except Exception:
+            continue
+
+
+def revoke_user_epic_grants(user_id: str) -> None:
+    try:
+        from consumer_store import get_connected_account
+
+        account = get_connected_account(user_id, "epic")
+    except Exception:
+        return
+    if not account:
+        return
+    revoke_epic_grant(account.get("detail") or {})
+
+
 class _FhirSession:
     """One FHIR read session. A single 401 refreshes the token once, then retries."""
 

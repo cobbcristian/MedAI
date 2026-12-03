@@ -157,6 +157,7 @@ def _member(tmp_path, monkeypatch):
     monkeypatch.delenv("EPIC_CLIENT_SECRET", raising=False)
     monkeypatch.delenv("JUNCTION_API_KEY", raising=False)
     monkeypatch.delenv("VITAL_API_KEY", raising=False)
+    monkeypatch.delenv("RECORDS_TOKEN_KEY", raising=False)
     monkeypatch.setenv("JUNCTION_ENV", "sandbox")
     email = f"records-{uuid.uuid4().hex[:8]}@example.com"
     reg = client.post(
@@ -237,10 +238,29 @@ def test_connections_degrade_without_credentials_and_sandbox_labs_reach_the_assi
     assert accounts == 0
 
 
+def _epic_detail(db_file: str, user_id: str) -> str:
+    conn = sqlite3.connect(db_file)
+    try:
+        row = conn.execute(
+            "SELECT detail_json FROM connected_accounts WHERE user_id = ? AND provider = 'epic'",
+            (user_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else ""
+
+
+def _token_key(monkeypatch) -> None:
+    from cryptography.fernet import Fernet
+
+    monkeypatch.setenv("RECORDS_TOKEN_KEY", Fernet.generate_key().decode())
+
+
 def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path, monkeypatch):
-    headers, audit_file, _db, _user = _member(tmp_path, monkeypatch)
+    headers, audit_file, db_file, user_id = _member(tmp_path, monkeypatch)
     monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
     monkeypatch.delenv("EPIC_CLIENT_SECRET", raising=False)
+    _token_key(monkeypatch)
 
     started = client.post("/api/connections/epic/start", headers=headers)
     assert started.status_code == 200, started.text
@@ -288,6 +308,11 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     epic = next(row for row in connections if row["id"] == "epic")
     assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
     assert "access_token" not in json.dumps(epic["connection"])
+    stored_detail = _epic_detail(db_file, user_id)
+    assert "secret-token" not in stored_detail
+    assert "secret-refresh" not in stored_detail
+    assert "access_token_enc" in stored_detail
+    assert "refresh_token_enc" in stored_detail
 
     dashboard = client.get("/api/wearables/health-dashboard", headers=headers)
     assert dashboard.status_code == 200
@@ -403,6 +428,7 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
 def test_epic_sync_keeps_stored_labs_when_fhir_fails(tmp_path, monkeypatch):
     headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
     monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    _token_key(monkeypatch)
     started = client.post("/api/connections/epic/start", headers=headers)
     state = started.json()["state"]
 
@@ -435,3 +461,122 @@ def test_epic_sync_keeps_stored_labs_when_fhir_fails(tmp_path, monkeypatch):
     connections = client.get("/api/connections", headers=headers).json()["providers"]
     epic = next(row for row in connections if row["id"] == "epic")
     assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
+
+
+def _connect_epic(monkeypatch, headers):
+    started = client.post("/api/connections/epic/start", headers=headers)
+    assert started.status_code == 200, started.text
+    state = started.json()["state"]
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    monkeypatch.setattr("services.records.smart.request_json", fake_request)
+    done = client.post("/api/connections/epic/complete", json={"code": "auth-code", "state": state}, headers=headers)
+    assert done.status_code == 200, done.text
+    return done
+
+
+def test_epic_without_token_key_drops_tokens_and_keeps_labs(tmp_path, monkeypatch):
+    headers, _audit, db_file, user_id = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    monkeypatch.delenv("RECORDS_TOKEN_KEY", raising=False)
+    done = _connect_epic(monkeypatch, headers)
+    assert done.json()["observation_count"] == 1
+    stored = _epic_detail(db_file, user_id)
+    assert "secret-token" not in stored
+    assert "secret-refresh" not in stored
+    assert "access_token" not in stored
+    assert "access_token_enc" not in stored
+    synced = client.post("/api/connections/epic/sync", headers=headers)
+    assert synced.json()["status"] == "needs_connection"
+    rows = client.get("/api/labs/observations", headers=headers).json()["observations"]
+    assert [row["loinc"] for row in rows] == ["2345-7"]
+
+
+def test_epic_disconnect_and_account_deletion_revoke_the_grant(tmp_path, monkeypatch):
+    headers, audit_file, db_file, user_id = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    _token_key(monkeypatch)
+    _connect_epic(monkeypatch, headers)
+    stored = _epic_detail(db_file, user_id)
+    assert "secret-token" not in stored
+    assert "access_token_enc" in stored
+
+    revoked = []
+
+    def recording(method, url, headers=None, body=None, form=None, timeout=12):
+        revoked.append({"method": method, "url": url, "form": form or {}})
+        return 200, {}
+
+    monkeypatch.setattr("services.records.smart.request_json", recording)
+    gone = client.delete("/api/connections/epic", headers=headers)
+    assert gone.status_code == 200, gone.text
+    hints = {call["form"].get("token_type_hint"): call["form"].get("token") for call in revoked}
+    assert hints.get("refresh_token") == "secret-refresh"
+    assert hints.get("access_token") == "secret-token"
+    assert all(call["url"].endswith("/oauth2/revoke") for call in revoked)
+    assert _epic_detail(db_file, user_id) == ""
+    audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
+    assert "secret-token" not in audit
+    assert "secret-refresh" not in audit
+
+    _connect_epic(monkeypatch, headers)
+    revoked.clear()
+
+    def failing(method, url, headers=None, body=None, form=None, timeout=12):
+        revoked.append(url)
+        raise RuntimeError("revoke unreachable")
+
+    monkeypatch.setattr("services.records.smart.request_json", failing)
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert revoked
+    assert _epic_detail(db_file, user_id) == ""
+
+
+def test_plaintext_epic_tokens_are_sealed_on_read(tmp_path, monkeypatch):
+    headers, _audit, db_file, user_id = _member(tmp_path, monkeypatch)
+    _token_key(monkeypatch)
+    client.get("/api/connections", headers=headers)
+    conn = sqlite3.connect(db_file)
+    try:
+        conn.execute(
+            """
+            INSERT INTO connected_accounts (user_id, provider, status, mode, external_id, detail_json, updated_at)
+            VALUES (?, 'epic', 'connected', 'live', 'patient-1', ?, '2026-01-01T00:00:00+00:00')
+            """,
+            (
+                user_id,
+                json.dumps(
+                    {
+                        "access_token": "secret-token",
+                        "refresh_token": "secret-refresh",
+                        "clinical_summary": {"conditions": ["Hypertension"]},
+                    }
+                ),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    from consumer_store import get_connected_account
+
+    account = get_connected_account(user_id, "epic")
+    assert account["detail"]["access_token"] == "secret-token"
+    assert account["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
+    stored = _epic_detail(db_file, user_id)
+    assert "secret-token" not in stored
+    assert "secret-refresh" not in stored
+    assert "access_token_enc" in stored
+    assert "Hypertension" in stored
+    listed = client.get("/api/connections", headers=headers).json()["providers"]
+    epic = next(row for row in listed if row["id"] == "epic")
+    dumped = json.dumps(epic["connection"])
+    assert "secret-token" not in dumped
+    assert "access_token_enc" not in dumped
