@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
 from services.health_dashboard import group_health_context
-from services.records.junction import ensure_user, fetch_results, link_url, sandbox_rows
+from services.records.junction import client_user_id_for, ensure_user, fetch_results, link_url, sandbox_rows
 from services.records.providers import (
     epic_settings,
     junction_settings,
@@ -175,7 +175,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             provider_id,
             "Quest and Labcorp results need JUNCTION_API_KEY. Set JUNCTION_ENV=sandbox to load labeled samples without a key.",
         )
-    created = ensure_user(str(user["id"]))
+    created = ensure_user(client_user_id_for(str(user["id"]), provider_id))
     if not created.get("ok"):
         return {
             "success": True,
@@ -194,7 +194,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
         created["user_id"],
         {"aggregator": "junction"},
     )
-    linked = link_url(created["user_id"])
+    linked = link_url(created["user_id"], provider_id)
     return {
         "success": True,
         "provider": provider_id,
@@ -256,24 +256,31 @@ async def complete_connection(
             "status": "error",
             "message": "Epic did not include a patient id. Confirm the app uses patient-standalone launch.",
         }
-    fetched = fetch_records(token_payload["access_token"], patient_id)
+    fetched = fetch_records(
+        token_payload["access_token"],
+        patient_id,
+        token_payload.get("refresh_token"),
+    )
+    detail = {
+        "clinical_summary": fetched.get("clinical_summary") or {},
+        "access_token": fetched.get("access_token") or token_payload.get("access_token"),
+        "refresh_token": fetched.get("refresh_token") or token_payload.get("refresh_token"),
+    }
     observations = []
-    for row in fetched["observations"]:
-        item = dict(row)
-        item["provider"] = provider_id
-        observations.append(item)
-    stored = replace_lab_observations(str(user["id"]), provider_id, observations)
+    stored = 0
+    if fetched.get("ok"):
+        for row in fetched.get("observations") or []:
+            item = dict(row)
+            item["provider"] = provider_id
+            observations.append(item)
+        stored = replace_lab_observations(str(user["id"]), provider_id, observations)
     account = upsert_connected_account(
         str(user["id"]),
         provider_id,
         "connected",
         "live",
         patient_id,
-        {
-            "clinical_summary": fetched["clinical_summary"],
-            "access_token": token_payload.get("access_token"),
-            "refresh_token": token_payload.get("refresh_token"),
-        },
+        detail,
     )
     return {
         "success": True,
@@ -301,11 +308,28 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
         patient_id = (account or {}).get("external_id") if account else None
         if not token or not patient_id:
             return _needs(provider_id, "Connect Epic MyChart before syncing records.", "needs_connection")
-        fetched = fetch_records(token, patient_id)
-        observations = [dict(row, provider=provider_id) for row in fetched["observations"]]
-        replace_lab_observations(user_id, provider_id, observations)
+        refresh = (account.get("detail") or {}).get("refresh_token")
+        fetched = fetch_records(token, patient_id, refresh)
         detail = dict(account["detail"])
-        detail["clinical_summary"] = fetched["clinical_summary"]
+        if fetched.get("access_token"):
+            detail["access_token"] = fetched["access_token"]
+        if fetched.get("refresh_token"):
+            detail["refresh_token"] = fetched["refresh_token"]
+        if not fetched.get("ok"):
+            upsert_connected_account(user_id, provider_id, account["status"], account["mode"], patient_id, detail)
+            return {
+                "success": True,
+                "provider": provider_id,
+                "status": "error",
+                "message": fetched.get("message") or "Epic did not return records. Stored results were left unchanged.",
+                "observations": list_lab_observations(user_id),
+            }
+        observations = [dict(row, provider=provider_id) for row in fetched.get("observations") or []]
+        replace_lab_observations(user_id, provider_id, observations)
+        previous = detail.get("clinical_summary") if isinstance(detail.get("clinical_summary"), dict) else {}
+        merged = dict(previous)
+        merged.update(fetched.get("clinical_summary") or {})
+        detail["clinical_summary"] = merged
         upsert_connected_account(user_id, provider_id, "connected", account["mode"], patient_id, detail)
         return {
             "success": True,
@@ -337,16 +361,16 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
             "observations": list_lab_observations(user_id),
         }
 
-    created = ensure_user(user_id)
+    created = ensure_user(client_user_id_for(user_id, provider_id))
     if not created.get("ok"):
         return {
             "success": True,
             "provider": provider_id,
             "status": "error",
             "message": created.get("message") or "Junction could not be reached.",
-            "observations": [],
+            "observations": list_lab_observations(user_id),
         }
-    fetched = fetch_results(created["user_id"])
+    fetched = fetch_results(created["user_id"], provider_id)
     if not fetched.get("ok"):
         return {
             "success": True,

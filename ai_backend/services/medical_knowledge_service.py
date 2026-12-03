@@ -256,10 +256,19 @@ class MedicalKnowledgeService:
             for idx, item in enumerate(hits)
         )
         brief = (health_brief or "").strip()
-        prompt_context = context or ""
+        known = (context or "").strip()
+        prompt_context = known
         if brief:
             summary = f"Apple Health summary:\n{brief}"
             prompt_context = f"{prompt_context}\n\n{summary}" if prompt_context else summary
+
+        def _fallback(prefix: str) -> str:
+            parts = [prefix]
+            if known:
+                parts.append("What is known about this person:\n" + known)
+            if brief:
+                parts.append("Apple Health summary:\n" + brief)
+            return "\n\n".join(parts)
 
         if self._client:
             messages: List[Dict[str, str]] = [system_message()]
@@ -278,13 +287,9 @@ class MedicalKnowledgeService:
                 )
                 answer = strip_boilerplate((completion.choices[0].message.content or "").strip())
             except Exception:
-                answer = "The assistant could not generate an answer just now. Please try again in a moment."
-                if brief:
-                    answer = f"{answer}\n\nApple Health summary:\n{brief}"
+                answer = _fallback("The assistant could not generate an answer just now. Please try again in a moment.")
         else:
-            answer = "The AI assistant is not configured on this server yet."
-            if brief:
-                answer = f"{answer}\n\nApple Health summary:\n{brief}"
+            answer = _fallback("The AI assistant is not configured on this server yet.")
 
         citations = [
             {

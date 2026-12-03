@@ -207,8 +207,13 @@ def test_connections_degrade_without_credentials_and_sandbox_labs_reach_the_assi
         headers=headers,
     )
     assert answer.status_code == 200, answer.text
-    assert "2345-7" in answer.json()["answer"]
-    assert "SANDBOX SAMPLE" in answer.json()["answer"]
+    text = answer.json()["answer"]
+    assert "2345-7" in text
+    assert "SANDBOX SAMPLE" in text
+    if "Apple Health summary" in text:
+        before, after = text.split("Apple Health summary", 1)
+        assert "SANDBOX SAMPLE" in before
+        assert "SANDBOX SAMPLE" not in after
 
     audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
     assert "Glucose" not in audit
@@ -243,6 +248,7 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     assert "response_type=code" in url
     assert "code_challenge=" in url
     assert "code_challenge_method=S256" in url
+    assert "offline_access" in url
     assert "aud=" in url
     assert "patient%2FObservation.read" in url or "patient/Observation.read" in url
     assert "sandbox-client" in url
@@ -332,17 +338,21 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
 
     def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
         assert headers["x-vital-api-key"] == "test-key"
-        if url.endswith("/v2/user/resolve/" + _user):
+        if url.endswith("/v2/user/resolve/" + _user + ":labcorp"):
             return 404, {"message": "missing"}
         if url.endswith("/v2/user") and method == "POST":
+            assert body["client_user_id"].endswith(":labcorp")
             return 200, {"user_id": "vital-user"}
         if url.endswith("/v2/link/token"):
+            assert body["filter_on_providers"] == ["labcorp"]
             return 200, {"link_web_url": "https://link.example/sandbox", "link_token": "link-token"}
         if "/v3/order?" in url:
+            assert "user_id=vital-user" in url
             return 200, {
                 "orders": [
                     {
                         "id": "order-1",
+                        "lab": {"slug": "labcorp"},
                         "results": [
                             {
                                 "name": "LDL",
@@ -354,7 +364,20 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
                                 "timestamp": "2026-10-01",
                             }
                         ],
-                    }
+                    },
+                    {
+                        "id": "order-2",
+                        "lab": {"slug": "quest"},
+                        "results": [
+                            {
+                                "name": "Glucose",
+                                "loinc": "2345-7",
+                                "result": "140",
+                                "unit": "mg/dL",
+                                "timestamp": "2026-10-01",
+                            }
+                        ],
+                    },
                 ]
             }
         if url.endswith("/result"):
@@ -374,3 +397,41 @@ def test_junction_sync_with_key_uses_api_and_does_not_invent_samples(tmp_path, m
     assert row["value"] == "110"
     assert row["reference_range"] == "0-100"
     assert row["provider"] == "labcorp"
+    assert [item["loinc"] for item in synced.json()["observations"]] == ["2089-1"]
+
+
+def test_epic_sync_keeps_stored_labs_when_fhir_fails(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
+    started = client.post("/api/connections/epic/start", headers=headers)
+    state = started.json()["state"]
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        if "/Condition" in url:
+            return 200, {
+                "resourceType": "Bundle",
+                "entry": [{"resource": {"resourceType": "Condition", "code": {"text": "Hypertension"}}}],
+            }
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    monkeypatch.setattr("services.records.smart.request_json", fake_request)
+    done = client.post("/api/connections/epic/complete", json={"code": "auth-code", "state": state}, headers=headers)
+    assert done.status_code == 200, done.text
+    assert done.json()["observation_count"] == 1
+
+    def failing_request(method, url, headers=None, body=None, form=None, timeout=12):
+        return 500, {"message": "upstream down"}
+
+    monkeypatch.setattr("services.records.smart.request_json", failing_request)
+    synced = client.post("/api/connections/epic/sync", headers=headers)
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["status"] == "error"
+    rows = synced.json()["observations"]
+    assert [row["loinc"] for row in rows] == ["2345-7"]
+    connections = client.get("/api/connections", headers=headers).json()["providers"]
+    epic = next(row for row in connections if row["id"] == "epic")
+    assert epic["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
