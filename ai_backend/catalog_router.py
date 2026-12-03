@@ -186,6 +186,26 @@ def _owned_order(order_id: str, user: Dict[str, Any]) -> Optional[Dict[str, Any]
     return get_order(order_id, user_id=str(user["id"]))
 
 
+def _session_matches_order(session: Dict[str, Any], order_id: str, total_cents: int) -> bool:
+    return (
+        session.get("payment_status") == "paid"
+        and session.get("amount_total") == total_cents
+        and session.get("client_reference_id") == order_id
+        and session.get("metadata_order_id") == order_id
+        and bool(session.get("id"))
+    )
+
+
+def _expire_checkout_session(session_id: str) -> None:
+    import stripe
+
+    stripe.api_key = os.environ["STRIPE_SECRET_KEY"]
+    try:
+        stripe.checkout.Session.expire(session_id)
+    except Exception:
+        return
+
+
 def _retrieve_checkout_session(session_id: str) -> Dict[str, Any]:
     import stripe
 
@@ -301,9 +321,9 @@ async def catalog_confirm_payment(order_id: str, req: ConfirmPaymentRequest, use
     order = _owned_order(order_id, user)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
-    if order["status"] != "pending_payment":
-        if order["status"] in ("ordered", "scheduled", "collected", "results_ready"):
-            return {"success": True, "paid": True, "order": order}
+    if order["status"] in ("ordered", "scheduled", "collected", "results_ready"):
+        return {"success": True, "paid": True, "order": order}
+    if order["status"] not in ("pending_payment", "cancelled"):
         raise HTTPException(status_code=409, detail="This order is not awaiting payment.")
     session_id = req.session_id.strip()
     if not session_id or session_id != order.get("stripe_session_id"):
@@ -312,15 +332,22 @@ async def catalog_confirm_payment(order_id: str, req: ConfirmPaymentRequest, use
         session = _retrieve_checkout_session(session_id)
     except Exception:
         raise HTTPException(status_code=502, detail="Stripe payment could not be confirmed.")
-    paid = session.get("payment_status") == "paid"
-    amount_ok = session.get("amount_total") == order["total_cents"]
-    same_order = session.get("client_reference_id") == order_id and session.get("metadata_order_id") == order_id
-    if not (paid and amount_ok and same_order and session.get("id") == session_id):
+    if not (_session_matches_order(session, order_id, order["total_cents"]) and session.get("id") == session_id):
         raise HTTPException(status_code=409, detail="Payment is not complete.")
     updated = mark_order_paid(order_id)
-    if not updated or updated["status"] == "pending_payment":
+    if not updated or updated["status"] not in ("ordered", "scheduled", "collected", "results_ready"):
         raise HTTPException(status_code=409, detail="Payment is not complete.")
     return {"success": True, "paid": True, "order": updated}
+
+
+def _promote_if_paid(order: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    session_id = order.get("stripe_session_id")
+    if not session_id:
+        return None
+    session = _retrieve_checkout_session(session_id)
+    if not _session_matches_order(session, order["id"], order["total_cents"]):
+        return None
+    return mark_order_paid(order["id"])
 
 
 @router.post("/api/catalog/orders/{order_id}/cancel")
@@ -328,6 +355,24 @@ async def catalog_cancel_payment(order_id: str, user: Dict = Depends(_user)):
     order = _owned_order(order_id, user)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if order["status"] in ("ordered", "scheduled", "collected", "results_ready"):
+        return {"success": True, "order": order, "cancelled": False}
+    if order["status"] == "cancelled":
+        return {"success": True, "order": order, "cancelled": True}
+    if order.get("stripe_session_id"):
+        try:
+            paid = _promote_if_paid(order)
+        except Exception:
+            raise HTTPException(status_code=502, detail="Stripe payment could not be checked.")
+        if paid and paid["status"] in ("ordered", "scheduled", "collected", "results_ready"):
+            return {"success": True, "order": paid, "cancelled": False}
+        _expire_checkout_session(order["stripe_session_id"])
+        try:
+            paid = _promote_if_paid(order)
+        except Exception:
+            raise HTTPException(status_code=502, detail="Stripe payment could not be checked.")
+        if paid and paid["status"] in ("ordered", "scheduled", "collected", "results_ready"):
+            return {"success": True, "order": paid, "cancelled": False}
     updated = cancel_pending_order(order_id)
     if not updated:
         raise HTTPException(status_code=404, detail="Order not found")

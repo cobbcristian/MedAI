@@ -723,8 +723,14 @@ def test_catalog_stripe_checkout_requires_payment(tmp_path, monkeypatch):
             "metadata_order_id": holder["order_id"],
         }
 
+    expired = []
+
+    def fake_expire(session_id):
+        expired.append(session_id)
+
     monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create))
     monkeypatch.setattr(catalog_router, "_retrieve_checkout_session", fake_retrieve)
+    monkeypatch.setattr(catalog_router, "_expire_checkout_session", fake_expire)
     monkeypatch.setenv("WEB_URL", "https://shop.example.com/ignored")
 
     checkout = client.post("/api/catalog/checkout", json={"item_ids": ["essentials-baseline"]}, headers=headers)
@@ -777,7 +783,10 @@ def test_catalog_stripe_checkout_requires_payment(tmp_path, monkeypatch):
     assert again.json()["order"]["status"] == "ordered"
     keep = client.post(f"/api/catalog/orders/{order['id']}/cancel", headers=headers)
     assert keep.status_code == 200
+    assert keep.json()["cancelled"] is False
     assert keep.json()["order"]["status"] == "ordered"
+    cannot_void = client.patch(f"/api/catalog/orders/{order['id']}", json={"status": "cancelled"}, headers=headers)
+    assert cannot_void.status_code == 400, cannot_void.text
 
     scheduled = client.patch(f"/api/catalog/orders/{order['id']}", json={"status": "scheduled"}, headers=headers)
     assert scheduled.status_code == 200
@@ -802,13 +811,43 @@ def test_catalog_stripe_checkout_requires_payment(tmp_path, monkeypatch):
     assert second.status_code == 200, second.text
     assert second.json()["order"]["status"] == "pending_payment"
     assert holder["kwargs"]["success_url"].startswith("https://members.example.com/shop?")
+    holder["paid"] = False
+    holder["order_id"] = second.json()["order"]["id"]
+    holder["amount"] = second.json()["order"]["total_cents"]
     cancelled = client.post(f"/api/catalog/orders/{second.json()['order']['id']}/cancel", headers=headers)
-    assert cancelled.status_code == 200
+    assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["order"]["status"] == "cancelled"
-    still_cancelled = client.patch(
-        f"/api/catalog/orders/{second.json()['order']['id']}",
-        json={"status": "scheduled"},
+    assert expired == ["cs_test_catalog_2"]
+    holder["paid"] = True
+    restored = client.post(
+        f"/api/catalog/orders/{second.json()['order']['id']}/confirm",
+        json={"session_id": "cs_test_catalog_2"},
         headers=headers,
     )
-    assert still_cancelled.status_code == 400
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["paid"] is True
+    assert restored.json()["order"]["status"] == "ordered"
+
+    def fake_create_paid_cancel(**kwargs):
+        holder["kwargs"] = kwargs
+
+        class Session:
+            pass
+
+        session = Session()
+        session.id = "cs_test_catalog_3"
+        session.url = "https://checkout.stripe.com/c/pay/cs_test_catalog_3"
+        return session
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(fake_create_paid_cancel))
+    third = client.post("/api/catalog/checkout", json={"item_ids": ["ferritin"]}, headers=headers)
+    assert third.status_code == 200, third.text
+    holder["paid"] = True
+    holder["order_id"] = third.json()["order"]["id"]
+    holder["amount"] = third.json()["order"]["total_cents"]
+    paid_cancel = client.post(f"/api/catalog/orders/{third.json()['order']['id']}/cancel", headers=headers)
+    assert paid_cancel.status_code == 200, paid_cancel.text
+    assert paid_cancel.json()["cancelled"] is False
+    assert paid_cancel.json()["order"]["status"] == "ordered"
+    assert "cs_test_catalog_3" not in expired
 

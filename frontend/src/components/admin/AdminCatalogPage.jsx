@@ -74,6 +74,18 @@ const AdminCatalogPage = () => {
     }
   };
 
+  const cancelUnpaid = async (order) => {
+    try {
+      const { data } = await api.post(`/api/catalog/orders/${order.id}/cancel`);
+      if (data.order?.status !== 'cancelled') {
+        setNotice('Stripe already recorded payment, so this order was not cancelled.');
+      }
+      await load();
+    } catch (err) {
+      setError(getApiErrorMessage(err));
+    }
+  };
+
   const edit = (id, patch) => {
     setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
   };
@@ -122,7 +134,7 @@ const AdminCatalogPage = () => {
               <Box>
                 <Typography>{order.status === 'pending_payment' ? 'Awaiting payment' : 'Cancelled'}</Typography>
                 {order.status === 'pending_payment' ? (
-                  <Button size="small" onClick={() => setStatus(order, 'cancelled')}>Cancel unpaid order</Button>
+                  <Button size="small" onClick={() => cancelUnpaid(order)}>Cancel unpaid order</Button>
                 ) : null}
               </Box>
             ) : (

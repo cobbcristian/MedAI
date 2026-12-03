@@ -694,8 +694,6 @@ def _can_set_status(current: str, status: str) -> bool:
         return False
     if current in FULFILLMENT_STATUSES and status in FULFILLMENT_STATUSES:
         return True
-    if current in FULFILLMENT_STATUSES and status == "cancelled":
-        return True
     return False
 
 
@@ -712,24 +710,32 @@ def set_order_status(order_id: str, status: str) -> Optional[Dict[str, Any]]:
     try:
         pg = _use_pg()
         cur = conn.cursor()
-        q = "UPDATE catalog_orders SET status = %s, updated_at = %s WHERE id = %s" if pg else "UPDATE catalog_orders SET status = ?, updated_at = ? WHERE id = ?"
-        cur.execute(q, (status, _now(), order_id))
+        q = (
+            "UPDATE catalog_orders SET status = %s, updated_at = %s WHERE id = %s AND status = %s"
+            if pg
+            else "UPDATE catalog_orders SET status = ?, updated_at = ? WHERE id = ? AND status = ?"
+        )
+        cur.execute(q, (status, _now(), order_id, current["status"]))
         conn.commit()
-        if cur.rowcount == 0:
-            return None
+        changed = cur.rowcount != 0
     finally:
         conn.close()
-    return get_order(order_id, user_id=None)
+    latest = get_order(order_id, user_id=None)
+    if changed:
+        return latest
+    if latest and latest["status"] == status:
+        return latest
+    raise ValueError("invalid transition")
 
 
 def mark_order_paid(order_id: str) -> Optional[Dict[str, Any]]:
-    """Move a pending Stripe order to ordered. Leave an already-paid order as it is."""
+    """Move a pending or cancelled Stripe order to ordered once payment is confirmed."""
     current = get_order(order_id, user_id=None)
     if not current:
         return None
     if current["status"] in FULFILLMENT_STATUSES:
         return current
-    if current["status"] != "pending_payment":
+    if current["status"] not in ("pending_payment", "cancelled"):
         return None
     ensure_catalog()
     conn = _get_conn()
@@ -737,25 +743,42 @@ def mark_order_paid(order_id: str) -> Optional[Dict[str, Any]]:
         pg = _use_pg()
         cur = conn.cursor()
         q = (
-            "UPDATE catalog_orders SET status = 'ordered', updated_at = %s WHERE id = %s AND status = 'pending_payment'"
+            "UPDATE catalog_orders SET status = 'ordered', updated_at = %s WHERE id = %s AND status IN ('pending_payment', 'cancelled')"
             if pg
-            else "UPDATE catalog_orders SET status = 'ordered', updated_at = ? WHERE id = ? AND status = 'pending_payment'"
+            else "UPDATE catalog_orders SET status = 'ordered', updated_at = ? WHERE id = ? AND status IN ('pending_payment', 'cancelled')"
+        )
+        cur.execute(q, (_now(), order_id))
+        conn.commit()
+    finally:
+        conn.close()
+    latest = get_order(order_id, user_id=None)
+    if latest and latest["status"] in FULFILLMENT_STATUSES:
+        return latest
+    return None
+
+
+def cancel_pending_order(order_id: str) -> Optional[Dict[str, Any]]:
+    """Cancel only while the row is still unpaid. A paid row is left unchanged."""
+    current = get_order(order_id, user_id=None)
+    if not current:
+        return None
+    if current["status"] != "pending_payment":
+        return current
+    ensure_catalog()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        q = (
+            "UPDATE catalog_orders SET status = 'cancelled', updated_at = %s WHERE id = %s AND status = 'pending_payment'"
+            if pg
+            else "UPDATE catalog_orders SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'pending_payment'"
         )
         cur.execute(q, (_now(), order_id))
         conn.commit()
     finally:
         conn.close()
     return get_order(order_id, user_id=None)
-
-
-def cancel_pending_order(order_id: str) -> Optional[Dict[str, Any]]:
-    """Cancel only an unpaid checkout. A paid order is left unchanged."""
-    current = get_order(order_id, user_id=None)
-    if not current:
-        return None
-    if current["status"] != "pending_payment":
-        return current
-    return set_order_status(order_id, "cancelled")
 
 
 def attach_stripe_session(order_id: str, session_id: str) -> None:
