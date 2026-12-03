@@ -541,3 +541,133 @@ def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
         conn.close()
     assert count == 0
 
+
+def test_catalog_orders_suggestions_and_entered_labs(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import uuid
+
+    consumer_db = str(tmp_path / "catalog.db")
+    audit_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("CONSUMER_DB_PATH", consumer_db)
+    monkeypatch.setenv("AUDIT_LOG_PATH", str(audit_file))
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+    monkeypatch.setenv("CATALOG_STRIPE_CHECKOUT", "0")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import main_simple
+
+    main_simple._medical_knowledge_service = None
+
+    email = f"shop-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Shop Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg.json()['accessToken']}"}
+
+    listed = client.get("/api/catalog/items", headers=headers)
+    assert listed.status_code == 200, listed.text
+    slugs = {item["slug"] for item in listed.json()["items"]}
+    assert "essentials-baseline" in slugs
+    assert "full-body-mri" in slugs
+    assert "apob" in slugs
+    assert all(item["price_is_placeholder"] for item in listed.json()["items"])
+    assert "Placeholder" in listed.json()["price_note"]
+
+    blocked = client.patch(
+        "/api/catalog/items/panel-essentials",
+        json={"price_cents": 12300},
+        headers=headers,
+    )
+    assert blocked.status_code == 403
+
+    auth_conn = sqlite3.connect(os.environ["AUTH_DB_PATH"])
+    try:
+        auth_conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (user_id,))
+        auth_conn.commit()
+    finally:
+        auth_conn.close()
+
+    edited = client.patch(
+        "/api/catalog/items/panel-essentials",
+        json={"price_cents": 12300, "available": True},
+        headers=headers,
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["item"]["price_cents"] == 12300
+    assert edited.json()["item"]["price_is_placeholder"] is True
+
+    suggestion = client.post(
+        "/api/catalog/suggest",
+        json={"age": 45, "sex": "female", "goals": ["Hormones"], "use_health_context": False},
+        headers=headers,
+    )
+    assert suggestion.status_code == 200, suggestion.text
+    suggested = {item["slug"] for item in suggestion.json()["items"]}
+    assert "hormones-female" in suggested
+    assert "hormones-male" not in suggested
+
+    checkout = client.post(
+        "/api/catalog/checkout",
+        json={"item_ids": ["essentials-baseline", "full-body-mri"]},
+        headers=headers,
+    )
+    assert checkout.status_code == 200, checkout.text
+    assert checkout.json()["demo"] is True
+    assert checkout.json()["order"]["status"] == "ordered"
+    assert checkout.json()["order"]["total_cents"] == 12300 + 249900
+
+    advanced = client.patch(
+        f"/api/catalog/orders/{checkout.json()['order']['id']}",
+        json={"status": "scheduled"},
+        headers=headers,
+    )
+    assert advanced.status_code == 200
+    assert advanced.json()["order"]["status"] == "scheduled"
+    mine = client.get("/api/catalog/orders", headers=headers)
+    assert mine.json()["orders"][0]["status"] == "scheduled"
+
+    upload = client.post(
+        "/api/labs/results/upload",
+        files={"file": ("labs.csv", b"name,value,unit\nFerritin,9177,ng/mL\n", "text/csv")},
+        headers=headers,
+    )
+    assert upload.status_code == 200, upload.text
+    assert upload.json()["result"]["biomarker_count"] == 1
+    assert "9177" not in upload.text
+
+    lab = client.post(
+        "/api/labs/results",
+        json={
+            "panel_name": "Home entry",
+            "status": "ready",
+            "biomarkers": [{"name": "ApoB", "value": "482", "unit": "mg/dL", "status": "entered"}],
+            "notify": False,
+        },
+        headers=headers,
+    )
+    assert lab.status_code == 200, lab.text
+    answer = client.post(
+        "/api/knowledge/query",
+        json={"question": "What lab value did I enter?", "top_k": 3},
+        headers=headers,
+    )
+    assert answer.status_code == 200, answer.text
+    assert "482" in answer.json()["answer"]
+    assert "9177" in answer.json()["answer"]
+    audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
+    assert "482" not in audit
+    assert "9177" not in audit
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200
+    conn = sqlite3.connect(consumer_db)
+    try:
+        remaining = conn.execute("SELECT COUNT(*) FROM catalog_orders WHERE user_id = ?", (user_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert remaining == 0
+    assert "482" not in json.dumps(deleted.json())
+

@@ -37,7 +37,7 @@ const DiagnosticsPage = () => (
         body: 'MedAI helps you understand markers and draft questions for your clinician — never a replacement for licensed care.',
       },
     ]}
-    primaryCta={{ label: 'See Plus membership', path: '/memberships' }}
+    primaryCta={{ label: 'Choose bloodwork', path: '/shop?kind=panel' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Laboratory services require CLIA/CAP partner labs and physician relationships for abnormal-result follow-up. MedAI does not operate clinical laboratories."
   />

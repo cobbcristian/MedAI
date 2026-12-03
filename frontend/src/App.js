@@ -100,6 +100,8 @@ import MenHealthPage from './components/consumer/services/MenHealthPage';
 import WomenHealthPage from './components/consumer/services/WomenHealthPage';
 import LongevityPage from './components/consumer/services/LongevityPage';
 import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
+import CatalogShop from './components/consumer/CatalogShop';
+import AdminCatalogPage from './components/admin/AdminCatalogPage';
 import { useAuth } from './context/AuthContext';
 
 const NotFoundPage = () => {
@@ -152,6 +154,7 @@ const staffMenuItems = [
   { text: 'Patient Management', icon: <People />, path: '/patient-management' },
   { text: 'Surgical Guide', icon: <Build />, path: '/surgical-guide' },
   { text: 'Scan Analysis', icon: <Image />, path: '/scan-analysis' },
+  { text: 'Labs & scans catalog', icon: <Science />, path: '/admin/catalog' },
   { text: 'Admin Billing', icon: <Payment />, path: '/admin-billing' },
   { text: 'Analytics', icon: <Analytics />, path: '/analytics' },
 ];
@@ -405,6 +408,26 @@ function App() {
                 <ConsumerLayout>
                   <MembershipPage />
                 </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/shop"
+              element={
+                <ConsumerLayout>
+                  <ProtectedRoute>
+                    <CatalogShop />
+                  </ProtectedRoute>
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/admin/catalog"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['admin']}>
+                    <AdminCatalogPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
               }
             />
             <Route

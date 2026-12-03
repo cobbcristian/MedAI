@@ -31,7 +31,7 @@ const ImagingPage = () => (
         body: 'Existing MedAI scan analysis remains clinician-assistive and restricted pending regulatory and clinical validation for consumer use.',
       },
     ]}
-    primaryCta={{ label: 'Explore Premier', path: '/memberships' }}
+    primaryCta={{ label: 'Choose a scan', path: '/shop?kind=scan' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Imaging services require licensed radiologists and imaging-center partnerships. MedAI does not operate MRI facilities and does not promise that scans prevent or detect every disease."
   />
