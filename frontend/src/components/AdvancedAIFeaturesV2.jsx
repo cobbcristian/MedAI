@@ -169,6 +169,7 @@ const AdvancedAIFeaturesV2 = () => {
   const isMobile = useMediaQuery(theme.breakpoints.down('md'));
   const [activeTab, setActiveTab] = useState(0);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysisError, setAnalysisError] = useState(null);
   const [analysisResults, setAnalysisResults] = useState(null);
   const [selectedFile, setSelectedFile] = useState(null);
   const [analysisType, setAnalysisType] = useState('symptoms');
@@ -268,38 +269,20 @@ const AdvancedAIFeaturesV2 = () => {
 
   const handleAnalysis = async () => {
     setIsAnalyzing(true);
-    
-    // Simulate AI analysis
-    setTimeout(() => {
-      const mockResults = {
-        diagnosis: {
-          primary: 'Hypertension',
-          secondary: ['Type 2 Diabetes', 'Hyperlipidemia'],
-          confidence: 94.5,
-          urgency: 'medium'
-        },
-        recommendations: [
-          'Monitor blood pressure daily',
-          'Adjust medication dosage',
-          'Lifestyle modifications recommended',
-          'Follow-up in 2 weeks'
-        ],
-        riskFactors: [
-          { factor: 'Age', risk: 'high', description: 'Patient is in high-risk age group' },
-          { factor: 'Family History', risk: 'medium', description: 'Family history of cardiovascular disease' },
-          { factor: 'Lifestyle', risk: 'high', description: 'Sedentary lifestyle and poor diet' }
-        ],
-        treatmentPlan: {
-          medications: ['Lisinopril 10mg daily', 'Metformin 500mg twice daily'],
-          lifestyle: ['Regular exercise', 'Low-sodium diet', 'Weight management'],
-          monitoring: ['Blood pressure', 'Blood glucose', 'Lipid panel'],
-          followUp: '2 weeks'
-        }
-      };
-      
-      setAnalysisResults(mockResults);
+    setAnalysisError(null);
+    try {
+      const api = (await import('../services/api')).default;
+      const { data } = await api.post('/api/ai/comprehensive-diagnosis', {
+        symptoms: patientData.symptoms,
+        patientData
+      });
+      setAnalysisResults(data);
+    } catch (err) {
+      setAnalysisError(err.response?.data?.detail || 'AI analysis not available');
+      setAnalysisResults(null);
+    } finally {
       setIsAnalyzing(false);
-    }, 3000);
+    }
   };
 
   const getUrgencyColor = (urgency) => {
@@ -512,6 +495,10 @@ const AdvancedAIFeaturesV2 = () => {
                     <LinearProgress sx={{ mb: 2 }} />
                     <Typography>AI is analyzing patient data...</Typography>
                   </Box>
+                )}
+
+                {analysisError && !isAnalyzing && (
+                  <Alert severity="error" sx={{ mb: 2 }}>{analysisError}</Alert>
                 )}
 
                 {analysisResults && !isAnalyzing && (

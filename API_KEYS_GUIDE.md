@@ -49,7 +49,7 @@ The following security keys have been automatically generated and are ready to u
 ### Step 1: Start the Platform (No API Keys Needed)
 ```bash
 # Clone the repository (after GitHub deployment)
-git clone https://github.com/cobbcristian17/AI_Telemedicine.git
+git clone https://github.com/cobbcristian/MedAI.git
 cd AI_Telemedicine
 
 # Start the platform
@@ -215,8 +215,9 @@ docker-compose -f docker-compose.monitoring.yml up -d
 
 ## 📞 **SUPPORT**
 
-- **Documentation**: https://cobbcristian17.github.io/AI_Telemedicine
-- **GitHub Issues**: https://github.com/cobbcristian17/AI_Telemedicine/issues
+- **Product / source (use this as “website” until you have a marketing domain)**: https://github.com/cobbcristian/MedAI
+- **GitHub Pages demo** (only after Pages is enabled + workflow deploys): https://cobbcristian.github.io/MedAI/
+- **GitHub Issues**: https://github.com/cobbcristian/MedAI/issues
 - **Email Support**: support@aitelemedicine.com
 
 ## 🎉 **SUCCESS METRICS**
@@ -241,6 +242,6 @@ docker-compose -f docker-compose.monitoring.yml up -d
 
 **🎉 Your AI Telemedicine Platform is ready for deployment with comprehensive AI + Research Ecosystem features!**
 
-**Repository URL**: https://github.com/cobbcristian17/AI_Telemedicine
-**Documentation**: https://cobbcristian17.github.io/AI_Telemedicine
+**Repository URL**: https://github.com/cobbcristian/MedAI  
+**GitHub Pages** (if enabled in repo Settings → Pages → `gh-pages` branch): https://cobbcristian.github.io/MedAI/
 **Support**: support@aitelemedicine.com 

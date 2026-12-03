@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MedAI — Preventive health, made understandable. Coming soon to Florida.</title>
+<meta name="description" content="MedAI is a planned preventive-health membership: comprehensive bloodwork, clinician-reviewed results, and one place to track your numbers over time. Coming soon to Florida. Join the waitlist.">
+<meta property="og:title" content="MedAI — Know your numbers. Coming soon to Florida.">
+<meta property="og:description" content="Planned preventive-health membership with clinician-reviewed bloodwork and long-term tracking. Join the waitlist.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0b3d36">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230b3d36'/%3E%3Cpath d='M10 34h13l6-14 8 26 6-12h11' fill='none' stroke='%23f4c95d' stroke-width='5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#10201d; --ink-2:#44554f; --muted:#6b7b75;
+  --bg:#fbf8f2; --card:#ffffff; --line:#e6e0d3;
+  --green:#0b3d36; --green-2:#14574d; --mint:#d7efe6; --sun:#f4c95d; --coral:#e8735a;
+  --radius:18px; --shadow:0 1px 2px rgba(16,32,29,.05),0 12px 32px -12px rgba(16,32,29,.18);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg);line-height:1.6;-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;line-height:1.12;letter-spacing:-.01em;margin:0}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.skip{position:absolute;left:-999px}
+.skip:focus{left:12px;top:12px;background:#fff;padding:8px 12px;border-radius:8px;z-index:50}
+
+/* nav */
+nav{display:flex;align-items:center;justify-content:space-between;padding:20px 0}
+.logo{display:flex;align-items:center;gap:10px;font-weight:600;font-size:1.15rem;text-decoration:none}
+.logo svg{width:34px;height:34px}
+.nav-links{display:flex;gap:28px;align-items:center;font-size:.95rem;color:var(--ink-2)}
+.nav-links a{text-decoration:none}
+.nav-links a:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:999px;padding:14px 26px;font:600 1rem Inter,sans-serif;cursor:pointer;text-decoration:none;transition:transform .15s,box-shadow .15s,background .15s}
+.btn-primary{background:var(--green);color:#fff;box-shadow:0 8px 20px -8px rgba(11,61,54,.6)}
+.btn-primary:hover{background:var(--green-2);transform:translateY(-1px)}
+.btn-primary[disabled]{opacity:.65;cursor:wait;transform:none}
+.btn-small{padding:10px 20px;font-size:.92rem}
+
+/* hero */
+.hero{position:relative;overflow:hidden;background:radial-gradient(1000px 500px at 85% -10%,#cfeadf 0,transparent 60%),radial-gradient(700px 400px at -10% 30%,#fbe7b4 0,transparent 55%),var(--bg)}
+.hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:56px;align-items:center;padding:36px 0 96px}
+.pill{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:.85rem;font-weight:500;color:var(--green)}
+.pill i{width:8px;height:8px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 4px rgba(232,115,90,.2)}
+h1{font-size:clamp(2.5rem,5.4vw,4.1rem);margin:22px 0 18px}
+h1 em{font-style:normal;color:var(--green-2);background:linear-gradient(transparent 62%,var(--sun) 62%)}
+.lede{font-size:1.2rem;color:var(--ink-2);max-width:34ch;margin:0 0 30px}
+.trust{display:flex;flex-wrap:wrap;gap:18px 26px;margin-top:28px;font-size:.92rem;color:var(--ink-2)}
+.trust span{display:inline-flex;align-items:center;gap:8px}
+.trust svg{width:18px;height:18px;color:var(--green-2)}
+
+/* form card */
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow)}
+.form-card{padding:30px}
+.form-card h2{font-size:1.6rem;margin-bottom:6px}
+.form-card p.sub{margin:0 0 20px;color:var(--ink-2);font-size:.95rem}
+label{display:block;font-size:.85rem;font-weight:500;margin:14px 0 6px;color:var(--ink)}
+input[type=email],input[type=text],select{width:100%;padding:13px 14px;border:1.5px solid var(--line);border-radius:12px;font:400 1rem Inter,sans-serif;background:#fff;color:var(--ink)}
+input:focus,select:focus{outline:none;border-color:var(--green-2);box-shadow:0 0 0 4px rgba(20,87,77,.14)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.consent{display:flex;gap:10px;align-items:flex-start;margin:18px 0 18px;font-size:.84rem;color:var(--ink-2);font-weight:400}
+.consent input{margin-top:3px;width:18px;height:18px;accent-color:var(--green)}
+.hp{position:absolute;left:-5000px;height:0;overflow:hidden}
+.msg{margin-top:14px;font-size:.92rem;min-height:1.2em}
+.msg.err{color:#b3341d}
+.success{display:none;text-align:center;padding:12px 4px}
+.success .tick{width:56px;height:56px;border-radius:50%;background:var(--mint);color:var(--green);display:grid;place-items:center;margin:0 auto 14px}
+.success h3{font-size:1.5rem;margin-bottom:8px}
+.fine{font-size:.78rem;color:var(--muted);margin-top:14px}
+
+/* sections */
+section{padding:88px 0}
+.eyebrow{font-size:.8rem;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--green-2);margin-bottom:12px}
+.section-head{max-width:640px;margin-bottom:44px}
+.section-head h2{font-size:clamp(1.9rem,3.6vw,2.7rem);margin-bottom:14px}
+.section-head p{color:var(--ink-2);font-size:1.08rem;margin:0}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;counter-reset:s}
+.step{padding:26px;position:relative}
+.step::before{counter-increment:s;content:counter(s);display:grid;place-items:center;width:36px;height:36px;border-radius:50%;background:var(--green);color:#fff;font-weight:600;margin-bottom:16px}
+.step h3{font-size:1.2rem;margin-bottom:8px}
+.step p{margin:0;color:var(--ink-2);font-size:.95rem}
+.band{background:var(--green);color:#e9f4ef}
+.band .eyebrow{color:var(--sun)}
+.band h2,.band h3{color:#fff}
+.band .section-head p{color:#bcd6cd}
+.feat{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.feat .f{padding:26px;border:1px solid rgba(255,255,255,.14);border-radius:var(--radius);background:rgba(255,255,255,.05)}
+.feat .f h3{font-size:1.15rem;margin-bottom:8px}
+.feat .f p{margin:0;color:#bcd6cd;font-size:.95rem}
+.ico{width:42px;height:42px;border-radius:12px;background:rgba(244,201,93,.16);color:var(--sun);display:grid;place-items:center;margin-bottom:16px}
+.ico svg{width:22px;height:22px}
+
+.tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;align-items:stretch}
+.tier{padding:28px 24px;display:flex;flex-direction:column;position:relative}
+.tier.hi{border:2px solid var(--green);}
+.badge{position:absolute;top:-12px;left:24px;background:var(--sun);color:var(--ink);font-size:.72rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;padding:4px 12px;border-radius:999px}
+.tier .tag{font-size:.72rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--coral)}
+.tier h3{font-size:1.35rem;margin:8px 0 4px}
+.price{font-family:Fraunces,serif;font-size:2.2rem;font-weight:600;margin:10px 0 2px}
+.price small{font:400 .9rem Inter,sans-serif;color:var(--muted)}
+.tier .desc{font-size:.92rem;color:var(--ink-2);margin:6px 0 16px}
+.tier ul{list-style:none;margin:0 0 20px;padding:0;font-size:.9rem;color:var(--ink-2);flex:1}
+.tier li{display:flex;gap:10px;padding:6px 0}
+.tier li::before{content:"";flex:0 0 16px;height:16px;margin-top:4px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2314574d' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center/contain no-repeat}
+.tier .btn{width:100%}
+.btn-ghost{background:transparent;border:1.5px solid var(--green);color:var(--green)}
+.btn-ghost:hover{background:var(--mint)}
+.note{margin-top:24px;font-size:.88rem;color:var(--muted);max-width:760px}
+
+.faq{max-width:780px}
+details{border-bottom:1px solid var(--line);padding:18px 0}
+summary{cursor:pointer;font-weight:600;font-size:1.05rem;list-style:none;display:flex;justify-content:space-between;gap:20px}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.4rem;line-height:1;color:var(--green-2)}
+details[open] summary::after{content:"–"}
+details p{margin:12px 0 0;color:var(--ink-2)}
+
+.cta{background:linear-gradient(135deg,var(--green),#0f4f45);color:#fff;border-radius:28px;padding:56px;text-align:center}
+.cta h2{color:#fff;font-size:clamp(1.8rem,3.4vw,2.5rem);margin-bottom:12px}
+.cta p{color:#bcd6cd;margin:0 auto 26px;max-width:46ch}
+.btn-light{background:#fff;color:var(--green)}
+.btn-light:hover{background:var(--sun)}
+
+footer{padding:40px 0 56px;color:var(--muted);font-size:.84rem;border-top:1px solid var(--line)}
+footer .disc{max-width:860px;margin:0 0 16px}
+footer .links{display:flex;gap:18px;flex-wrap:wrap}
+
+@media (max-width:960px){
+  .hero-grid{grid-template-columns:1fr;gap:36px;padding-bottom:64px}
+  .steps,.tiers{grid-template-columns:repeat(2,1fr)}
+  .feat{grid-template-columns:1fr}
+  .nav-links a:not(.btn){display:none}
+}
+@media (max-width:560px){
+  .steps,.tiers,.row{grid-template-columns:1fr}
+  section{padding:64px 0}
+  .cta{padding:40px 22px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<a class="skip" href="#waitlist">Skip to waitlist</a>
+
+<header class="hero">
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a class="logo" href="/" aria-label="MedAI home">
+        <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="16" fill="#0b3d36"/><path d="M10 34h13l6-14 8 26 6-12h11" fill="none" stroke="#f4c95d" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        MedAI
+      </a>
+      <div class="nav-links">
+        <a href="#how">How it works</a>
+        <a href="#plans">Planned plans</a>
+        <a href="#faq">FAQ</a>
+        <a class="btn btn-primary btn-small" href="#waitlist">Join the waitlist</a>
+      </div>
+    </nav>
+
+    <div class="hero-grid">
+      <div>
+        <span class="pill"><i></i> Coming soon to Florida</span>
+        <h1>Know your numbers. <em>Understand</em> what they mean.</h1>
+        <p class="lede">A planned preventive-health membership: comprehensive bloodwork, results reviewed by a licensed clinician, and one clear place to follow your health over time.</p>
+        <a class="btn btn-primary" href="#waitlist">Get early access</a>
+        <div class="trust">
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.4 8.4 8 9 4.6-.6 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/></svg> Your email stays private</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> Free to join, no payment</span>
+          <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9 17 20 6"/></svg> Unsubscribe anytime</span>
+        </div>
+      </div>
+
+      <div class="card form-card" id="waitlist">
+        <form id="wl" novalidate>
+          <h2>Join the waitlist</h2>
+          <p class="sub">Be first to know when MedAI opens in Florida. We’ll only email you about launch.</p>
+          <div class="row">
+            <div>
+              <label for="firstName">First name <span style="color:var(--muted);font-weight:400">(optional)</span></label>
+              <input id="firstName" name="firstName" type="text" autocomplete="given-name" maxlength="60">
+            </div>
+            <div>
+              <label for="state">Your state</label>
+              <select id="state" name="state" autocomplete="address-level1">
+                <option value="FL" selected>Florida</option>
+                <option value="">Other / not in Florida</option>
+              </select>
+            </div>
+          </div>
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="email" required placeholder="you@example.com" maxlength="254">
+          <label for="tier">Which plan interests you most?</label>
+          <select id="tier" name="tier">
+            <option value="not-sure">Not sure yet</option>
+            <option value="basic">Basic — health tracking</option>
+            <option value="plus">Plus — bloodwork package</option>
+            <option value="complete">Complete — expanded testing</option>
+            <option value="premier">Premier — comprehensive</option>
+          </select>
+          <div class="hp" aria-hidden="true"><label>Website <input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+          <label class="consent" for="consent">
+            <input id="consent" name="consent" type="checkbox">
+            <span>I’d like to receive MedAI launch updates by email. I can unsubscribe at any time. See our <a href="/privacy">privacy notice</a>.</span>
+          </label>
+          <button class="btn btn-primary" id="submit" type="submit" style="width:100%">Join the waitlist</button>
+          <div class="msg" id="msg" role="status" aria-live="polite"></div>
+          <p class="fine">Joining the waitlist is not a purchase and doesn’t create a patient relationship. Please don’t include medical information.</p>
+        </form>
+        <div class="success" id="ok" role="status" aria-live="polite">
+          <div class="tick"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+          <h3>You’re on the list.</h3>
+          <p style="color:var(--ink-2);margin:0">Thanks! We’ll email you when MedAI is ready to open in Florida. No spam, ever.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<section id="how">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">How MedAI is planned to work</div>
+      <h2>From a blood draw to a plan you can follow.</h2>
+      <p>Preventive health shouldn’t feel like decoding a lab printout. Here’s the experience we’re building.</p>
+    </div>
+    <div class="steps">
+      <div class="card step"><h3>Choose a plan</h3><p>Pick the level of testing and support that fits you, with simple, upfront pricing.</p></div>
+      <div class="card step"><h3>Get your bloodwork</h3><p>Visit a partner lab or use an at-home option, where available. One upfront price.</p></div>
+      <div class="card step"><h3>Clinician review</h3><p>A licensed clinician reviews your results and tells you what stands out and what to do next.</p></div>
+      <div class="card step"><h3>Track over time</h3><p>See every result in one dashboard and watch your trends across tests, with plain-language explanations.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">What you’ll get</div>
+      <h2>Clear, calm, and designed around you.</h2>
+      <p>The goal is simple: help you ask better questions and have better conversations about your health.</p>
+    </div>
+    <div class="feat">
+      <div class="f"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6.5L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9.5V3"/><path d="M7.5 15h9"/></svg></div><h3>Comprehensive bloodwork</h3><p>A broad panel covering areas like heart, metabolic, thyroid, hormone and nutrient markers, depending on your plan.</p></div>
+      <div class="f"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></svg></div><h3>Licensed clinician review</h3><p>Results are meant to be reviewed by a licensed clinician through our planned clinical partners before you see next steps.</p></div>
+      <div class="f"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-6 4 4 8-9"/><path d="M14 6h6v6"/></svg></div><h3>Trends, not snapshots</h3><p>One timeline for all your results, so you can see what’s changing from one test to the next.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="plans">
+  <div class="wrap">
+    <div class="section-head">
+      <div class="eyebrow">Planned memberships</div>
+      <h2>Simple plans. Nothing for sale yet.</h2>
+      <p>These are the tiers we’re planning for launch. Contents and pricing are not final and may change before we open. Join the waitlist to tell us what you’d want.</p>
+    </div>
+    <div class="tiers">
+      <article class="card tier">
+        <span class="tag">Planned</span>
+        <h3>Basic</h3>
+        <div class="price">$19<small> / month</small></div>
+        <p class="desc">Your health dashboard, always on.</p>
+        <ul><li>Health dashboard</li><li>Upload your own records</li><li>Wearable connections</li><li>Long-term tracking</li></ul>
+        <a class="btn btn-ghost" href="#waitlist" data-tier="basic">Join waitlist</a>
+      </article>
+      <article class="card tier hi">
+        <span class="badge">Featured</span>
+        <span class="tag">Planned</span>
+        <h3>Plus</h3>
+        <div class="price">$399<small> / year</small></div>
+        <p class="desc">A defined bloodwork package with clinician-reviewed results.</p>
+        <ul><li>Everything in Basic</li><li>Defined bloodwork package</li><li>Clinician-reviewed results</li><li>Follow-up testing as specified</li><li>Priority messaging</li></ul>
+        <a class="btn btn-primary" href="#waitlist" data-tier="plus">Join waitlist</a>
+      </article>
+      <article class="card tier">
+        <span class="tag">Planned</span>
+        <h3>Complete</h3>
+        <div class="price">$799<small> / year</small></div>
+        <p class="desc">Expanded testing and scheduled clinician consultations.</p>
+        <ul><li>Everything in Plus</li><li>Expanded bloodwork</li><li>Scheduled clinician consultations</li><li>Ongoing preventive-care guidance</li></ul>
+        <a class="btn btn-ghost" href="#waitlist" data-tier="complete">Join waitlist</a>
+      </article>
+      <article class="card tier">
+        <span class="tag">Planned</span>
+        <h3>Premier</h3>
+        <div class="price">$1,999<small> / year</small></div>
+        <p class="desc">The most comprehensive option, with concierge coordination.</p>
+        <ul><li>Everything in Complete</li><li>Most comprehensive panel</li><li>Additional consultations</li><li>Concierge care coordination</li></ul>
+        <a class="btn btn-ghost" href="#waitlist" data-tier="premier">Join waitlist</a>
+      </article>
+    </div>
+    <p class="note">Planned pricing is illustrative and not an offer. Services depend on clinical and laboratory partners and on availability in your state. Initial availability is planned for Florida only.</p>
+  </div>
+</section>
+
+<section id="faq" style="padding-top:24px">
+  <div class="wrap"><div class="faq">
+    <div class="section-head">
+      <div class="eyebrow">Questions</div>
+      <h2>Good to know.</h2>
+    </div>
+    <details><summary>Is MedAI available now?</summary><p>Not yet. We’re preparing to launch in Florida and are collecting a waitlist. Nothing can be purchased today, and joining the waitlist doesn’t commit you to anything.</p></details>
+    <details><summary>Is MedAI a medical provider?</summary><p>MedAI is a technology company. Clinical services are planned to be delivered by licensed clinicians through independent clinical and laboratory partners. This website does not provide medical advice, diagnosis or treatment.</p></details>
+    <details><summary>Will MedAI diagnose or predict disease?</summary><p>No. Lab results can be a useful part of a conversation with a clinician about your health, but MedAI does not offer diagnosis or predictions about disease or lifespan. Any explanations in the product are educational.</p></details>
+    <details><summary>What happens to my email address?</summary><p>We store it privately and use it only to tell you about MedAI’s launch and related updates. We don’t sell it. You can ask us to delete it at any time. See the <a href="/privacy">privacy notice</a>.</p></details>
+    <details><summary>Why Florida first?</summary><p>We’re starting with one state so we can launch carefully with licensed clinicians and compliant lab partners. We’ll add more states over time; tell us yours when you join.</p></details>
+    <details><summary>Is this for emergencies?</summary><p>No. If you think you may be having a medical emergency, call 911 or go to your nearest emergency room.</p></details>
+  </div></div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="cta">
+      <h2>Be among the first in Florida.</h2>
+      <p>Join the waitlist and help shape what MedAI becomes. It takes ten seconds.</p>
+      <a class="btn btn-light" href="#waitlist">Join the waitlist</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p class="disc"><strong>Important:</strong> MedAI is not yet offering medical services. Information on this site is for general education and does not constitute medical advice, diagnosis or treatment, and is not a substitute for care from a licensed clinician. If you have a medical emergency, call 911. Planned features, plans and pricing are subject to change and to availability in your state.</p>
+    <div class="links"><span>© 2026 MedAI</span><a href="/privacy">Privacy notice</a><a href="#waitlist">Join the waitlist</a></div>
+  </div>
+</footer>
+
+<script>
+(function () {
+  var form = document.getElementById('wl');
+  var msg = document.getElementById('msg');
+  var btn = document.getElementById('submit');
+  var ok = document.getElementById('ok');
+  var tier = document.getElementById('tier');
+
+  document.querySelectorAll('[data-tier]').forEach(function (a) {
+    a.addEventListener('click', function () { tier.value = a.getAttribute('data-tier'); });
+  });
+
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    msg.className = 'msg'; msg.textContent = '';
+    var email = form.email.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      msg.className = 'msg err'; msg.textContent = 'Please enter a valid email address.'; form.email.focus(); return;
+    }
+    if (!form.consent.checked) {
+      msg.className = 'msg err'; msg.textContent = 'Please tick the box to confirm you’d like launch updates.'; return;
+    }
+    btn.disabled = true; btn.textContent = 'Joining…';
+    fetch('/api/waitlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: email,
+        firstName: form.firstName.value,
+        state: form.state.value,
+        tier: form.tier.value,
+        website: form.website.value,
+        consent: true,
+        source: document.referrer ? 'landing:referred' : 'landing'
+      })
+    }).then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok && j.ok, j: j }; }); })
+      .then(function (res) {
+        if (res.ok) { form.style.display = 'none'; ok.style.display = 'block'; }
+        else { throw new Error((res.j && res.j.error) || 'Something went wrong.'); }
+      })
+      .catch(function (err) {
+        msg.className = 'msg err'; msg.textContent = err.message || 'Something went wrong. Please try again.';
+        btn.disabled = false; btn.textContent = 'Join the waitlist';
+      });
+  });
+})();
+</script>
+</body>
+</html>

@@ -47,9 +47,12 @@ const FileUpload = ({ onFileUpload, onAnalysisComplete, analysisResults }) => {
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
     accept: {
-      'image/*': ['.png', '.jpg', '.jpeg', '.dcm'],
+      'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.tif', '.tiff', '.bmp', '.dcm'],
       'application/pdf': ['.pdf'],
-      'text/csv': ['.csv']
+      'text/csv': ['.csv'],
+      'text/tab-separated-values': ['.tsv'],
+      'application/vnd.ms-excel': ['.xls'],
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx'],
     },
     multiple: true
   });
@@ -62,12 +65,8 @@ const FileUpload = ({ onFileUpload, onAnalysisComplete, analysisResults }) => {
       for (let i = 0; i < files.length; i++) {
         const fileData = files[i];
         
-        // Update progress
         setUploadProgress((i / files.length) * 100);
-        
-        // Simulate upload delay
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
+
         // Update file status
         setUploadedFiles(prev => 
           prev.map(f => 

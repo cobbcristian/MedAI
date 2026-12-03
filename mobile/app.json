@@ -1,0 +1,88 @@
+{
+  "expo": {
+    "name": "MedAI",
+    "slug": "medai",
+    "scheme": "medai",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.cristiancobb.medai",
+      "buildNumber": "6",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSFaceIDUsageDescription": "MedAI Health uses Face ID to quickly and securely unlock your health membership account.",
+        "NSHealthShareUsageDescription": "MedAI reads Apple Health data you choose, including activity, heart, sleep, body, nutrition, cycle, workouts, and vitals, to personalize educational answers. Data is not sold or used for advertising.",
+        "NSHealthUpdateUsageDescription": "MedAI does not write to Apple Health. iOS requires this message because the HealthKit capability is enabled.",
+        "NSHealthClinicalHealthRecordsShareUsageDescription": "MedAI reads clinical records you choose, such as allergies, conditions, labs, medications, immunizations, procedures, vitals, and coverage, so educational answers can reflect them. Records stay private to your account.",
+        "NSCameraUsageDescription": "MedAI Health uses the camera so you can take photos of documents you choose to upload, such as your insurance card or receipts.",
+        "NSPhotoLibraryUsageDescription": "MedAI Health lets you choose photos from your library to upload, such as your insurance card or receipts.",
+        "NSMicrophoneUsageDescription": "MedAI Health uses the microphone only if you choose to record a video or audio file to upload."
+      }
+    },
+    "android": {
+      "package": "com.cristiancobb.medai",
+      "adaptiveIcon": {
+        "backgroundColor": "#0F3D38",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "MedAI Health uses Face ID to quickly and securely unlock your health membership account."
+        }
+      ],
+      "expo-notifications",
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "MedAI reads Apple Health data you choose, including activity, heart, sleep, body, nutrition, cycle, workouts, and vitals, to personalize educational answers. Data is not sold or used for advertising.",
+          "NSHealthUpdateUsageDescription": "MedAI does not write to Apple Health. iOS requires this message because the HealthKit capability is enabled.",
+          "background": false
+        }
+      ],
+      [
+        "@react-native-healthkit/health-records",
+        {
+          "NSHealthShareUsageDescription": "MedAI reads Apple Health data you choose, including activity, heart, sleep, body, nutrition, cycle, workouts, and vitals, to personalize educational answers. Data is not sold or used for advertising.",
+          "NSHealthClinicalHealthRecordsShareUsageDescription": "MedAI reads clinical records you choose, such as allergies, conditions, labs, medications, immunizations, procedures, vitals, and coverage, so educational answers can reflect them. Records stay private to your account.",
+          "background": false
+        }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0F3D38"
+        }
+      ]
+    ],
+    "extra": {
+      "region": "Florida",
+      "apiUrl": "https://medai-fl-api.azurewebsites.net",
+      "webUrl": "https://medai-rho.vercel.app",
+      "eas": {
+        "projectId": "c93e9353-30ca-4385-a581-10162fd1e5f3"
+      }
+    },
+    "owner": "cristian.cobb"
+  }
+}

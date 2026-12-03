@@ -24,17 +24,12 @@ const ProtectedRoute = ({ children, allowedRoles = [] }) => {
   }
 
   // If allowedRoles is specified, check if user has the required role
-  if (allowedRoles.length > 0 && user && !allowedRoles.includes(user.role)) {
-    // Redirect based on user's actual role
-    if (user.role === 'PATIENT') {
-      return <Navigate to="/patient" replace />;
-    } else if (user.role === 'DOCTOR') {
-      return <Navigate to="/doctor" replace />;
-    } else if (user.role === 'ADMIN') {
-      return <Navigate to="/admin" replace />;
-    } else {
-      return <Navigate to="/" replace />;
-    }
+  const role = (user?.role || '').toLowerCase();
+  if (allowedRoles.length > 0 && user && !allowedRoles.map(r => r.toLowerCase()).includes(role)) {
+    if (role === 'patient') return <Navigate to="/patient-dashboard" replace />;
+    if (role === 'doctor') return <Navigate to="/provider-dashboard" replace />;
+    if (role === 'admin') return <Navigate to="/admin-billing" replace />;
+    return <Navigate to="/dashboard" replace />;
   }
 
   return children;

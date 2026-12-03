@@ -1,81 +1,128 @@
 # AI Telemedicine Platform - Live Deployment Script
-# This script will help you deploy your application to Railway
+# This script deploys the entire application to production
 
-Write-Host "🚀 AI Telemedicine Platform - Live Deployment" -ForegroundColor Green
-Write-Host "================================================" -ForegroundColor Green
+Write-Host "🚀 Starting AI Telemedicine Platform Deployment..." -ForegroundColor Green
 
-# Check if Railway CLI is installed
-Write-Host "Checking Railway CLI installation..." -ForegroundColor Yellow
+# Check if required tools are installed
+Write-Host "📋 Checking prerequisites..." -ForegroundColor Yellow
+
+# Check if Node.js is installed
 try {
-    $railwayVersion = railway --version
-    Write-Host "✅ Railway CLI is installed: $railwayVersion" -ForegroundColor Green
+    $nodeVersion = node --version
+    Write-Host "✅ Node.js found: $nodeVersion" -ForegroundColor Green
 } catch {
-    Write-Host "❌ Railway CLI not found. Installing..." -ForegroundColor Red
-    Write-Host "Please install Railway CLI from: https://railway.app/cli" -ForegroundColor Yellow
-    Write-Host "Or run: npm install -g @railway/cli" -ForegroundColor Yellow
+    Write-Host "❌ Node.js not found. Please install Node.js first." -ForegroundColor Red
     exit 1
 }
 
-# Check if user is logged in to Railway
-Write-Host "Checking Railway login status..." -ForegroundColor Yellow
+# Check if npm is installed
 try {
-    $userInfo = railway whoami
-    Write-Host "✅ Logged in as: $userInfo" -ForegroundColor Green
+    $npmVersion = npm --version
+    Write-Host "✅ npm found: $npmVersion" -ForegroundColor Green
 } catch {
-    Write-Host "❌ Not logged in to Railway. Please login first:" -ForegroundColor Red
-    Write-Host "railway login" -ForegroundColor Yellow
+    Write-Host "❌ npm not found. Please install npm first." -ForegroundColor Red
     exit 1
 }
 
-# Create .env file if it doesn't exist
-if (-not (Test-Path ".env")) {
-    Write-Host "Creating .env file with required environment variables..." -ForegroundColor Yellow
-    @"
-# OpenAI API Key (Required for AI features)
-OPENAI_API_KEY=your_openai_api_key_here
-
-# Stripe Configuration (Required for payments)
-STRIPE_SECRET_KEY=sk_test_your_stripe_secret_key
-STRIPE_PUBLISHABLE_KEY=pk_test_your_stripe_publishable_key
-
-# Email Configuration (Required for notifications)
-EMAIL_USERNAME=your_email@gmail.com
-EMAIL_PASSWORD=your_app_password
-
-# JWT Secret (Required for authentication)
-JWT_SECRET=your-super-secret-jwt-key-that-is-at-least-256-bits-long
-
-# Database Configuration
-DB_HOST=localhost
-DB_PORT=3306
-DB_NAME=telemedicine
-DB_USER=telemedicine_user
-DB_PASSWORD=telemedicine_password
-"@ | Out-File -FilePath ".env" -Encoding UTF8
-    
-    Write-Host "✅ Created .env file" -ForegroundColor Green
-    Write-Host "⚠️  Please update the .env file with your actual API keys before deploying!" -ForegroundColor Red
-    Write-Host "   - Get OpenAI API key from: https://platform.openai.com/api-keys" -ForegroundColor Yellow
-    Write-Host "   - Get Stripe keys from: https://dashboard.stripe.com/apikeys" -ForegroundColor Yellow
-    Write-Host "   - Set up Gmail app password: https://support.google.com/accounts/answer/185833" -ForegroundColor Yellow
+# Check if Java is installed
+try {
+    $javaVersion = java -version 2>&1 | Select-String "version"
+    Write-Host "✅ Java found: $javaVersion" -ForegroundColor Green
+} catch {
+    Write-Host "❌ Java not found. Please install Java 17 or higher." -ForegroundColor Red
+    exit 1
 }
 
-# Initialize Railway project if not already done
-if (-not (Test-Path "railway.json")) {
-    Write-Host "Initializing Railway project..." -ForegroundColor Yellow
-    railway init
+# Check if Maven is installed
+try {
+    $mvnVersion = mvn --version | Select-String "Apache Maven"
+    Write-Host "✅ Maven found: $mvnVersion" -ForegroundColor Green
+} catch {
+    Write-Host "⚠️  Maven not found, will use Maven wrapper" -ForegroundColor Yellow
 }
 
-# Deploy to Railway
-Write-Host "Deploying to Railway..." -ForegroundColor Yellow
-railway up
+Write-Host "`n🔧 Building Frontend..." -ForegroundColor Yellow
+Set-Location frontend
 
-Write-Host "✅ Deployment completed!" -ForegroundColor Green
-Write-Host "Your application should be live at: https://your-app-name.railway.app" -ForegroundColor Green
-Write-Host "Check the Railway dashboard for the exact URL." -ForegroundColor Yellow
+# Install dependencies
+Write-Host "📦 Installing frontend dependencies..." -ForegroundColor Cyan
+npm ci
 
-Write-Host "`n📋 Next Steps:" -ForegroundColor Cyan
-Write-Host "1. Update your .env file with real API keys" -ForegroundColor White
-Write-Host "2. Run this script again to deploy with proper configuration" -ForegroundColor White
-Write-Host "3. Set up your custom domain in Railway dashboard" -ForegroundColor White
-Write-Host "4. Configure SSL certificates" -ForegroundColor White
+# Build the application
+Write-Host "🏗️  Building frontend application..." -ForegroundColor Cyan
+npm run build
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "❌ Frontend build failed!" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "✅ Frontend built successfully!" -ForegroundColor Green
+
+# Return to root directory
+Set-Location ..
+
+Write-Host "`n🔧 Building Backend..." -ForegroundColor Yellow
+Set-Location backend
+
+# Build the backend
+Write-Host "🏗️  Building backend application..." -ForegroundColor Cyan
+if (Test-Path "mvnw") {
+    ./mvnw clean package -DskipTests
+} else {
+    mvn clean package -DskipTests
+}
+
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "❌ Backend build failed!" -ForegroundColor Red
+    exit 1
+}
+
+Write-Host "✅ Backend built successfully!" -ForegroundColor Green
+
+# Return to root directory
+Set-Location ..
+
+Write-Host "`n🚀 Deployment Instructions:" -ForegroundColor Green
+Write-Host "================================================" -ForegroundColor Cyan
+
+Write-Host "`n📱 Frontend Deployment (Vercel):" -ForegroundColor Yellow
+Write-Host "1. Install Vercel CLI: npm install -g vercel" -ForegroundColor White
+Write-Host "2. Login to Vercel: vercel login" -ForegroundColor White
+Write-Host "3. Deploy frontend: vercel --prod" -ForegroundColor White
+Write-Host "4. Set environment variable REACT_APP_API_URL to your backend URL" -ForegroundColor White
+
+Write-Host "`n🔧 Backend Deployment (Railway):" -ForegroundColor Yellow
+Write-Host "1. Install Railway CLI: npm install -g @railway/cli" -ForegroundColor White
+Write-Host "2. Login to Railway: railway login" -ForegroundColor White
+Write-Host "3. Initialize project: railway init" -ForegroundColor White
+Write-Host "4. Deploy backend: railway up" -ForegroundColor White
+Write-Host "5. Set environment variables in Railway dashboard:" -ForegroundColor White
+Write-Host "   - DATABASE_URL (MySQL connection string)" -ForegroundColor White
+Write-Host "   - JWT_SECRET (secure random string)" -ForegroundColor White
+Write-Host "   - OPENAI_API_KEY (your OpenAI API key)" -ForegroundColor White
+Write-Host "   - STRIPE_SECRET_KEY (your Stripe secret key)" -ForegroundColor White
+Write-Host "   - MAIL_USERNAME (your email)" -ForegroundColor White
+Write-Host "   - MAIL_PASSWORD (your email app password)" -ForegroundColor White
+
+Write-Host "`n🌐 Alternative Deployment Options:" -ForegroundColor Yellow
+Write-Host "• Frontend: Netlify, GitHub Pages, or any static hosting" -ForegroundColor White
+Write-Host "• Backend: Heroku, DigitalOcean, AWS, or any cloud platform" -ForegroundColor White
+
+Write-Host "`n📋 Quick Deploy Commands:" -ForegroundColor Green
+Write-Host "================================================" -ForegroundColor Cyan
+
+Write-Host "`n# Deploy to Vercel (Frontend)" -ForegroundColor Yellow
+Write-Host "npm install -g vercel" -ForegroundColor White
+Write-Host "vercel login" -ForegroundColor White
+Write-Host "vercel --prod" -ForegroundColor White
+
+Write-Host "`n# Deploy to Railway (Backend)" -ForegroundColor Yellow
+Write-Host "npm install -g @railway/cli" -ForegroundColor White
+Write-Host "railway login" -ForegroundColor White
+Write-Host "railway init" -ForegroundColor White
+Write-Host "railway up" -ForegroundColor White
+
+Write-Host "`n🎉 Deployment setup complete!" -ForegroundColor Green
+Write-Host "Follow the instructions above to deploy your application." -ForegroundColor White
+Write-Host "Your AI Telemedicine platform will be live with all features!" -ForegroundColor Green

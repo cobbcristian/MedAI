@@ -1,212 +1,363 @@
 import React, { useState } from 'react';
 import {
-  Container,
-  Paper,
-  Typography,
-  TextField,
-  Button,
+  Alert,
+  Avatar,
   Box,
-  Grid,
+  Button,
   Card,
   CardContent,
-  Avatar,
-  Tabs,
+  Chip,
+  Container,
+  Divider,
+  Grid,
+  IconButton,
+  InputAdornment,
+  Paper,
   Tab,
-  Alert,
-  FormControl,
-  InputLabel,
-  Select,
-  MenuItem
+  Tabs,
+  TextField,
+  Typography,
 } from '@mui/material';
 import {
+  Email,
+  HealthAndSafety,
+  Lock,
   Person,
-  LocalHospital,
+  Science,
   Security,
-  AccountBalance,
-  Build,
-  Medication,
-  LocalShipping,
-  AdminPanelSettings
+  TrendingUp,
+  Visibility,
+  VisibilityOff,
 } from '@mui/icons-material';
-import { useNavigate } from 'react-router-dom';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 
 const LoginPage = () => {
-  const [activeTab, setActiveTab] = useState(0);
-  const [loginData, setLoginData] = useState({
-    email: '',
-    password: '',
-    role: 'patient'
-  });
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [formData, setFormData] = useState({ name: '', email: '', password: '' });
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+  const { login, register } = useAuth();
 
-  const handleTabChange = (event, newValue) => {
-    setActiveTab(newValue);
-    setLoginData(prev => ({
-      ...prev,
-      role: newValue === 0 ? 'patient' : 'provider'
-    }));
+  const handleChange = (e) => {
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  const handleInputChange = (field, value) => {
-    setLoginData(prev => ({
-      ...prev,
-      [field]: value
-    }));
-  };
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setLoading(true);
+    setError('');
 
-  const handleLogin = () => {
-    if (!loginData.email || !loginData.password) {
-      setError('Please fill in all fields');
+    if (!formData.email.trim() || !formData.password) {
+      setError('Please enter your email address and password.');
+      setLoading(false);
       return;
     }
 
-    // Simulate authentication
-    if (loginData.role === 'patient') {
-      navigate('/patient-dashboard');
-    } else {
-      // For providers, show role selection
-      navigate('/provider-dashboard');
+    if (mode === 'register' && formData.name.trim().length < 2) {
+      setError('Please enter your full name (at least 2 characters).');
+      setLoading(false);
+      return;
+    }
+
+    if (mode === 'register' && formData.password.length < 6) {
+      setError('Password must be at least 6 characters.');
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const result =
+        mode === 'register'
+          ? await register({
+              name: formData.name.trim(),
+              email: formData.email.trim(),
+              password: formData.password,
+            })
+          : await login({
+              email: formData.email.trim(),
+              password: formData.password,
+            });
+
+      if (result.success) {
+        const role = (result.user && result.user.role) || 'patient';
+        if (role === 'doctor') {
+          navigate('/provider-dashboard');
+        } else if (role === 'admin') {
+          navigate('/dashboard');
+        } else {
+          navigate('/patient-dashboard');
+        }
+      } else {
+        setError(result.error || 'Authentication failed. Please try again.');
+      }
+    } catch (err) {
+      setError('Something went wrong. Please try again.');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const providerRoles = [
-    { value: 'doctor', label: 'Doctor', icon: <LocalHospital />, color: 'primary.main' },
-    { value: 'nurse', label: 'Nurse', icon: <Medication />, color: 'secondary.main' },
-    { value: 'admin', label: 'Administrator', icon: <AdminPanelSettings />, color: 'error.main' },
-    { value: 'accounting', label: 'Accounting', icon: <AccountBalance />, color: 'success.main' },
-    { value: 'ambulance', label: 'Ambulance', icon: <LocalShipping />, color: 'warning.main' },
-    { value: 'maintenance', label: 'Maintenance', icon: <Build />, color: 'info.main' }
+  const highlights = [
+    {
+      icon: <Science color="primary" />,
+      title: 'Preventive bloodwork',
+      description: 'Follow biomarker summaries and educational reference ranges over time.',
+    },
+    {
+      icon: <TrendingUp color="secondary" />,
+      title: 'Wearable trends',
+      description: 'Connect Apple Health steps, heart rate, and sleep into one clear overview.',
+    },
+    {
+      icon: <HealthAndSafety color="success" />,
+      title: 'Florida launch',
+      description: 'Starting in Florida with licensed clinician review via independent care partners.',
+    },
+    {
+      icon: <Security color="info" />,
+      title: 'Privacy & control',
+      description: 'Encrypted sessions and full in-app account deletion whenever you choose.',
+    },
   ];
 
   return (
-    <Container maxWidth="md" sx={{ py: 8 }}>
-      <Paper elevation={3} sx={{ p: 4 }}>
-        <Box sx={{ textAlign: 'center', mb: 4 }}>
-          <Avatar sx={{ width: 80, height: 80, mx: 'auto', mb: 2, bgcolor: 'primary.main' }}>
-            <Security sx={{ fontSize: 40 }} />
-          </Avatar>
-          <Typography variant="h4" component="h1" gutterBottom sx={{ fontWeight: 'bold' }}>
-            MedAI Healthcare Platform
-          </Typography>
-          <Typography variant="body1" color="text.secondary">
-            Secure login for patients and healthcare providers
-          </Typography>
-        </Box>
+    <Box
+      sx={{
+        minHeight: '100vh',
+        background: 'linear-gradient(160deg, #0F1C1A 0%, #0F3D38 55%, #1A5C54 100%)',
+        display: 'flex',
+        alignItems: 'center',
+        py: 4,
+      }}
+    >
+      <Container maxWidth="lg">
+        <Grid container spacing={4} alignItems="center">
+          <Grid item xs={12} md={6}>
+            <Box sx={{ color: 'white', mb: 4 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
+                <HealthAndSafety sx={{ fontSize: 44, mr: 1.5 }} />
+                <Typography
+                  variant="h3"
+                  component="h1"
+                  sx={{ fontFamily: '"Instrument Serif", Georgia, serif', fontWeight: 400 }}
+                >
+                  MedAI
+                </Typography>
+              </Box>
+              <Typography variant="h5" sx={{ mb: 1.5, opacity: 0.95 }}>
+                Know more. Live better. Stay ahead.
+              </Typography>
+              <Typography variant="body1" sx={{ opacity: 0.82, mb: 3 }}>
+                A preventive-health membership platform launching first in Florida. Track labs,
+                connect Apple Health metrics, and prepare informed questions for your clinician.
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
+                <Chip label="Florida First" color="primary" variant="filled" />
+                <Chip label="Educational Tracking" color="secondary" variant="filled" />
+                <Chip label="Clinician-Reviewed Labs" color="success" variant="filled" />
+              </Box>
+            </Box>
 
-        <Tabs value={activeTab} onChange={handleTabChange} centered sx={{ mb: 4 }}>
-          <Tab 
-            label="Patient Login" 
-            icon={<Person />} 
-            iconPosition="start"
-          />
-          <Tab 
-            label="Provider Login" 
-            icon={<LocalHospital />} 
-            iconPosition="start"
-          />
-        </Tabs>
-
-        {error && (
-          <Alert severity="error" sx={{ mb: 3 }}>
-            {error}
-          </Alert>
-        )}
-
-        <Box component="form" onSubmit={(e) => { e.preventDefault(); handleLogin(); }}>
-          <Grid container spacing={3}>
-            <Grid item xs={12}>
-              <TextField
-                fullWidth
-                label="Email"
-                type="email"
-                value={loginData.email}
-                onChange={(e) => handleInputChange('email', e.target.value)}
-                required
-              />
-            </Grid>
-            <Grid item xs={12}>
-              <TextField
-                fullWidth
-                label="Password"
-                type="password"
-                value={loginData.password}
-                onChange={(e) => handleInputChange('password', e.target.value)}
-                required
-              />
-            </Grid>
-            
-            {activeTab === 1 && (
-              <Grid item xs={12}>
-                <FormControl fullWidth>
-                  <InputLabel>Provider Role</InputLabel>
-                  <Select
-                    value={loginData.role}
-                    label="Provider Role"
-                    onChange={(e) => handleInputChange('role', e.target.value)}
-                  >
-                    {providerRoles.map((role) => (
-                      <MenuItem key={role.value} value={role.value}>
-                        <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                          <Box sx={{ color: role.color, mr: 1 }}>
-                            {role.icon}
-                          </Box>
-                          {role.label}
-                        </Box>
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-              </Grid>
-            )}
-
-            <Grid item xs={12}>
-              <Button
-                type="submit"
-                fullWidth
-                variant="contained"
-                size="large"
-                sx={{ py: 1.5 }}
-              >
-                {activeTab === 0 ? 'Patient Login' : 'Provider Login'}
-              </Button>
-            </Grid>
-          </Grid>
-        </Box>
-
-        {activeTab === 1 && (
-          <Box sx={{ mt: 4 }}>
-            <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
-              Provider Roles & Access:
-            </Typography>
             <Grid container spacing={2}>
-              {providerRoles.map((role) => (
-                <Grid item xs={12} sm={6} md={4} key={role.value}>
-                  <Card sx={{ height: '100%' }}>
-                    <CardContent sx={{ textAlign: 'center' }}>
-                      <Box sx={{ color: role.color, mb: 1 }}>
-                        {role.icon}
+              {highlights.map((item) => (
+                <Grid item xs={12} sm={6} key={item.title}>
+                  <Card
+                    sx={{
+                      bgcolor: 'rgba(255, 255, 255, 0.1)',
+                      backdropFilter: 'blur(10px)',
+                      border: '1px solid rgba(255, 255, 255, 0.2)',
+                      color: 'white',
+                      height: '100%',
+                    }}
+                  >
+                    <CardContent>
+                      <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+                        {item.icon}
+                        <Typography variant="subtitle1" sx={{ ml: 1, fontWeight: 600 }}>
+                          {item.title}
+                        </Typography>
                       </Box>
-                      <Typography variant="h6" gutterBottom>
-                        {role.label}
-                      </Typography>
-                      <Typography variant="body2" color="text.secondary">
-                        {role.value === 'doctor' && 'Patient care, diagnosis, treatment'}
-                        {role.value === 'nurse' && 'Patient monitoring, medication, care'}
-                        {role.value === 'admin' && 'System administration, user management'}
-                        {role.value === 'accounting' && 'Billing, insurance, financial management'}
-                        {role.value === 'ambulance' && 'Emergency response, transport'}
-                        {role.value === 'maintenance' && 'Equipment maintenance, facilities'}
+                      <Typography variant="body2" sx={{ opacity: 0.88 }}>
+                        {item.description}
                       </Typography>
                     </CardContent>
                   </Card>
                 </Grid>
               ))}
             </Grid>
-          </Box>
-        )}
-      </Paper>
-    </Container>
+          </Grid>
+
+          <Grid item xs={12} md={6}>
+            <Paper
+              elevation={24}
+              sx={{
+                p: 4,
+                borderRadius: 3,
+                background: 'rgba(255, 255, 255, 0.97)',
+              }}
+            >
+              <Box sx={{ textAlign: 'center', mb: 3 }}>
+                <Avatar
+                  sx={{
+                    width: 64,
+                    height: 64,
+                    mx: 'auto',
+                    mb: 1.5,
+                    bgcolor: 'primary.main',
+                  }}
+                >
+                  <Person />
+                </Avatar>
+                <Typography variant="h4" component="h2" sx={{ fontFamily: '"Instrument Serif", Georgia, serif' }}>
+                  {mode === 'login' ? 'Member Sign In' : 'Create MedAI Account'}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Access your Health Hub, lab alerts, and wellness overview
+                </Typography>
+              </Box>
+
+              <Tabs
+                value={mode}
+                onChange={(_, v) => {
+                  setMode(v);
+                  setError('');
+                }}
+                variant="fullWidth"
+                sx={{ mb: 2.5 }}
+              >
+                <Tab value="login" label="Sign In" />
+                <Tab value="register" label="Create Account" />
+              </Tabs>
+
+              {error && (
+                <Alert severity="error" sx={{ mb: 2.5 }}>
+                  {error}
+                </Alert>
+              )}
+
+              <Box component="form" onSubmit={handleSubmit}>
+                {mode === 'register' && (
+                  <TextField
+                    fullWidth
+                    label="Full Name"
+                    name="name"
+                    value={formData.name}
+                    onChange={handleChange}
+                    margin="normal"
+                    required
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Person color="action" />
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                )}
+
+                <TextField
+                  fullWidth
+                  label="Email Address"
+                  name="email"
+                  type="email"
+                  value={formData.email}
+                  onChange={handleChange}
+                  margin="normal"
+                  required
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <Email color="action" />
+                      </InputAdornment>
+                    ),
+                  }}
+                />
+
+                <TextField
+                  fullWidth
+                  label="Password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  value={formData.password}
+                  onChange={handleChange}
+                  margin="normal"
+                  required
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <Lock color="action" />
+                      </InputAdornment>
+                    ),
+                    endAdornment: (
+                      <InputAdornment position="end">
+                        <IconButton onClick={() => setShowPassword(!showPassword)} edge="end">
+                          {showPassword ? <VisibilityOff /> : <Visibility />}
+                        </IconButton>
+                      </InputAdornment>
+                    ),
+                  }}
+                  sx={{ mb: 3 }}
+                />
+
+                <Button
+                  type="submit"
+                  fullWidth
+                  variant="contained"
+                  size="large"
+                  disabled={loading}
+                  sx={{ py: 1.4, fontWeight: 600, borderRadius: 2 }}
+                >
+                  {loading
+                    ? 'Please wait…'
+                    : mode === 'login'
+                    ? 'Sign In'
+                    : 'Create Account'}
+                </Button>
+
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
+                  MedAI is a technology platform for wellness tracking and educational preparation. It does not provide medical diagnosis or emergency care (call 911 in an emergency). See our{' '}
+                  <RouterLink to="/privacy">Privacy Notice</RouterLink> and{' '}
+                  <RouterLink to="/terms">Terms</RouterLink>.
+                </Typography>
+
+                {process.env.NODE_ENV !== 'production' && (
+                  <>
+                    <Divider sx={{ my: 2.5 }}>
+                      <Typography variant="caption" color="text.secondary">
+                        Dev Credentials (non-production only)
+                      </Typography>
+                    </Divider>
+                    <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, flexWrap: 'wrap' }}>
+                      <Chip
+                        label="patient@medai.com"
+                        onClick={() => {
+                          setMode('login');
+                          setFormData({ name: '', email: 'patient@medai.com', password: 'demo123' });
+                        }}
+                        clickable
+                        variant="outlined"
+                      />
+                      <Chip
+                        label="doctor@medai.com"
+                        onClick={() => {
+                          setMode('login');
+                          setFormData({ name: '', email: 'doctor@medai.com', password: 'demo123' });
+                        }}
+                        clickable
+                        variant="outlined"
+                      />
+                    </Box>
+                  </>
+                )}
+              </Box>
+            </Paper>
+          </Grid>
+        </Grid>
+      </Container>
+    </Box>
   );
 };
 

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Container,
   Typography,
@@ -87,85 +87,33 @@ import {
   Reply,
   Forward
 } from '@mui/icons-material';
-import api from '../../services/api';
+import api, { getApiErrorMessage } from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+
+const PRIMARY_THREAD_ID = 'primary-care';
+
+function chatRoomIdForUser(userId) {
+  return `user_${userId}_1`;
+}
+
+function formatMessageTime(ts) {
+  if (!ts) return '';
+  try {
+    const d = new Date(ts);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    }
+  } catch {
+    /* ignore */
+  }
+  return String(ts).slice(0, 16);
+}
 
 const ChatPage = () => {
-  const [conversations, setConversations] = useState([
-    {
-      id: 1,
-      type: 'doctor',
-      name: 'Dr. Sarah Johnson',
-      specialty: 'Cardiology',
-      avatar: 'SJ',
-      lastMessage: 'Your blood pressure results look good',
-      timestamp: '2 hours ago',
-      unread: 2,
-      online: true,
-      messages: [
-        {
-          id: 1,
-          sender: 'doctor',
-          text: 'Hello John, how are you feeling today?',
-          timestamp: '10:30 AM',
-          type: 'text'
-        },
-        {
-          id: 2,
-          sender: 'patient',
-          text: 'I\'m feeling much better, thank you',
-          timestamp: '10:32 AM',
-          type: 'text'
-        },
-        {
-          id: 3,
-          sender: 'doctor',
-          text: 'Your blood pressure results look good',
-          timestamp: '10:35 AM',
-          type: 'text'
-        }
-      ]
-    },
-    {
-      id: 2,
-      type: 'nurse',
-      name: 'Nurse Emily Davis',
-      specialty: 'Primary Care',
-      avatar: 'ED',
-      lastMessage: 'Please schedule your follow-up appointment',
-      timestamp: '1 day ago',
-      unread: 0,
-      online: false,
-      messages: [
-        {
-          id: 1,
-          sender: 'nurse',
-          text: 'Please schedule your follow-up appointment',
-          timestamp: 'Yesterday',
-          type: 'text'
-        }
-      ]
-    },
-    {
-      id: 3,
-      type: 'support',
-      name: 'Support Team',
-      specialty: 'Technical Support',
-      avatar: 'ST',
-      lastMessage: 'Your appointment has been confirmed',
-      timestamp: '3 days ago',
-      unread: 0,
-      online: true,
-      messages: [
-        {
-          id: 1,
-          sender: 'support',
-          text: 'Your appointment has been confirmed',
-          timestamp: '3 days ago',
-          type: 'text'
-        }
-      ]
-    }
-  ]);
+  const { user } = useAuth();
+  const [conversations, setConversations] = useState([]);
+  const [chatLoadError, setChatLoadError] = useState('');
+  const [sending, setSending] = useState(false);
 
   const [selectedConversation, setSelectedConversation] = useState(null);
   const [newMessage, setNewMessage] = useState('');
@@ -215,62 +163,80 @@ const ChatPage = () => {
     }
   };
 
+  const loadCareThread = useCallback(async () => {
+    if (!user?.id) return;
+    const roomId = chatRoomIdForUser(user.id);
+    setChatLoadError('');
+    try {
+      const { data } = await api.get(`/api/chat/${roomId}/messages`);
+      const list = data.messages || [];
+      const messages = list.map((m, i) => ({
+        id: `${roomId}-${i}-${m.timestamp || i}`,
+        sender: m.sender === 'patient' ? 'patient' : 'doctor',
+        text: m.text,
+        timestamp: formatMessageTime(m.timestamp),
+        type: 'text',
+      }));
+      const last = messages[messages.length - 1];
+      const conv = {
+        id: PRIMARY_THREAD_ID,
+        roomId,
+        type: 'doctor',
+        name: 'Care team',
+        specialty: 'Secure messaging (saved to your account)',
+        avatar: 'MD',
+        lastMessage: last ? last.text : 'No messages yet — say hello below.',
+        timestamp: last ? last.timestamp : '',
+        unread: 0,
+        online: false,
+        messages,
+      };
+      setConversations([conv]);
+      setSelectedConversation(conv);
+    } catch (e) {
+      const msg = getApiErrorMessage(e);
+      setChatLoadError(msg);
+      const conv = {
+        id: PRIMARY_THREAD_ID,
+        roomId,
+        type: 'doctor',
+        name: 'Care team',
+        specialty: 'Could not load history',
+        avatar: 'MD',
+        lastMessage: '—',
+        timestamp: '',
+        unread: 0,
+        online: false,
+        messages: [],
+      };
+      setConversations([conv]);
+      setSelectedConversation(conv);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    loadCareThread();
+  }, [loadCareThread]);
+
   const handleSendMessage = async () => {
-    if (!newMessage.trim() || !selectedConversation) return;
-
-    const message = {
-      id: Date.now(),
-      sender: 'patient',
-      text: newMessage,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      type: 'text'
-    };
-
-    // Update conversation with new message
-    setConversations(prev => 
-      prev.map(conv => 
-        conv.id === selectedConversation.id 
-          ? {
-              ...conv,
-              messages: [...conv.messages, message],
-              lastMessage: newMessage,
-              timestamp: 'Just now',
-              unread: 0
-            }
-          : conv
-      )
-    );
-
+    if (!newMessage.trim() || !selectedConversation?.roomId || !user?.id) return;
+    const msgText = newMessage.trim();
     setNewMessage('');
     setIsTyping(false);
-
-    // Simulate typing indicator from doctor
-    setTimeout(() => {
-      setIsTyping(true);
-      setTimeout(() => {
-        const reply = {
-          id: Date.now() + 1,
-          sender: 'doctor',
-          text: 'Thank you for the update. I\'ll review this information.',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          type: 'text'
-        };
-
-        setConversations(prev => 
-          prev.map(conv => 
-            conv.id === selectedConversation.id 
-              ? {
-                  ...conv,
-                  messages: [...conv.messages, reply],
-                  lastMessage: reply.text,
-                  timestamp: 'Just now'
-                }
-              : conv
-          )
-        );
-        setIsTyping(false);
-      }, 2000);
-    }, 1000);
+    setSending(true);
+    setChatLoadError('');
+    try {
+      await api.post(`/api/chat/${selectedConversation.roomId}/send`, {
+        message: msgText,
+        sender: 'patient',
+      });
+      await loadCareThread();
+    } catch (e) {
+      setChatLoadError(getApiErrorMessage(e));
+      setNewMessage(msgText);
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleFileUpload = (event) => {
@@ -303,30 +269,6 @@ const ChatPage = () => {
 
   const handleStartRecording = () => {
     setIsRecording(true);
-    // Simulate recording
-    setTimeout(() => {
-      setIsRecording(false);
-      const message = {
-        id: Date.now(),
-        sender: 'patient',
-        text: 'Voice message',
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        type: 'voice'
-      };
-
-      setConversations(prev => 
-        prev.map(conv => 
-          conv.id === selectedConversation.id 
-            ? {
-                ...conv,
-                messages: [...conv.messages, message],
-                lastMessage: 'Voice message',
-                timestamp: 'Just now'
-              }
-            : conv
-        )
-      );
-    }, 3000);
   };
 
   const handleStopRecording = () => {
@@ -352,6 +294,11 @@ const ChatPage = () => {
 
   return (
     <Container maxWidth="lg" sx={{ height: 'calc(100vh - 100px)' }}>
+      {chatLoadError ? (
+        <Alert severity="warning" sx={{ mb: 2 }} onClose={() => setChatLoadError('')}>
+          {chatLoadError}
+        </Alert>
+      ) : null}
       <Grid container spacing={2} sx={{ height: '100%' }}>
         {/* Conversations List */}
         <Grid item xs={12} md={4}>
@@ -602,7 +549,7 @@ const ChatPage = () => {
                     <IconButton 
                       color="primary"
                       onClick={handleSendMessage}
-                      disabled={!newMessage.trim()}
+                      disabled={!newMessage.trim() || sending || !selectedConversation?.roomId}
                     >
                       <Send />
                     </IconButton>

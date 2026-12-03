@@ -1,44 +1,73 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import { ThemeProvider, createTheme } from '@mui/material/styles';
+import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
+import { ThemeProvider } from '@mui/material/styles';
+import { AuthProvider } from './context/AuthContext';
 import CssBaseline from '@mui/material/CssBaseline';
-import { Box, Typography, Container, Paper, Grid, Card, CardContent, CardActions, Button, Chip, Avatar, List, ListItem, ListItemIcon, ListItemText, LinearProgress, useTheme, AppBar, Toolbar, Drawer, IconButton, Badge, Menu, MenuItem } from '@mui/material';
-import { 
-  Dashboard as DashboardIcon, 
-  Person, 
-  Description, 
-  LocalHospital, 
-  VideoCall, 
-  Chat, 
-  People, 
-  Security, 
-  Science, 
-  Warning, 
-  TrendingUp, 
-  HealthAndSafety, 
-  MonitorHeart, 
-  Medication, 
-  Vaccines, 
-  Image, 
-  Timeline, 
-  Notifications, 
-  CheckCircle, 
+import {
+  Box,
+  Typography,
+  Container,
+  Grid,
+  Card,
+  CardContent,
+  Button,
+  Chip,
+  Avatar,
+  List,
+  ListItem,
+  ListItemIcon,
+  ListItemText,
+  AppBar,
+  Toolbar,
+  Drawer,
+  IconButton,
+  Badge,
+  Menu,
+  MenuItem,
+  useTheme,
+} from '@mui/material';
+import {
+  Dashboard as DashboardIcon,
+  Person,
+  Description,
+  LocalHospital,
+  VideoCall,
+  Chat,
+  People,
+  Security,
+  Science,
+  Assignment,
+  Warning,
+  TrendingUp,
+  HealthAndSafety,
+  Image,
+  Timeline,
+  Notifications,
+  CheckCircle,
   Info,
   Menu as MenuIcon,
   Analytics,
+  Assessment,
   AccountCircle,
-  Settings,
-  Logout,
   Build,
-  Payment
+  Payment,
+  Campaign,
+  LocalPharmacy,
+  Storefront,
+  Biotech,
+  Favorite,
+  Spa,
+  MonitorHeart,
+  CardMembership,
 } from '@mui/icons-material';
-import { useNavigate, useLocation } from 'react-router-dom';
+
+import medaiTheme from './theme/medaiTheme';
 import SymptomCheckerPage from './components/symptom-checker/SymptomCheckerPage';
 import MedicalRecordsPage from './components/medical-records/MedicalRecordsPage';
 import AppointmentsPage from './components/appointments/AppointmentsPage';
 import VideoCallsPage from './components/video-calls/VideoCallsPage';
 import ChatPage from './components/chat/ChatPage';
-import PatientDashboard from './components/dashboard/PatientDashboard';
+import SafePatientView from './components/dashboard/SafePatientView';
 import PatientManagementPage from './components/patient-management/PatientManagementPage';
 import SecurityPrivacyPage from './components/security/SecurityPrivacyPage';
 import AdvancedAIFeaturesPage from './components/advanced-ai/AdvancedAIFeaturesPage';
@@ -48,115 +77,132 @@ import PatientPortal from './components/patient-portal/PatientPortal';
 import SurgicalGuide from './components/surgical-guide/SurgicalGuide';
 import AdminBilling from './components/admin-billing/AdminBilling';
 import LoginPage from './components/auth/LoginPage';
+import ProtectedRoute from './components/auth/ProtectedRoute';
 import ProviderDashboard from './components/dashboard/ProviderDashboard';
 import ScanAnalysis from './components/advanced-ai/ScanAnalysis';
 import PatientReporting from './components/patient-reporting/PatientReporting';
 import EnhancedDashboard from './components/EnhancedDashboard';
 import AdvancedAIFeaturesV2 from './components/AdvancedAIFeaturesV2';
+import DoctorCopilotPage from './components/provider/DoctorCopilotPage';
+import PilotMetricsPage from './components/sales/PilotMetricsPage';
+import GrowthHubPage from './components/sales/GrowthHubPage';
+import PharmacyTelehealthProgramsPage from './components/solutions/PharmacyTelehealthProgramsPage';
+import ConsumerBrandScalePage from './components/solutions/ConsumerBrandScalePage';
+import AdvancedScreeningPlaybookPage from './components/solutions/AdvancedScreeningPlaybookPage';
 
-const theme = createTheme({
-  palette: {
-    primary: {
-      main: '#1976d2',
-    },
-    secondary: {
-      main: '#dc004e',
-    },
-    background: {
-      default: '#f5f5f5',
-    },
-  },
-  typography: {
-    fontFamily: '"Roboto", "Helvetica", "Arial", sans-serif',
-    h4: {
-      fontWeight: 600,
-    },
-  },
-});
+import ConsumerLayout from './components/consumer/ConsumerLayout';
+import LandingPage from './components/consumer/LandingPage';
+import MembershipPage from './components/consumer/MembershipPage';
+import HealthHubDashboard from './components/consumer/HealthHubDashboard';
+import DiagnosticsPage from './components/consumer/services/DiagnosticsPage';
+import ImagingPage from './components/consumer/services/ImagingPage';
+import MenHealthPage from './components/consumer/services/MenHealthPage';
+import WomenHealthPage from './components/consumer/services/WomenHealthPage';
+import LongevityPage from './components/consumer/services/LongevityPage';
+import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
+import CatalogShop from './components/consumer/CatalogShop';
+import AdminCatalogPage from './components/admin/AdminCatalogPage';
+import { useAuth } from './context/AuthContext';
+
+const NotFoundPage = () => {
+  const navigate = useNavigate();
+  return (
+    <Container maxWidth="md" sx={{ py: 8, textAlign: 'center' }}>
+      <Typography variant="h1" sx={{ fontSize: '5rem', mb: 1 }}>
+        404
+      </Typography>
+      <Typography variant="h4" gutterBottom>
+        Page not found
+      </Typography>
+      <Box sx={{ display: 'flex', justifyContent: 'center', gap: 2, mt: 3, flexWrap: 'wrap' }}>
+        <Button variant="contained" onClick={() => navigate('/')}>
+          Home
+        </Button>
+        <Button variant="outlined" onClick={() => navigate('/patient-dashboard')}>
+          Health hub
+        </Button>
+      </Box>
+    </Container>
+  );
+};
 
 const drawerWidth = 280;
 
-const menuItems = [
-  { text: 'Login', icon: <Security />, path: '/login' },
-  { text: 'Dashboard', icon: <DashboardIcon />, path: '/dashboard' },
-  { text: 'Patient Dashboard', icon: <Person />, path: '/patient-dashboard' },
-  { text: 'Provider Dashboard', icon: <LocalHospital />, path: '/provider-dashboard' },
-  { text: 'Patient Portal', icon: <Person />, path: '/patient-portal' },
-  { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
-  { text: 'Symptom Checker', icon: <LocalHospital />, path: '/symptom-checker' },
+const consumerMenuItems = [
+  { text: 'Health hub', icon: <Favorite />, path: '/patient-dashboard' },
+  { text: 'Memberships', icon: <CardMembership />, path: '/memberships' },
+  { text: 'Diagnostics', icon: <Biotech />, path: '/services/diagnostics' },
+  { text: 'Imaging', icon: <Image />, path: '/services/imaging' },
+  { text: 'Men’s health', icon: <MonitorHeart />, path: '/services/men' },
+  { text: 'Women’s health', icon: <Spa />, path: '/services/women' },
+  { text: 'Longevity', icon: <TrendingUp />, path: '/services/longevity' },
   { text: 'Appointments', icon: <Timeline />, path: '/appointments' },
-  { text: 'Video Calls', icon: <VideoCall />, path: '/video-calls' },
   { text: 'Chat', icon: <Chat />, path: '/chat' },
+  { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
+  { text: 'Account & Privacy', icon: <Security />, path: '/security-privacy' },
+];
+
+const staffMenuItems = [
+  { text: 'Operations Dashboard', icon: <DashboardIcon />, path: '/dashboard' },
+  { text: 'Provider Dashboard', icon: <LocalHospital />, path: '/provider-dashboard' },
+  { text: 'Doctor Copilot', icon: <Assignment />, path: '/doctor-copilot' },
+  { text: 'Pilot metrics', icon: <Assessment />, path: '/pilot-metrics' },
+  { text: 'Growth hub', icon: <Campaign />, path: '/growth' },
+  { text: 'Rx telehealth playbook', icon: <LocalPharmacy />, path: '/solutions/pharmacy-telehealth' },
+  { text: 'Consumer brand ops', icon: <Storefront />, path: '/solutions/consumer-brand' },
+  { text: 'Screening playbook', icon: <Science />, path: '/solutions/advanced-screening' },
   { text: 'Patient Management', icon: <People />, path: '/patient-management' },
   { text: 'Surgical Guide', icon: <Build />, path: '/surgical-guide' },
   { text: 'Scan Analysis', icon: <Image />, path: '/scan-analysis' },
-  { text: 'Patient Reporting', icon: <Description />, path: '/patient-reporting' },
+  { text: 'Labs & scans catalog', icon: <Science />, path: '/admin/catalog' },
   { text: 'Admin Billing', icon: <Payment />, path: '/admin-billing' },
-  { text: 'Security & Privacy', icon: <Security />, path: '/security-privacy' },
-  { text: 'Advanced AI', icon: <Science />, path: '/advanced-ai' },
   { text: 'Analytics', icon: <Analytics />, path: '/analytics' },
-  { text: 'Crisis Dashboard', icon: <Warning />, path: '/crisis-dashboard' },
-  { text: 'Enhanced Dashboard', icon: <DashboardIcon />, path: '/enhanced-dashboard' },
-  { text: 'AI Features V2', icon: <Science />, path: '/ai-features-v2' }
 ];
 
-// Layout Component
-const Layout = ({ children }) => {
+const ClinicalLayout = ({ children }) => {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [anchorEl, setAnchorEl] = React.useState(null);
   const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
-
-  const handleDrawerToggle = () => {
-    setMobileOpen(!mobileOpen);
-  };
-
-  const handleMenuOpen = (event) => {
-    setAnchorEl(event.currentTarget);
-  };
-
-  const handleMenuClose = () => {
-    setAnchorEl(null);
-  };
-
-  const handleLogout = () => {
-    handleMenuClose();
-    navigate('/');
-  };
+  const { user, logout, isAuthenticated } = useAuth();
+  const role = (user?.role || '').toLowerCase();
+  const isStaff = role === 'doctor' || role === 'admin';
+  const menuItems = isStaff ? [...consumerMenuItems, ...staffMenuItems] : consumerMenuItems;
 
   const drawer = (
     <Box sx={{ p: 2 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
-        <HealthAndSafety sx={{ mr: 2, color: 'primary.main', fontSize: 32 }} />
-        <Typography variant="h5" component="div" sx={{ fontWeight: 'bold', color: 'primary.main' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', mb: 1 }}>
+        <HealthAndSafety sx={{ mr: 1.5, color: 'primary.main', fontSize: 28 }} />
+        <Typography variant="h5" sx={{ fontFamily: '"Instrument Serif", Georgia, serif', color: 'primary.main' }}>
           MedAI
         </Typography>
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        AI-Powered Healthcare Platform
+        Know more. Live better. Stay ahead.
       </Typography>
       <List>
         {menuItems.map((item) => (
-          <ListItem 
-            button 
+          <ListItem
+            button
             key={item.text}
-            onClick={() => navigate(item.path)}
+            onClick={() => {
+              setMobileOpen(false);
+              navigate(item.path);
+            }}
             sx={{
-              mb: 1,
+              mb: 0.5,
               borderRadius: 1,
-              backgroundColor: location.pathname === item.path ? 'primary.light' : 'transparent',
+              backgroundColor: location.pathname === item.path ? 'primary.main' : 'transparent',
               color: location.pathname === item.path ? 'primary.contrastText' : 'inherit',
               '&:hover': {
                 backgroundColor: 'primary.light',
                 color: 'primary.contrastText',
-              }
+              },
             }}
           >
-            <ListItemIcon sx={{ color: 'inherit' }}>
-              {item.icon}
-            </ListItemIcon>
-            <ListItemText primary={item.text} />
+            <ListItemIcon sx={{ color: 'inherit', minWidth: 40 }}>{item.icon}</ListItemIcon>
+            <ListItemText primary={item.text} primaryTypographyProps={{ fontSize: 14 }} />
           </ListItem>
         ))}
       </List>
@@ -165,74 +211,71 @@ const Layout = ({ children }) => {
 
   return (
     <Box sx={{ display: 'flex' }}>
-      <AppBar position="fixed" sx={{ zIndex: theme.zIndex.drawer + 1 }}>
+      <AppBar
+        position="fixed"
+        elevation={0}
+        sx={{
+          zIndex: theme.zIndex.drawer + 1,
+          bgcolor: 'primary.main',
+          borderBottom: '1px solid',
+          borderColor: 'primary.dark',
+        }}
+      >
         <Toolbar>
-          <IconButton
-            color="inherit"
-            edge="start"
-            onClick={handleDrawerToggle}
-            sx={{ mr: 2, display: { sm: 'none' } }}
-          >
+          <IconButton color="inherit" edge="start" onClick={() => setMobileOpen(!mobileOpen)} sx={{ mr: 2, display: { sm: 'none' } }}>
             <MenuIcon />
           </IconButton>
-          <Typography variant="h6" noWrap component="div" sx={{ flexGrow: 1 }}>
-            MedAI Healthcare Platform
+          <Typography variant="h6" noWrap sx={{ flexGrow: 1, fontFamily: '"Instrument Serif", Georgia, serif' }}>
+            MedAI · Personal health platform
           </Typography>
-          <IconButton color="inherit">
-            <Badge badgeContent={4} color="error">
-              <Notifications />
-            </Badge>
+          <Button color="inherit" onClick={() => navigate('/')} sx={{ mr: 1, display: { xs: 'none', md: 'inline-flex' } }}>
+            Home
+          </Button>
+          <IconButton color="inherit" onClick={() => navigate('/security-privacy')} aria-label="Account and notifications">
+            <Notifications />
           </IconButton>
-          <IconButton color="inherit" onClick={handleMenuOpen}>
+          <IconButton color="inherit" onClick={(e) => setAnchorEl(e.currentTarget)} aria-label="Account menu">
             <AccountCircle />
           </IconButton>
-          <Menu
-            anchorEl={anchorEl}
-            open={Boolean(anchorEl)}
-            onClose={handleMenuClose}
-          >
-            <MenuItem onClick={handleMenuClose}>Profile</MenuItem>
-            <MenuItem onClick={handleMenuClose}>Settings</MenuItem>
-            <MenuItem onClick={handleLogout}>Logout</MenuItem>
+          <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={() => setAnchorEl(null)}>
+            <MenuItem onClick={() => { setAnchorEl(null); navigate('/patient-dashboard'); }}>Health hub</MenuItem>
+            <MenuItem onClick={() => { setAnchorEl(null); navigate('/memberships'); }}>Membership</MenuItem>
+            <MenuItem onClick={() => { setAnchorEl(null); navigate('/security-privacy'); }}>Account & Privacy</MenuItem>
+            {isAuthenticated && (
+              <MenuItem onClick={() => { setAnchorEl(null); logout(); }}>Sign out</MenuItem>
+            )}
           </Menu>
         </Toolbar>
       </AppBar>
-      
-      <Box
-        component="nav"
-        sx={{ width: { sm: drawerWidth }, flexShrink: { sm: 0 } }}
-      >
+
+      <Box component="nav" sx={{ width: { sm: drawerWidth }, flexShrink: { sm: 0 } }}>
         <Drawer
           variant="temporary"
           open={mobileOpen}
-          onClose={handleDrawerToggle}
+          onClose={() => setMobileOpen(false)}
           ModalProps={{ keepMounted: true }}
-          sx={{
-            display: { xs: 'block', sm: 'none' },
-            '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth },
-          }}
+          sx={{ display: { xs: 'block', sm: 'none' }, '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth } }}
         >
           {drawer}
         </Drawer>
         <Drawer
           variant="permanent"
-          sx={{
-            display: { xs: 'none', sm: 'block' },
-            '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth },
-          }}
           open
+          sx={{ display: { xs: 'none', sm: 'block' }, '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth } }}
         >
           {drawer}
         </Drawer>
       </Box>
-      
+
       <Box
         component="main"
         sx={{
           flexGrow: 1,
-          p: 3,
+          p: { xs: 2, md: 3 },
           width: { sm: `calc(100% - ${drawerWidth}px)` },
-          mt: 8
+          mt: 8,
+          bgcolor: 'background.default',
+          minHeight: '100vh',
         }}
       >
         {children}
@@ -241,120 +284,67 @@ const Layout = ({ children }) => {
   );
 };
 
-// Dashboard Component
 const Dashboard = () => {
   const navigate = useNavigate();
   const theme = useTheme();
 
   const quickActions = [
-    {
-      title: 'Medical Records',
-      description: 'View and manage your health records',
-      icon: <Description color="primary" />,
-      path: '/medical-records',
-      color: 'primary.main'
-    },
-    {
-      title: 'Symptom Checker',
-      description: 'AI-powered symptom analysis',
-      icon: <LocalHospital color="secondary" />,
-      path: '/symptom-checker',
-      color: 'secondary.main'
-    },
-    {
-      title: 'Appointments',
-      description: 'Schedule and manage appointments',
-      icon: <Timeline color="info" />,
-      path: '/appointments',
-      color: 'info.main'
-    },
-    {
-      title: 'Video Calls',
-      description: 'Start a virtual consultation',
-      icon: <VideoCall color="success" />,
-      path: '/video-calls',
-      color: 'success.main'
-    }
+    { title: 'Health hub', description: 'Consumer preventive overview', icon: <Favorite color="primary" />, path: '/patient-dashboard' },
+    { title: 'Medical Records', description: 'View and manage health records', icon: <Description color="primary" />, path: '/medical-records' },
+    { title: 'Appointments', description: 'Schedule consultations', icon: <Timeline color="info" />, path: '/appointments' },
+    { title: 'Video Calls', description: 'Virtual consultation', icon: <VideoCall color="success" />, path: '/video-calls' },
   ];
 
   const healthMetrics = [
-    {
-      label: 'Blood Pressure',
-      value: '120/80',
-      status: 'normal',
-      trend: 'stable'
-    },
-    {
-      label: 'Heart Rate',
-      value: '72 bpm',
-      status: 'normal',
-      trend: 'stable'
-    },
-    {
-      label: 'Blood Sugar',
-      value: '95 mg/dL',
-      status: 'normal',
-      trend: 'improving'
-    },
-    {
-      label: 'Weight',
-      value: '68 kg',
-      status: 'normal',
-      trend: 'stable'
-    }
+    { label: 'Blood Pressure', value: '120/80', status: 'normal', trend: 'stable' },
+    { label: 'Heart Rate', value: '72 bpm', status: 'normal', trend: 'stable' },
+    { label: 'Blood Sugar', value: '95 mg/dL', status: 'normal', trend: 'improving' },
+    { label: 'Weight', value: '68 kg', status: 'normal', trend: 'stable' },
   ];
 
   const getStatusColor = (status) => {
     switch (status) {
-      case 'normal': return 'success';
-      case 'warning': return 'warning';
-      case 'critical': return 'error';
-      default: return 'default';
+      case 'normal':
+        return 'success';
+      case 'warning':
+        return 'warning';
+      case 'critical':
+        return 'error';
+      default:
+        return 'default';
     }
   };
 
   const getTrendIcon = (trend) => {
     switch (trend) {
-      case 'improving': return <TrendingUp color="success" />;
-      case 'stable': return <CheckCircle color="info" />;
-      case 'declining': return <Warning color="warning" />;
-      default: return <Info color="default" />;
+      case 'improving':
+        return <TrendingUp color="success" />;
+      case 'stable':
+        return <CheckCircle color="info" />;
+      default:
+        return <Info color="default" />;
     }
   };
 
   return (
     <Container maxWidth="lg">
-              <Typography variant="h4" component="h1" gutterBottom>
-          Welcome back, Dr. Cobb
-        </Typography>
+      <Typography variant="h4" component="h1" gutterBottom>
+        Operations dashboard
+      </Typography>
       <Typography variant="body1" color="text.secondary" paragraph>
-        Here's your healthcare dashboard overview
+        Provider and admin overview — patients use the Health hub for the consumer experience.
       </Typography>
 
-      {/* Quick Actions */}
-      <Typography variant="h5" gutterBottom sx={{ mt: 4, mb: 2 }}>
-        Quick Actions
-      </Typography>
       <Grid container spacing={3} sx={{ mb: 4 }}>
         {quickActions.map((action) => (
           <Grid item xs={12} sm={6} md={3} key={action.title}>
-            <Card 
-              sx={{ 
-                height: '100%',
-                cursor: 'pointer',
-                transition: 'transform 0.2s',
-                '&:hover': {
-                  transform: 'translateY(-4px)',
-                  boxShadow: theme.shadows[8]
-                }
-              }}
+            <Card
+              sx={{ height: '100%', cursor: 'pointer', transition: 'transform 0.2s', '&:hover': { transform: 'translateY(-4px)', boxShadow: theme.shadows[8] } }}
               onClick={() => navigate(action.path)}
             >
               <CardContent sx={{ textAlign: 'center' }}>
-                <Box sx={{ mb: 2 }}>
-                  {action.icon}
-                </Box>
-                <Typography variant="h6" component="h2" gutterBottom>
+                <Box sx={{ mb: 2 }}>{action.icon}</Box>
+                <Typography variant="h6" gutterBottom>
                   {action.title}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
@@ -366,135 +356,430 @@ const Dashboard = () => {
         ))}
       </Grid>
 
-      {/* Health Metrics */}
-      <Typography variant="h5" gutterBottom sx={{ mt: 4, mb: 2 }}>
-        Health Metrics
+      <Typography variant="h5" gutterBottom sx={{ mt: 2, mb: 2 }}>
+        Sample vitals
       </Typography>
-      <Grid container spacing={3} sx={{ mb: 4 }}>
+      <Grid container spacing={3}>
         {healthMetrics.map((metric) => (
           <Grid item xs={12} sm={6} md={3} key={metric.label}>
             <Card>
               <CardContent>
                 <Box sx={{ display: 'flex', alignItems: 'center', mb: 2 }}>
-                  <Avatar sx={{ bgcolor: `${getStatusColor(metric.status)}.main`, mr: 2 }}>
-                    {getTrendIcon(metric.trend)}
-                  </Avatar>
+                  <Avatar sx={{ bgcolor: `${getStatusColor(metric.status)}.main`, mr: 2 }}>{getTrendIcon(metric.trend)}</Avatar>
                   <Box>
-                    <Typography variant="h6" component="div">
-                      {metric.value}
-                    </Typography>
+                    <Typography variant="h6">{metric.value}</Typography>
                     <Typography variant="body2" color="text.secondary">
                       {metric.label}
                     </Typography>
                   </Box>
                 </Box>
-                <Chip 
-                  label={metric.status} 
-                  color={getStatusColor(metric.status)}
-                  size="small"
-                />
+                <Chip label={metric.status} color={getStatusColor(metric.status)} size="small" />
               </CardContent>
             </Card>
           </Grid>
         ))}
       </Grid>
-
-      {/* Recent Activity */}
-      <Typography variant="h5" gutterBottom sx={{ mt: 4, mb: 2 }}>
-        Recent Activity
-      </Typography>
-      <Card>
-        <CardContent>
-          <List>
-            <ListItem>
-              <ListItemIcon>
-                <LocalHospital color="primary" />
-              </ListItemIcon>
-              <ListItemText 
-                primary="Symptom analysis completed"
-                secondary="AI analyzed your symptoms - No immediate concerns detected"
-              />
-            </ListItem>
-            <ListItem>
-              <ListItemIcon>
-                <VideoCall color="success" />
-              </ListItemIcon>
-              <ListItemText 
-                primary="Video consultation scheduled"
-                secondary="Appointment with Dr. Johnson tomorrow at 2:00 PM"
-              />
-            </ListItem>
-            <ListItem>
-              <ListItemIcon>
-                <Description color="info" />
-              </ListItemIcon>
-              <ListItemText 
-                primary="Medical records updated"
-                secondary="New lab results uploaded to your profile"
-              />
-            </ListItem>
-          </List>
-        </CardContent>
-      </Card>
     </Container>
   );
 };
 
-// Placeholder components for other routes
-const PlaceholderPage = ({ title, description }) => (
-  <Container maxWidth="lg">
-    <Typography variant="h4" component="h1" gutterBottom>
-      {title}
-    </Typography>
-    <Typography variant="body1" color="text.secondary" paragraph>
-      {description}
-    </Typography>
-    <Paper sx={{ p: 3, textAlign: 'center' }}>
-      <Typography variant="h6" gutterBottom>
-        Coming Soon
-      </Typography>
-      <Typography variant="body2" color="text.secondary">
-        This feature is under development and will be available soon.
-      </Typography>
-    </Paper>
-  </Container>
-);
+const routerBasename =
+  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
 
 function App() {
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={medaiTheme}>
       <CssBaseline />
-      <Router>
-        <Layout>
+      <Router basename={routerBasename}>
+        <AuthProvider>
           <Routes>
-            <Route path="/" element={<LoginPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/dashboard" element={<Dashboard />} />
-            <Route path="/patient-dashboard" element={<PatientDashboard />} />
-            <Route path="/provider-dashboard" element={<ProviderDashboard />} />
+            {/* Consumer marketing site */}
+            <Route
+              path="/"
+              element={
+                <ConsumerLayout>
+                  <LandingPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/memberships"
+              element={
+                <ConsumerLayout>
+                  <MembershipPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/shop"
+              element={
+                <ConsumerLayout>
+                  <ProtectedRoute>
+                    <CatalogShop />
+                  </ProtectedRoute>
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/admin/catalog"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['admin']}>
+                    <AdminCatalogPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/services/diagnostics"
+              element={
+                <ConsumerLayout>
+                  <DiagnosticsPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/services/imaging"
+              element={
+                <ConsumerLayout>
+                  <ImagingPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/services/men"
+              element={
+                <ConsumerLayout>
+                  <MenHealthPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/services/women"
+              element={
+                <ConsumerLayout>
+                  <WomenHealthPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/services/longevity"
+              element={
+                <ConsumerLayout>
+                  <LongevityPage />
+                </ConsumerLayout>
+              }
+            />
 
-            <Route path="/medical-records" element={<MedicalRecordsPage />} />
-            <Route path="/symptom-checker" element={<SymptomCheckerPage />} />
-            <Route path="/appointments" element={<AppointmentsPage />} />
-            <Route path="/video-calls" element={<VideoCallsPage />} />
-            <Route path="/chat" element={<ChatPage />} />
-            <Route path="/patient-management" element={<PatientManagementPage />} />
-            <Route path="/patient-portal" element={<PatientPortal />} />
-            <Route path="/surgical-guide" element={<SurgicalGuide />} />
-            <Route path="/scan-analysis" element={<ScanAnalysis />} />
-            <Route path="/patient-reporting" element={<PatientReporting />} />
-            <Route path="/admin-billing" element={<AdminBilling />} />
-            <Route path="/security-privacy" element={<SecurityPrivacyPage />} />
-            <Route path="/advanced-ai" element={<AdvancedAIFeaturesPage />} />
-            <Route path="/analytics" element={<AnalyticsDashboardPage />} />
-            <Route path="/crisis-dashboard" element={<CrisisDashboardPage />} />
-            <Route path="/enhanced-dashboard" element={<EnhancedDashboard />} />
-            <Route path="/ai-features-v2" element={<AdvancedAIFeaturesV2 />} />
+            <Route
+              path="/privacy"
+              element={
+                <ConsumerLayout>
+                  <PrivacyNoticePage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/terms"
+              element={
+                <ConsumerLayout>
+                  <TermsPage />
+                </ConsumerLayout>
+              }
+            />
+
+            <Route
+              path="/login"
+              element={
+                <LoginPage />
+              }
+            />
+
+            {/* Authenticated clinical + consumer hub */}
+            <Route
+              path="/dashboard"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+                    <Dashboard />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/patient-dashboard"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <HealthHubDashboard />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/new-patient-view"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <SafePatientView />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/provider-dashboard"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+                    <ProviderDashboard />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/doctor-copilot"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+                    <DoctorCopilotPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/pilot-metrics"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+                    <PilotMetricsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/growth"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute allowedRoles={['doctor', 'admin']}>
+                    <GrowthHubPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/solutions/pharmacy-telehealth"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <PharmacyTelehealthProgramsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route path="/solutions/weight-programs" element={<Navigate to="/solutions/pharmacy-telehealth" replace />} />
+            <Route
+              path="/solutions/consumer-brand"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <ConsumerBrandScalePage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/solutions/advanced-screening"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AdvancedScreeningPlaybookPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/medical-records"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <MedicalRecordsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/symptom-checker"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <SymptomCheckerPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/appointments"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AppointmentsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/video-calls"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <VideoCallsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/chat"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <ChatPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/patient-management"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <PatientManagementPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/patient-portal"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <PatientPortal />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/surgical-guide"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <SurgicalGuide />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/scan-analysis"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <ScanAnalysis />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/patient-reporting"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <PatientReporting />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/admin-billing"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AdminBilling />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/security-privacy"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <SecurityPrivacyPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/advanced-ai"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AdvancedAIFeaturesPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/analytics"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AnalyticsDashboardPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/crisis-dashboard"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <CrisisDashboardPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/enhanced-dashboard"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <EnhancedDashboard />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/ai-features-v2"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <AdvancedAIFeaturesV2 />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="*"
+              element={
+                <ClinicalLayout>
+                  <NotFoundPage />
+                </ClinicalLayout>
+              }
+            />
           </Routes>
-        </Layout>
+        </AuthProvider>
       </Router>
     </ThemeProvider>
   );
 }
 
-export default App; 
+export default App;

@@ -222,6 +222,51 @@ POST /predict/recovery          # Recovery prediction
 POST /feedback                  # Doctor feedback
 ```
 
+### Medical Knowledge Base (RAG)
+```bash
+POST /api/knowledge/ingest       # Upload .pdf/.txt/.md medical source
+POST /api/knowledge/query        # Ask with citation-backed retrieval
+GET  /api/knowledge/stats        # Knowledge base status
+```
+
+Bulk ingest an entire library from disk:
+```bash
+cd ai_backend
+python scripts/ingest_medical_library.py --source-dir "C:/medical-library" --recursive
+```
+
+Optional source-title mapping file:
+```json
+{
+  "esc_hf_guideline_2023.pdf": "ESC Heart Failure Guideline 2023",
+  "ada_standards_2026.pdf": "ADA Standards of Care 2026"
+}
+```
+
+```bash
+python scripts/ingest_medical_library.py --source-dir "C:/medical-library" --manifest "C:/medical-library/manifest.json"
+```
+
+Collect open/public sources automatically:
+```bash
+python scripts/collect_open_medical_knowledge.py --pubmed-max 200 --include-guideline-pages
+```
+
+For larger runs, use PubMed batching:
+```bash
+python scripts/collect_open_medical_knowledge.py --pubmed-max 1000 --pubmed-batch-size 100 --include-guideline-pages
+```
+
+Set up weekly auto-sync on Windows:
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/setup_weekly_open_medical_sync.ps1 -PubmedMax 500 -DayOfWeek Sunday -Time 03:00
+```
+
+Backfill semantic embeddings after setting `OPENAI_API_KEY`:
+```bash
+python scripts/reembed_medical_knowledge.py
+```
+
 ## 🧪 Testing
 
 ### Run Tests
@@ -289,3 +334,9 @@ For support and questions:
 ---
 
 **Built with ❤️ for equitable and advanced healthcare through AI** 
+## Environment and demo accounts
+
+- `MEDAI_ENV` defaults to `production`. Demo accounts (`patient@/doctor@/admin@medai.com`) are seeded **only** when `MEDAI_ENV` is `development`, `dev`, `local` or `test`.
+- Self-registration (`POST /api/auth/register`) always creates a `patient`; doctor/admin accounts must be created server-side.
+- Chat rooms are participant-only: `user_{userId}[_{otherId}]`; doctors/admins get no blanket access.
+- Always set a strong `JWT_SECRET` in production.

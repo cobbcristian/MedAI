@@ -81,42 +81,7 @@ import {
 import api from '../../services/api';
 
 const VideoCallsPage = () => {
-  const [calls, setCalls] = useState([
-    {
-      id: 1,
-      type: 'consultation',
-      title: 'Follow-up Consultation',
-      date: '2024-01-20',
-      time: '14:00',
-      duration: 30,
-      doctor: 'Dr. Cobb',
-      specialty: 'Cardiology',
-      status: 'scheduled',
-      patient: 'John Smith',
-      notes: 'Review blood pressure medication',
-      meetingId: 'abc-defg-hij',
-      meetingLink: 'https://meet.google.com/abc-defg-hij',
-      cost: 150,
-      recording: false
-    },
-    {
-      id: 2,
-      type: 'emergency',
-      title: 'Emergency Consultation',
-      date: '2024-01-18',
-      time: '09:00',
-      duration: 45,
-      doctor: 'Dr. Emily Davis',
-      specialty: 'Emergency Medicine',
-      status: 'completed',
-      patient: 'John Smith',
-      notes: 'Chest pain evaluation',
-      meetingId: 'xyz-uvw-rst',
-      meetingLink: 'https://meet.google.com/xyz-uvw-rst',
-      cost: 300,
-      recording: true
-    }
-  ]);
+  const [calls, setCalls] = useState([]);
 
   const [selectedTab, setSelectedTab] = useState(0);
   const [createDialog, setCreateDialog] = useState(false);
@@ -253,19 +218,18 @@ const VideoCallsPage = () => {
     setCreating(true);
 
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
+      const { data } = await api.get('/api/video/room');
+      const url = data.url || '';
       const newCall = {
-        id: calls.length + 1,
+        id: `call-${Date.now()}`,
         ...callData,
         status: 'scheduled',
-        patient: 'John Smith',
-        meetingId: Math.random().toString(36).substr(2, 9),
-        meetingLink: `https://meet.google.com/${Math.random().toString(36).substr(2, 9)}`
+        meetingId: data.name || 'room',
+        meetingLink: url,
+        demo: data.demo,
       };
 
-      setCalls([newCall, ...calls]);
+      setCalls((prev) => [newCall, ...prev]);
       setCreateDialog(false);
     } catch (error) {
       console.error('Call creation failed:', error);
@@ -306,16 +270,6 @@ const VideoCallsPage = () => {
       setSelectedCall(call);
       setConnectionStatus('connected');
       startCallTimer();
-      
-      // Simulate remote participant joining
-      setTimeout(() => {
-        // In a real implementation, this would be the remote stream from another participant
-        setRemoteStream(stream);
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-        }
-      }, 2000);
-      
     } catch (error) {
       console.error('Failed to join call:', error);
       setConnectionStatus('failed');

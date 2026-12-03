@@ -65,52 +65,36 @@ const CrisisDashboard = () => {
 
   const loadCrisisData = async () => {
     try {
-      // Mock data for demonstration
-      setCrisisStats({
-        activeOutbreaks: 3,
-        totalCases: 1247,
-        riskLevel: 'medium',
-        responseTime: '2.5h',
-        affectedRegions: ['North Region', 'Central District', 'Coastal Area'],
-        resourceStatus: 'adequate'
-      });
-    } catch (error) {
-      console.error('Error loading crisis data:', error);
+      const api = (await import('../services/api')).default;
+      const { data } = await api.get('/api/crisis/stats').catch(() => ({ data: null }));
+      if (data) {
+        setCrisisStats(data);
+      } else {
+        setCrisisStats({ activeOutbreaks: 0, totalCases: 0, riskLevel: 'low', responseTime: '-', affectedRegions: [], resourceStatus: 'unknown' });
+      }
+    } catch {
+      setCrisisStats({ activeOutbreaks: 0, totalCases: 0, riskLevel: 'low', responseTime: '-', affectedRegions: [], resourceStatus: 'unknown' });
     }
   };
 
   const loadOutbreakAlerts = async () => {
-    // Mock outbreak alerts
-    setOutbreakAlerts([
-      {
-        id: 1,
-        type: 'pandemic',
-        severity: 'high',
-        location: 'North Region',
-        symptoms: ['fever', 'cough', 'fatigue'],
-        cases: 45,
-        timestamp: new Date().toISOString()
-      },
-      {
-        id: 2,
-        type: 'disaster',
-        severity: 'medium',
-        location: 'Central District',
-        symptoms: ['respiratory', 'dehydration'],
-        cases: 23,
-        timestamp: new Date().toISOString()
-      }
-    ]);
+    try {
+      const api = (await import('../services/api')).default;
+      const { data } = await api.get('/api/crisis/alerts').catch(() => ({ data: [] }));
+      setOutbreakAlerts(Array.isArray(data) ? data : (data?.alerts || []));
+    } catch {
+      setOutbreakAlerts([]);
+    }
   };
 
   const loadResourceInventory = async () => {
-    setResourceInventory({
-      'Personal Protective Equipment': { available: 1500, needed: 2000, priority: 'high' },
-      'Ventilators': { available: 45, needed: 60, priority: 'critical' },
-      'Oxygen Tanks': { available: 200, needed: 300, priority: 'high' },
-      'Test Kits': { available: 5000, needed: 8000, priority: 'medium' },
-      'Medications': { available: 800, needed: 1000, priority: 'medium' }
-    });
+    try {
+      const api = (await import('../services/api')).default;
+      const { data } = await api.get('/api/crisis/resources').catch(() => ({ data: null }));
+      setResourceInventory(data || {});
+    } catch {
+      setResourceInventory({});
+    }
   };
 
   const getRiskLevelColor = (level) => {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Container,
   Typography,
@@ -52,52 +52,10 @@ import {
 import api from '../../services/api';
 
 const MedicalRecordsPage = () => {
-  const [records, setRecords] = useState([
-    {
-      id: 1,
-      type: 'lab_result',
-      title: 'Blood Test Results',
-      date: '2024-01-15',
-      status: 'completed',
-      doctor: 'Dr. Johnson',
-      description: 'Complete blood count and metabolic panel',
-      fileSize: '2.3 MB',
-      tags: ['blood', 'lab', 'routine']
-    },
-    {
-      id: 2,
-      type: 'imaging',
-      title: 'Chest X-Ray',
-      date: '2024-01-10',
-      status: 'completed',
-      doctor: 'Dr. Smith',
-      description: 'Chest X-Ray for respiratory evaluation',
-      fileSize: '5.1 MB',
-      tags: ['imaging', 'chest', 'respiratory']
-    },
-    {
-      id: 3,
-      type: 'prescription',
-      title: 'Medication Prescription',
-      date: '2024-01-08',
-      status: 'active',
-      doctor: 'Dr. Johnson',
-      description: 'Metformin 500mg twice daily',
-      fileSize: '0.5 MB',
-      tags: ['medication', 'diabetes']
-    },
-    {
-      id: 4,
-      type: 'vaccination',
-      title: 'Flu Shot Record',
-      date: '2023-12-15',
-      status: 'completed',
-      doctor: 'Dr. Williams',
-      description: 'Annual influenza vaccination',
-      fileSize: '1.2 MB',
-      tags: ['vaccination', 'flu', 'annual']
-    }
-  ]);
+  const [procedures, setProcedures] = useState([]);
+  const [proceduresLoading, setProceduresLoading] = useState(true);
+  const [proceduresError, setProceduresError] = useState(null);
+  const [records, setRecords] = useState([]);
 
   const [selectedTab, setSelectedTab] = useState(0);
   const [uploadDialog, setUploadDialog] = useState(false);
@@ -105,6 +63,23 @@ const MedicalRecordsPage = () => {
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+
+  useEffect(() => {
+    const loadProcedures = async () => {
+      try {
+        setProceduresLoading(true);
+        setProceduresError(null);
+        const { data } = await api.get('/medical-records/surgical-procedures');
+        setProcedures(data.procedures || []);
+      } catch (e) {
+        setProceduresError(e.response?.data?.detail || e.message || 'Failed to load procedures');
+        setProcedures([]);
+      } finally {
+        setProceduresLoading(false);
+      }
+    };
+    loadProcedures();
+  }, []);
 
   const recordTypes = [
     { value: 'lab_result', label: 'Lab Results', icon: <LocalHospital /> },
@@ -150,31 +125,16 @@ const MedicalRecordsPage = () => {
   const handleUpload = async (fileData) => {
     setUploading(true);
     setUploadProgress(0);
-
-    // Simulate upload progress
-    const interval = setInterval(() => {
-      setUploadProgress(prev => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          return 100;
-        }
-        return prev + 10;
-      });
-    }, 200);
-
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 2000));
-      
+      setUploadProgress(100);
       const newRecord = {
-        id: records.length + 1,
+        id: `local-${Date.now()}`,
         ...fileData,
         date: new Date().toISOString().split('T')[0],
         status: 'completed',
-        fileSize: '1.5 MB'
+        fileSize: fileData.fileSize || '—',
       };
-
-      setRecords([newRecord, ...records]);
+      setRecords((prev) => [newRecord, ...prev]);
       setUploadDialog(false);
     } catch (error) {
       console.error('Upload failed:', error);
@@ -212,6 +172,27 @@ const MedicalRecordsPage = () => {
         </Button>
       </Box>
 
+      {/* Surgical Procedures from API */}
+      <Paper sx={{ p: 2, mb: 3 }}>
+        <Typography variant="h6" gutterBottom>
+          Available Surgical Procedures (from API)
+        </Typography>
+        {proceduresLoading && <LinearProgress sx={{ mb: 2 }} />}
+        {proceduresError && (
+          <Alert severity="error" sx={{ mb: 2 }}>{proceduresError}</Alert>
+        )}
+        {!proceduresLoading && !proceduresError && procedures.length > 0 && (
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+            {procedures.map((p) => (
+              <Chip key={p} label={p} size="small" variant="outlined" />
+            ))}
+          </Box>
+        )}
+        {!proceduresLoading && !proceduresError && procedures.length === 0 && (
+          <Typography variant="body2" color="text.secondary">No procedures available</Typography>
+        )}
+      </Paper>
+
       {/* Tabs */}
       <Paper sx={{ mb: 3 }}>
         <Tabs 
@@ -234,6 +215,13 @@ const MedicalRecordsPage = () => {
 
       {/* Records Grid */}
       <Grid container spacing={3}>
+        {filteredRecords.length === 0 && (
+          <Grid item xs={12}>
+            <Alert severity="info">
+              No records yet. Upload a document to keep a local list (connect persistence when your clinic enables chart export).
+            </Alert>
+          </Grid>
+        )}
         {filteredRecords.map((record) => (
           <Grid item xs={12} sm={6} md={4} key={record.id}>
             <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>

@@ -46,6 +46,8 @@ import {
   Save,
   History
 } from '@mui/icons-material';
+import aiService from '../../services/aiService';
+import { getApiErrorMessage } from '../../services/api';
 
 const PatientReporting = () => {
   const [symptomDescription, setSymptomDescription] = useState('');
@@ -63,6 +65,7 @@ const PatientReporting = () => {
     recentSurgeries: ''
   });
   const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisError, setAnalysisError] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   const comprehensiveSymptoms = [
@@ -86,12 +89,62 @@ const PatientReporting = () => {
   ];
 
   const labWorkTypes = [
-    'Blood Test', 'Urine Test', 'Stool Test', 'X-Ray', 'CT Scan', 'MRI',
-    'Ultrasound', 'EKG/ECG', 'Stress Test', 'Endoscopy', 'Colonoscopy',
-    'Biopsy', 'Genetic Testing', 'Allergy Testing', 'Hormone Testing',
-    'Tumor Markers', 'Inflammatory Markers', 'Autoimmune Testing',
-    'Infectious Disease Testing', 'Drug Testing', 'Pregnancy Test',
-    'Other'
+    'CBC / complete blood count',
+    'CMP / comprehensive metabolic panel',
+    'BMP / basic metabolic panel',
+    'Lipid panel / cholesterol',
+    'ApoB / Lp(a)',
+    'HbA1c / glycemic control',
+    'Fasting glucose / OGTT',
+    'Insulin / C-peptide / HOMA-IR',
+    'Thyroid panel (TSH, free T4, free T3)',
+    'Thyroid antibodies (TPO, TgAb)',
+    'Liver panel (AST, ALT, GGT, ALP, bilirubin)',
+    'Renal panel (BUN, creatinine, eGFR)',
+    'Electrolytes (Na, K, Cl, CO2)',
+    'Magnesium / phosphorus / calcium / PTH',
+    'Iron studies (ferritin, iron, TIBC, transferrin sat)',
+    'B12 / folate / methylmalonic acid',
+    'Vitamin D (25-OH)',
+    'Homocysteine',
+    'hs-CRP / inflammatory markers',
+    'ESR / sed rate',
+    'UA / urinalysis with micro',
+    'Urine microalbumin / ACR',
+    'Coagulation (PT/INR, PTT)',
+    'D-dimer',
+    'Cardiac troponin',
+    'BNP / NT-proBNP',
+    'CK / CK-MB',
+    'Blood gas / lactate',
+    'Ammonia',
+    'Celiac / tTG-IgA',
+    'ANA / dsDNA / ENA panel',
+    'RF / anti-CCP',
+    'Complement C3/C4',
+    'Quantitative immunoglobulins',
+    'SPEP / serum protein electrophoresis',
+    'UPEP / urine protein electrophoresis',
+    'Serum free light chains',
+    'Tumor markers (PSA, CEA, CA-125, etc.)',
+    'Sex hormones (testosterone, estradiol, LH/FSH, SHBG)',
+    'DHEA-S / cortisol / ACTH',
+    'Metanephrines / catecholamines',
+    'Pregnancy / beta-hCG',
+    'STI panel',
+    'Hepatitis B/C serology',
+    'HIV screening',
+    'Quantiferon / TB testing',
+    'Blood type / antibody screen',
+    'Hemoglobin electrophoresis',
+    'G6PD',
+    'Lead / heavy metals',
+    'Therapeutic drug monitoring',
+    'Allergy-specific IgE',
+    'Pharmacogenomics / PGx panel',
+    'Whole-genome / exome (research context)',
+    'Stool studies (culture, O&P, calprotectin)',
+    'Other / custom panel',
   ];
 
   const handleSymptomToggle = (symptom) => {
@@ -116,205 +169,39 @@ const PatientReporting = () => {
     }));
   };
 
-  const submitReport = () => {
+  const submitReport = async () => {
     if (!symptomDescription.trim() && selectedSymptoms.length === 0) {
       return;
     }
 
     setIsAnalyzing(true);
+    setAnalysisError(null);
+    const symptomList = [
+      ...selectedSymptoms,
+      ...symptomDescription.split(',').map((s) => s.trim()).filter(Boolean),
+    ];
+    const symptomText = symptomList.join(', ');
 
-    // Simulate AI analysis
-    setTimeout(() => {
-      const allSymptoms = [...selectedSymptoms, ...symptomDescription.split(',').map(s => s.trim()).filter(s => s)];
-      
-      // Comprehensive AI analysis
-      const analysis = performComprehensiveAnalysis(allSymptoms, labWork, medicalHistory);
-      setAnalysisResult(analysis);
+    try {
+      const analysis = await aiService.comprehensiveDiagnosis({
+        symptoms: symptomText,
+        freeText: symptomDescription.trim(),
+        labWork,
+        medicalHistory,
+      });
+      setAnalysisResult({
+        ...analysis,
+        suggestedActions:
+          analysis.suggestedActions?.length > 0
+            ? analysis.suggestedActions
+            : ['Follow the plan from your treating clinician'],
+      });
+    } catch (e) {
+      setAnalysisResult(null);
+      setAnalysisError(getApiErrorMessage(e));
+    } finally {
       setIsAnalyzing(false);
-    }, 3000);
-  };
-
-  const performComprehensiveAnalysis = (symptoms, labWork, medicalHistory) => {
-    const symptomSet = new Set(symptoms.map(s => s.toLowerCase()));
-    
-    // Cardiac conditions
-    if (symptomSet.has('chest pain') || symptomSet.has('shortness of breath') || symptomSet.has('palpitations')) {
-      return {
-        urgency: 'HIGH',
-        confidence: 90,
-        diagnosis: 'Cardiac Symptoms - Requires Immediate Evaluation',
-        summary: 'Your symptoms suggest potential cardiac issues. Chest pain, shortness of breath, and palpitations require immediate medical attention.',
-        recommendations: [
-          'Call emergency services immediately',
-          'Do not drive yourself to the hospital',
-          'Stay calm and rest while waiting for help',
-          'Bring any recent lab work to the emergency room'
-        ],
-        suggestedActions: [
-          'Emergency room evaluation required',
-          'Cardiac workup including EKG, troponin, and chest X-ray',
-          'Follow up with cardiologist',
-          'Consider stress test and echocardiogram'
-        ],
-        severity: 'critical',
-        labWorkRecommendations: [
-          'Troponin levels',
-          'Complete blood count (CBC)',
-          'Basic metabolic panel',
-          'EKG/ECG',
-          'Chest X-ray'
-        ]
-      };
     }
-
-    // Neurological conditions
-    if (symptomSet.has('seizures') || symptomSet.has('confusion') || symptomSet.has('memory problems')) {
-      return {
-        urgency: 'HIGH',
-        confidence: 85,
-        diagnosis: 'Neurological Symptoms - Requires Evaluation',
-        summary: 'Your symptoms suggest potential neurological issues that require prompt medical evaluation.',
-        recommendations: [
-          'Seek immediate medical attention',
-          'Do not drive if experiencing symptoms',
-          'Bring someone with you to appointments',
-          'Document all symptoms and their frequency'
-        ],
-        suggestedActions: [
-          'Neurology consultation',
-          'Brain imaging (MRI/CT)',
-          'EEG if seizures suspected',
-          'Comprehensive neurological exam'
-        ],
-        severity: 'critical',
-        labWorkRecommendations: [
-          'Complete blood count (CBC)',
-          'Comprehensive metabolic panel',
-          'Thyroid function tests',
-          'Vitamin B12 and folate levels',
-          'Brain MRI or CT scan'
-        ]
-      };
-    }
-
-    // Respiratory conditions
-    if (symptomSet.has('cough') && symptomSet.has('fever') && symptomSet.has('sore throat')) {
-      return {
-        urgency: 'MEDIUM',
-        confidence: 85,
-        diagnosis: 'Upper Respiratory Infection (URI)',
-        summary: 'Based on your symptoms, you likely have a viral upper respiratory infection. This is common and usually resolves on its own.',
-        recommendations: [
-          'Rest and stay hydrated',
-          'Use over-the-counter pain relievers for fever',
-          'Gargle with warm salt water for sore throat',
-          'Monitor symptoms for worsening',
-          'Consider COVID-19 testing'
-        ],
-        suggestedActions: [
-          'Schedule a follow-up if symptoms persist beyond 10 days',
-          'Seek immediate care if breathing becomes difficult',
-          'Consider COVID-19 testing if exposed',
-          'Monitor oxygen levels if available'
-        ],
-        severity: 'moderate',
-        labWorkRecommendations: [
-          'COVID-19 PCR test',
-          'Rapid strep test',
-          'Complete blood count (CBC)',
-          'Chest X-ray if symptoms persist'
-        ]
-      };
-    }
-
-    // Mental health conditions
-    if (symptomSet.has('anxiety') || symptomSet.has('depression') || symptomSet.has('suicidal thoughts')) {
-      return {
-        urgency: 'MEDIUM',
-        confidence: 80,
-        diagnosis: 'Mental Health Symptoms',
-        summary: 'Your symptoms suggest mental health concerns that require professional evaluation and support.',
-        recommendations: [
-          'Contact a mental health professional immediately',
-          'If having suicidal thoughts, call emergency services',
-          'Practice stress-reduction techniques',
-          'Maintain regular sleep schedule',
-          'Consider medication evaluation'
-        ],
-        suggestedActions: [
-          'Schedule appointment with psychiatrist or psychologist',
-          'Consider therapy or counseling',
-          'Discuss medication options with doctor',
-          'Create safety plan if needed'
-        ],
-        severity: 'moderate',
-        labWorkRecommendations: [
-          'Thyroid function tests',
-          'Vitamin D levels',
-          'B12 and folate levels',
-          'Complete blood count (CBC)',
-          'Comprehensive metabolic panel'
-        ]
-      };
-    }
-
-    // Gastrointestinal conditions
-    if (symptomSet.has('abdominal pain') && symptomSet.has('nausea')) {
-      return {
-        urgency: 'MEDIUM',
-        confidence: 75,
-        diagnosis: 'Gastroenteritis or Food Poisoning',
-        summary: 'Your symptoms suggest a gastrointestinal issue, possibly viral gastroenteritis or food poisoning.',
-        recommendations: [
-          'Stay hydrated with clear fluids',
-          'Rest and avoid solid foods initially',
-          'Gradually reintroduce bland foods',
-          'Monitor for signs of dehydration',
-          'Practice good hand hygiene'
-        ],
-        suggestedActions: [
-          'Seek care if symptoms persist beyond 48 hours',
-          'Contact doctor if severe abdominal pain develops',
-          'Consider anti-nausea medications',
-          'Monitor for signs of appendicitis'
-        ],
-        severity: 'moderate',
-        labWorkRecommendations: [
-          'Complete blood count (CBC)',
-          'Comprehensive metabolic panel',
-          'Stool culture if persistent',
-          'Abdominal imaging if severe pain'
-        ]
-      };
-    }
-
-    // Default analysis
-    return {
-      urgency: 'LOW',
-      confidence: 65,
-      diagnosis: 'General Symptoms - Further Evaluation Recommended',
-      summary: 'Your symptoms require further evaluation by a healthcare provider for accurate diagnosis.',
-      recommendations: [
-        'Schedule an appointment with your primary care physician',
-        'Keep a detailed symptom diary',
-        'Monitor for new or worsening symptoms',
-        'Bring all lab work to your appointment'
-      ],
-      suggestedActions: [
-        'Primary care consultation recommended',
-        'Consider specialist referral based on symptoms',
-        'Follow up if symptoms persist',
-        'Consider comprehensive lab workup'
-      ],
-      severity: 'mild',
-      labWorkRecommendations: [
-        'Complete blood count (CBC)',
-        'Comprehensive metabolic panel',
-        'Thyroid function tests',
-        'Inflammatory markers',
-        'Based on specific symptoms'
-      ]
-    };
   };
 
   const getUrgencyColor = (urgency) => {
@@ -523,6 +410,12 @@ const PatientReporting = () => {
               <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
                 AI Analysis Results
               </Typography>
+
+              {analysisError && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {analysisError}
+                </Alert>
+              )}
 
               {analysisResult ? (
                 <Box>

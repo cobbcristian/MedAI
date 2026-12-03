@@ -1,0 +1,322 @@
+import { Platform } from 'react-native';
+import type * as HealthKitTypes from '@kingstinct/react-native-healthkit';
+import type { ObjectTypeIdentifier } from '@kingstinct/react-native-healthkit';
+import {
+  isCombinedHealthAuthAvailable,
+  requestCombinedReadAccess,
+} from 'medai-health-auth';
+import { syncHealthContextApi, syncHealthKitApi } from './api';
+import { buildHealthContext, type ClinicalReader } from './healthkitContext';
+import {
+  currentIosVersion,
+  readPlanForIos,
+  type HealthTypeSkip,
+} from './healthkitCatalog';
+import { getHealthKitCache, saveHealthKitCache } from './storage';
+
+export interface HealthKitSummary {
+  available: boolean;
+  authorized: boolean;
+  steps: number | null;
+  heartRateLatest: number | null;
+  heartRateAvg: number | null;
+  restingHeartRate: number | null;
+  sleepHours: number | null;
+  recordedDate: string;
+  lastSyncedAt: string | null;
+  note: string;
+  typesRequested?: number;
+  metricsWithData?: number;
+  skipped?: HealthTypeSkip[];
+}
+
+/**
+ * Native HealthKit packages throw while the binary is loading when this JS
+ * bundle runs somewhere the pods are not linked (Android, Expo Go). Load them
+ * only for an iOS call, and keep the rest of the app usable when that fails.
+ */
+function getHealthKitModule(): typeof HealthKitTypes | null {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require('@kingstinct/react-native-healthkit') as typeof HealthKitTypes;
+  } catch {
+    return null;
+  }
+}
+
+function getClinicalReader(): ClinicalReader | null {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const records = require('@react-native-healthkit/health-records') as {
+      supportsHealthRecords?: () => boolean;
+      queryClinicalRecords?: ClinicalReader['queryClinicalRecords'];
+      requestAuthorization?: (toRead: string[]) => Promise<boolean>;
+    };
+    if (!records.queryClinicalRecords || !records.supportsHealthRecords) return null;
+    return {
+      supportsHealthRecords: () => Boolean(records.supportsHealthRecords?.()),
+      queryClinicalRecords: (typeIdentifier, options) =>
+        records.queryClinicalRecords!(typeIdentifier, options),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function todayDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function emptySummary(partial: Partial<HealthKitSummary> & Pick<HealthKitSummary, 'note'>): HealthKitSummary {
+  return {
+    available: partial.available ?? false,
+    authorized: partial.authorized ?? false,
+    steps: null,
+    heartRateLatest: null,
+    heartRateAvg: null,
+    restingHeartRate: null,
+    sleepHours: null,
+    recordedDate: partial.recordedDate ?? todayDateKey(),
+    lastSyncedAt: null,
+    note: partial.note,
+    typesRequested: partial.typesRequested,
+    metricsWithData: partial.metricsWithData,
+    skipped: partial.skipped,
+  };
+}
+
+export async function getCachedHealthKitSummary(): Promise<HealthKitSummary | null> {
+  const raw = await getHealthKitCache();
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as HealthKitSummary;
+  } catch {
+    return null;
+  }
+}
+
+function countSummaries(built: Awaited<ReturnType<typeof buildHealthContext>>): number {
+  const context = built.context;
+  return (
+    (context.metrics?.length ?? 0) +
+    (context.sleep ? 1 : 0) +
+    (context.workouts ? 1 : 0) +
+    (context.cycle?.length ?? 0) +
+    (context.categories?.length ?? 0) +
+    (context.clinical ? Object.keys(context.clinical).length : 0) +
+    (context.medications ? 1 : 0) +
+    (context.ecg ? 1 : 0) +
+    (context.state_of_mind ? 1 : 0) +
+    (context.characteristics ? 1 : 0)
+  );
+}
+
+async function authorize(
+  hk: typeof HealthKitTypes,
+  toRead: readonly string[],
+  skipped: HealthTypeSkip[],
+): Promise<{ granted: boolean; requested: string[]; skipped: HealthTypeSkip[]; error?: string }> {
+  if (isCombinedHealthAuthAvailable()) {
+    const result = await requestCombinedReadAccess([...toRead]);
+    if (result.error !== 'combined_auth_module_unavailable') {
+      return {
+        granted: result.granted,
+        requested: result.requested,
+        skipped: [...skipped, ...result.skipped],
+        error: result.error,
+      };
+    }
+  }
+
+  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
+  const clinical = toRead.filter((id) => id.startsWith('HKClinicalTypeIdentifier'));
+  let available = standard;
+  try {
+    const flags = hk.areObjectTypesAvailable(standard as ObjectTypeIdentifier[]);
+    const dropped: HealthTypeSkip[] = [];
+    available = standard.filter((id) => {
+      if (flags[id]) return true;
+      dropped.push({ id, reason: 'unavailable_on_this_ios' });
+      return false;
+    });
+    skipped = [...skipped, ...dropped];
+  } catch {
+    available = standard;
+  }
+
+  const granted = await hk.requestAuthorization({
+    toRead: available as ObjectTypeIdentifier[],
+  });
+  const records = getClinicalReader();
+  let clinicalRequested: string[] = [];
+  if (granted && clinical.length && records?.supportsHealthRecords()) {
+    try {
+      // A second sheet only happens when the combined native module is missing.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const recordsApi = require('@react-native-healthkit/health-records') as {
+        requestAuthorization: (ids: string[]) => Promise<boolean>;
+      };
+      const clinicalGranted = await recordsApi.requestAuthorization(clinical);
+      if (clinicalGranted) clinicalRequested = clinical;
+      else {
+        skipped = [
+          ...skipped,
+          ...clinical.map((id) => ({ id, reason: 'clinical_authorization_not_granted' })),
+        ];
+      }
+    } catch {
+      skipped = [
+        ...skipped,
+        ...clinical.map((id) => ({ id, reason: 'clinical_authorization_unavailable' })),
+      ];
+    }
+  } else if (clinical.length) {
+    skipped = [
+      ...skipped,
+      ...clinical.map((id) => ({ id, reason: 'health_records_not_supported_on_this_device' })),
+    ];
+  }
+
+  return {
+    granted,
+    requested: granted ? available.concat(clinicalRequested) : [],
+    skipped,
+  };
+}
+
+export async function connectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
+  const recordedDate = todayDateKey();
+  const hk = getHealthKitModule();
+  if (!hk) {
+    return emptySummary({
+      note: 'Apple HealthKit is available on iOS builds with the HealthKit capability enabled.',
+    });
+  }
+
+  try {
+    const available = await hk.isHealthDataAvailableAsync();
+    if (!available) {
+      return emptySummary({
+        note: 'Apple Health data is not available on this device.',
+      });
+    }
+
+    const plan = readPlanForIos(currentIosVersion());
+    const auth = await authorize(hk, plan.toRead, [...plan.skipped]);
+    let requested = auth.requested;
+    const skipped = auth.skipped;
+
+    if (auth.granted && plan.perObjectVision) {
+      try {
+        await hk.requestPerObjectReadAuthorization('HKVisionPrescriptionTypeIdentifier');
+        requested = [...requested, 'HKVisionPrescriptionTypeIdentifier'];
+      } catch {
+        skipped.push({
+          id: 'HKVisionPrescriptionTypeIdentifier',
+          reason: 'per_object_authorization_unavailable',
+        });
+      }
+    }
+    let medicationsReady = false;
+    if (auth.granted && plan.perObjectMedications) {
+      try {
+        medicationsReady = await hk.requestMedicationsAuthorization();
+        if (medicationsReady) {
+          requested = [
+            ...requested,
+            'HKUserAnnotatedMedicationTypeIdentifier',
+            'HKMedicationDoseEventType',
+          ];
+        } else {
+          skipped.push({
+            id: 'HKUserAnnotatedMedicationTypeIdentifier',
+            reason: 'medications_authorization_unavailable',
+          });
+        }
+      } catch {
+        skipped.push({
+          id: 'HKUserAnnotatedMedicationTypeIdentifier',
+          reason: 'medications_api_unavailable_until_ios_26',
+        });
+      }
+    }
+
+    if (!auth.granted) {
+      return emptySummary({
+        available: true,
+        authorized: false,
+        recordedDate,
+        typesRequested: requested.length,
+        skipped,
+        note:
+          auth.error && auth.error !== 'combined_auth_module_unavailable'
+            ? `Apple Health access was not granted. ${auth.error}`
+            : 'Apple Health access was not granted. You can allow it in the Health app under Sharing.',
+      });
+    }
+
+    const built = await buildHealthContext(hk, requested, getClinicalReader(), medicationsReady);
+    const metricsWithData = countSummaries(built);
+    const summary: HealthKitSummary = {
+      available: true,
+      authorized: true,
+      steps: built.todaySteps,
+      heartRateLatest: built.heartRateLatest,
+      heartRateAvg: built.heartRateAvg,
+      restingHeartRate: built.restingHeartRate,
+      sleepHours: built.sleepHours,
+      recordedDate,
+      lastSyncedAt: new Date().toISOString(),
+      typesRequested: requested.length,
+      metricsWithData,
+      skipped,
+      note:
+        metricsWithData > 0
+          ? `Synced ${requested.length} Apple Health types. ${metricsWithData} summaries are ready for MedAI answers. Read-only.`
+          : `Connected to Apple Health (${requested.length} types). No recent readings were available to summarize yet.`,
+    };
+
+    await saveHealthKitCache(JSON.stringify({ ...summary, skipped: undefined }));
+
+    if (syncToBackend) {
+      const tasks: Array<Promise<unknown>> = [
+        syncHealthContextApi({
+          ...built.context,
+          types_requested: requested.length,
+        }),
+      ];
+      if (
+        built.todaySteps != null ||
+        built.heartRateAvg != null ||
+        built.restingHeartRate != null ||
+        built.sleepHours != null
+      ) {
+        tasks.push(
+          syncHealthKitApi({
+            recorded_date: recordedDate,
+            steps: built.todaySteps,
+            heart_rate_avg: built.heartRateAvg,
+            heart_rate_resting: built.restingHeartRate,
+            sleep_hours: built.sleepHours,
+          }),
+        );
+      }
+      const results = await Promise.allSettled(tasks);
+      if (results.some((result) => result.status === 'rejected')) {
+        summary.note = `${summary.note} Saved on this iPhone; MedAI will use it after the next successful sync.`;
+      }
+    }
+
+    return summary;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unable to read Apple Health data right now.';
+    return emptySummary({
+      available: true,
+      authorized: false,
+      recordedDate,
+      note: message.slice(0, 180),
+    });
+  }
+}

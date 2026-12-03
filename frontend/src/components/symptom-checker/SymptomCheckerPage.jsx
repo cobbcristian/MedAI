@@ -31,11 +31,14 @@ import {
   Schedule,
   TrendingUp
 } from '@mui/icons-material';
+import aiService from '../../services/aiService';
+import { getApiErrorMessage } from '../../services/api';
 
 const SymptomCheckerPage = () => {
   const [symptoms, setSymptoms] = useState('');
   const [selectedSymptoms, setSelectedSymptoms] = useState([]);
   const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisError, setAnalysisError] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   const commonSymptoms = [
@@ -54,176 +57,37 @@ const SymptomCheckerPage = () => {
     );
   };
 
-  const analyzeSymptoms = () => {
+  const analyzeSymptoms = async () => {
     if (!symptoms.trim() && selectedSymptoms.length === 0) {
       return;
     }
 
     setIsAnalyzing(true);
+    setAnalysisError(null);
+    const allSymptoms = [
+      ...selectedSymptoms,
+      ...symptoms.split(',').map((s) => s.trim()).filter(Boolean),
+    ];
+    const symptomText = allSymptoms.join(', ');
 
-    // Simulate AI analysis
-    setTimeout(() => {
-      const allSymptoms = [...selectedSymptoms, ...symptoms.split(',').map(s => s.trim()).filter(s => s)];
-      
-      // AI analysis logic based on symptoms
-      const analysis = performAIAnalysis(allSymptoms);
-      setAnalysisResult(analysis);
+    try {
+      const analysis = await aiService.comprehensiveDiagnosis({
+        symptoms: symptomText,
+        freeText: symptoms.trim(),
+      });
+      setAnalysisResult({
+        ...analysis,
+        suggestedActions:
+          analysis.suggestedActions?.length > 0
+            ? analysis.suggestedActions
+            : ['Follow the plan from your treating clinician'],
+      });
+    } catch (e) {
+      setAnalysisResult(null);
+      setAnalysisError(getApiErrorMessage(e));
+    } finally {
       setIsAnalyzing(false);
-    }, 2000);
-  };
-
-  const performAIAnalysis = (symptoms) => {
-    const symptomSet = new Set(symptoms.map(s => s.toLowerCase()));
-    
-    // Respiratory conditions
-    if (symptomSet.has('cough') && symptomSet.has('fever') && symptomSet.has('sore throat')) {
-      return {
-        urgency: 'MEDIUM',
-        confidence: 85,
-        diagnosis: 'Upper Respiratory Infection (URI)',
-        summary: 'Based on your symptoms, you likely have a viral upper respiratory infection. This is common and usually resolves on its own.',
-        recommendations: [
-          'Rest and stay hydrated',
-          'Use over-the-counter pain relievers for fever',
-          'Gargle with warm salt water for sore throat',
-          'Monitor symptoms for worsening'
-        ],
-        suggestedActions: [
-          'Schedule a follow-up if symptoms persist beyond 10 days',
-          'Seek immediate care if breathing becomes difficult',
-          'Consider COVID-19 testing if exposed'
-        ],
-        severity: 'moderate'
-      };
     }
-
-    // Migraine
-    if (symptomSet.has('headache') && (symptomSet.has('nausea') || symptomSet.has('dizziness'))) {
-      return {
-        urgency: 'LOW',
-        confidence: 78,
-        diagnosis: 'Migraine Headache',
-        summary: 'Your symptoms suggest a migraine headache. Migraines are neurological conditions that can be triggered by various factors.',
-        recommendations: [
-          'Rest in a quiet, dark room',
-          'Stay hydrated',
-          'Avoid bright lights and loud noises',
-          'Consider over-the-counter pain relievers'
-        ],
-        suggestedActions: [
-          'Keep a headache diary to identify triggers',
-          'Consult a neurologist if migraines are frequent',
-          'Consider preventive medications if needed'
-        ],
-        severity: 'mild'
-      };
-    }
-
-    // Anxiety/Stress
-    if (symptomSet.has('anxiety') || symptomSet.has('insomnia') || symptomSet.has('depression')) {
-      return {
-        urgency: 'LOW',
-        confidence: 82,
-        diagnosis: 'Anxiety or Stress-Related Symptoms',
-        summary: 'Your symptoms may be related to anxiety, stress, or mood disorders. These are common and treatable conditions.',
-        recommendations: [
-          'Practice stress-reduction techniques',
-          'Maintain regular sleep schedule',
-          'Consider counseling or therapy',
-          'Exercise regularly'
-        ],
-        suggestedActions: [
-          'Schedule an appointment with a mental health professional',
-          'Consider mindfulness or meditation practices',
-          'Discuss medication options with your doctor'
-        ],
-        severity: 'mild'
-      };
-    }
-
-    // Chest pain - urgent
-    if (symptomSet.has('chest pain') || symptomSet.has('shortness of breath')) {
-      return {
-        urgency: 'HIGH',
-        confidence: 90,
-        diagnosis: 'Cardiac Symptoms - Requires Immediate Evaluation',
-        summary: 'Chest pain and shortness of breath are serious symptoms that require immediate medical attention.',
-        recommendations: [
-          'Call emergency services immediately',
-          'Do not drive yourself to the hospital',
-          'Stay calm and rest while waiting for help'
-        ],
-        suggestedActions: [
-          'Emergency room evaluation required',
-          'Cardiac workup may be necessary',
-          'Follow up with cardiologist'
-        ],
-        severity: 'critical'
-      };
-    }
-
-    // Gastrointestinal
-    if (symptomSet.has('abdominal pain') && symptomSet.has('nausea')) {
-      return {
-        urgency: 'MEDIUM',
-        confidence: 75,
-        diagnosis: 'Gastroenteritis or Food Poisoning',
-        summary: 'Your symptoms suggest a gastrointestinal issue, possibly viral gastroenteritis or food poisoning.',
-        recommendations: [
-          'Stay hydrated with clear fluids',
-          'Rest and avoid solid foods initially',
-          'Gradually reintroduce bland foods',
-          'Monitor for signs of dehydration'
-        ],
-        suggestedActions: [
-          'Seek care if symptoms persist beyond 48 hours',
-          'Contact doctor if severe abdominal pain develops',
-          'Consider anti-nausea medications'
-        ],
-        severity: 'moderate'
-      };
-    }
-
-    // General viral illness
-    if (symptomSet.has('fever') && symptomSet.has('fatigue')) {
-      return {
-        urgency: 'LOW',
-        confidence: 70,
-        diagnosis: 'Viral Illness',
-        summary: 'Your symptoms suggest a common viral illness. Most viral infections resolve on their own with supportive care.',
-        recommendations: [
-          'Rest and stay hydrated',
-          'Use fever-reducing medications as needed',
-          'Monitor temperature',
-          'Isolate if COVID-19 is suspected'
-        ],
-        suggestedActions: [
-          'Seek care if fever persists beyond 3 days',
-          'Consider COVID-19 testing',
-          'Contact doctor if symptoms worsen'
-        ],
-        severity: 'mild'
-      };
-    }
-
-    // Default analysis
-    return {
-      urgency: 'LOW',
-      confidence: 65,
-      diagnosis: 'General Symptoms - Further Evaluation Recommended',
-      summary: 'Your symptoms require further evaluation by a healthcare provider for accurate diagnosis.',
-      recommendations: [
-        'Schedule an appointment with your primary care physician',
-        'Keep a symptom diary',
-        'Monitor for new or worsening symptoms'
-      ],
-      suggestedActions: [
-        'Primary care consultation recommended',
-        'Consider specialist referral based on symptoms',
-        'Follow up if symptoms persist'
-      ],
-      severity: 'mild'
-    };
   };
 
   const getUrgencyColor = (urgency) => {
@@ -320,6 +184,12 @@ const SymptomCheckerPage = () => {
               <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
                 AI Analysis Results
               </Typography>
+
+              {analysisError && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {analysisError}
+                </Alert>
+              )}
 
               {analysisResult ? (
                 <Box>

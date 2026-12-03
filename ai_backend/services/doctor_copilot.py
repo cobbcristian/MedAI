@@ -58,6 +58,21 @@ class DoctorCopilotService:
         }
         
         logger.info("DoctorCopilotService initialized")
+
+    async def _run_prompt(
+        self,
+        prompt: str,
+        *,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None
+    ) -> str:
+        response = await self.client.chat.completions.create(
+            model="gpt-4",
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=max_tokens or self.max_tokens,
+            temperature=self.temperature if temperature is None else temperature,
+        )
+        return (response.choices[0].message.content or "").strip()
     
     async def generate_soap_note(
         self,
@@ -515,6 +530,173 @@ class DoctorCopilotService:
         except Exception as e:
             logger.error(f"Error suggesting CPT codes: {e}")
             raise
+
+    async def summarize_long_chart(
+        self,
+        context: NoteContext,
+        chart_text: str,
+        focus_area: str = "clinical_risks"
+    ) -> CopilotSuggestion:
+        """
+        Summarize long historical chart content into a concise, clinician-ready brief.
+        """
+        try:
+            prompt = f"""
+            You are a medical copilot helping reduce chart review burden.
+            Summarize this historical chart for a busy clinician in a single visit prep brief.
+
+            Focus area: {focus_area}
+
+            Patient context:
+            - Chief complaint: {context.chief_complaint}
+            - Active symptoms: {', '.join(context.symptoms)}
+            - Current meds: {', '.join(context.current_medications)}
+            - Allergies: {', '.join(context.allergies)}
+            - Medical history: {context.medical_history}
+
+            Historical chart text:
+            {chart_text}
+
+            Output sections:
+            1) One-line patient snapshot
+            2) High-priority risks (max 5)
+            3) Recent changes / trend signals
+            4) Open care gaps and overdue follow-ups
+            5) Suggested questions for today's visit
+            Keep language concise and actionable.
+            """
+            content = await self._run_prompt(prompt, max_tokens=1200, temperature=0.2)
+            return CopilotSuggestion(
+                suggestion_type="chart_summary",
+                content=content,
+                confidence=0.88,
+                reasoning="Condenses longitudinal chart details into point-of-care highlights.",
+                alternatives=[],
+                references=[self.medical_references["clinical_guidelines"]],
+            )
+        except Exception as e:
+            logger.error(f"Error summarizing long chart: {e}")
+            raise
+
+    async def generate_follow_up_tasks(
+        self,
+        context: NoteContext,
+        diagnosis: str,
+        treatment_plan: str = ""
+    ) -> CopilotSuggestion:
+        """
+        Generate operational follow-up tasks for staff, clinician, and patient.
+        """
+        try:
+            prompt = f"""
+            You are a care operations copilot. Build a concrete follow-up task plan.
+
+            Diagnosis: {diagnosis}
+            Treatment plan: {treatment_plan}
+            Chief complaint: {context.chief_complaint}
+            Symptoms: {', '.join(context.symptoms)}
+            Current medications: {', '.join(context.current_medications)}
+            Medical history: {context.medical_history}
+
+            Return:
+            - Task list grouped by Owner (Clinician, Nurse/MA, Front Desk, Patient)
+            - Deadline for each task (24h, 72h, 1 week, etc.)
+            - Trigger conditions (when to escalate urgently)
+            - Scheduling and reminder plan
+            - One-paragraph patient communication summary
+            """
+            content = await self._run_prompt(prompt, max_tokens=1200, temperature=0.25)
+            return CopilotSuggestion(
+                suggestion_type="follow_up_tasks",
+                content=content,
+                confidence=0.86,
+                reasoning="Transforms clinical plan into role-based execution tasks.",
+                alternatives=[],
+                references=[self.medical_references["clinical_guidelines"]],
+            )
+        except Exception as e:
+            logger.error(f"Error generating follow-up tasks: {e}")
+            raise
+
+    async def review_medications_for_safety(
+        self,
+        context: NoteContext,
+        candidate_medications: List[str]
+    ) -> CopilotSuggestion:
+        """
+        Review medication list for interaction/allergy risk and monitoring guidance.
+        """
+        try:
+            prompt = f"""
+            You are a medical safety copilot. Review medication safety and adherence risks.
+
+            Current medications: {', '.join(context.current_medications)}
+            Candidate medications: {', '.join(candidate_medications)}
+            Allergies: {', '.join(context.allergies)}
+            Medical history: {context.medical_history}
+            Lab results: {json.dumps(context.lab_results)}
+
+            Provide:
+            1) Potential interaction flags
+            2) Allergy / contraindication concerns
+            3) Monitoring checklist (labs/vitals/symptoms)
+            4) Patient counseling points
+            5) Safer alternatives to consider
+            Include uncertainty notes where evidence is limited.
+            """
+            content = await self._run_prompt(prompt, max_tokens=1200, temperature=0.2)
+            return CopilotSuggestion(
+                suggestion_type="medication_safety_review",
+                content=content,
+                confidence=0.82,
+                reasoning="Highlights interaction and contraindication risk for clinician review.",
+                alternatives=[],
+                references=[self.medical_references["clinical_guidelines"]],
+            )
+        except Exception as e:
+            logger.error(f"Error reviewing medications for safety: {e}")
+            raise
+
+    async def generate_ambient_note_draft(
+        self,
+        context: NoteContext,
+        visit_transcript: str
+    ) -> CopilotSuggestion:
+        """
+        Draft documentation from visit transcript to reduce manual charting time.
+        """
+        try:
+            prompt = f"""
+            You are an ambient medical documentation copilot.
+            Convert this visit transcript into a clinician-editable encounter draft.
+
+            Patient context:
+            - Chief complaint: {context.chief_complaint}
+            - Symptoms: {', '.join(context.symptoms)}
+            - Medical history: {context.medical_history}
+
+            Transcript:
+            {visit_transcript}
+
+            Output:
+            - Structured SOAP draft
+            - Orders / referrals mentioned
+            - Follow-up instructions
+            - Missing data checklist (what clinician must verify)
+            Keep wording compliant and non-final; clinician sign-off required.
+            """
+            content = await self._run_prompt(prompt, max_tokens=1400, temperature=0.2)
+            return CopilotSuggestion(
+                suggestion_type="ambient_note_draft",
+                content=content,
+                confidence=0.84,
+                reasoning="Builds a first-pass chart draft from transcript to cut documentation time.",
+                alternatives=[],
+                references=[self.medical_references["soap"]],
+            )
+        except Exception as e:
+            logger.error(f"Error generating ambient note draft: {e}")
+            raise
     
     def _prepare_soap_context(self, context: NoteContext, doctor_notes: str = None) -> str:
         """Prepare context string for SOAP note generation"""
@@ -783,7 +965,11 @@ class DoctorCopilotService:
                 "explain_diagnosis_to_patient",
                 "suggest_follow_up_plan",
                 "summarize_visit",
-                "suggest_cpt_codes"
+                "suggest_cpt_codes",
+                "summarize_long_chart",
+                "generate_follow_up_tasks",
+                "review_medications_for_safety",
+                "generate_ambient_note_draft",
             ],
             "last_updated": datetime.now().isoformat()
         } 

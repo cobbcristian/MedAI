@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Container,
   Typography,
@@ -49,10 +50,15 @@ import {
   Receipt,
   Engineering,
   Settings,
-  Security
+  Security,
+  Campaign,
+  LocalPharmacy,
+  Science,
+  Storefront,
 } from '@mui/icons-material';
 
 const ProviderDashboard = () => {
+  const navigate = useNavigate();
   const [selectedRole, setSelectedRole] = useState('doctor');
   const [activeTab, setActiveTab] = useState(0);
 
@@ -193,6 +199,77 @@ const ProviderDashboard = () => {
         </Typography>
       </Box>
 
+      <Paper
+        elevation={0}
+        sx={{
+          p: 2.5,
+          mb: 3,
+          background: 'linear-gradient(135deg, rgba(25, 118, 210, 0.08) 0%, #ffffff 55%)',
+          border: '1px solid',
+          borderColor: 'primary.light',
+          borderRadius: 2,
+        }}
+      >
+        <Typography variant="subtitle1" fontWeight={700} color="primary.dark" gutterBottom>
+          Revenue & pilot demos
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: 720 }}>
+          Show clinics documentation-assist value: draft SOAP notes and visit summaries they approve. Log before/after
+          numbers here for proposals and case studies.
+        </Typography>
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
+          <Button
+            variant="contained"
+            size="medium"
+            startIcon={<Assignment />}
+            onClick={() => navigate('/doctor-copilot')}
+          >
+            Open Doctor Copilot
+          </Button>
+          <Button
+            variant="outlined"
+            size="medium"
+            startIcon={<Timeline />}
+            onClick={() => navigate('/pilot-metrics')}
+          >
+            Pilot metrics & case study log
+          </Button>
+          <Button
+            variant="outlined"
+            size="medium"
+            color="secondary"
+            startIcon={<Campaign />}
+            onClick={() => navigate('/growth')}
+          >
+            Growth hub (CRM + email)
+          </Button>
+          <Button
+            variant="outlined"
+            size="medium"
+            startIcon={<LocalPharmacy />}
+            onClick={() => navigate('/solutions/pharmacy-telehealth')}
+          >
+            Rx telehealth playbook
+          </Button>
+          <Button
+            variant="outlined"
+            size="medium"
+            startIcon={<Science />}
+            onClick={() => navigate('/solutions/advanced-screening')}
+          >
+            Screening &amp; deep labs playbook
+          </Button>
+          <Button
+            variant="outlined"
+            size="medium"
+            startIcon={<Storefront />}
+            onClick={() => navigate('/solutions/consumer-brand')}
+          >
+            Consumer brand roadmap
+          </Button>
+        </Box>
+      </Paper>
+
       {/* Role Selection */}
       <Card sx={{ mb: 4, boxShadow: 2 }}>
         <CardContent>
@@ -267,14 +344,24 @@ const ProviderDashboard = () => {
         ))}
       </Grid>
 
-      {/* Recent Activity */}
-      <Grid container spacing={3}>
-        <Grid item xs={12} md={6}>
-          <Card sx={{ boxShadow: 2 }}>
-            <CardContent>
-              <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
-                Recent Activity
-              </Typography>
+      {/* Tabs for different sections */}
+      <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 3 }}>
+        <Tabs value={activeTab} onChange={(e, newValue) => setActiveTab(newValue)}>
+          <Tab label="Overview" />
+          <Tab label="AI Assistant" />
+          <Tab label="Activity" />
+        </Tabs>
+      </Box>
+
+      {/* Overview Tab */}
+      {activeTab === 0 && (
+        <Grid container spacing={3}>
+          <Grid item xs={12} md={6}>
+            <Card sx={{ boxShadow: 2 }}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
+                  Recent Activity
+                </Typography>
               <List>
                 <ListItem>
                   <ListItemIcon>
@@ -358,8 +445,207 @@ const ProviderDashboard = () => {
               </List>
             </CardContent>
           </Card>
+          </Grid>
         </Grid>
-      </Grid>
+      )}
+
+      {/* AI Assistant Tab */}
+      {activeTab === 1 && (
+        <Grid container spacing={3}>
+          <Grid item xs={12} md={8}>
+            <Card sx={{ height: '600px', display: 'flex', flexDirection: 'column', boxShadow: 2 }}>
+              <CardContent sx={{ flexGrow: 1, display: 'flex', flexDirection: 'column' }}>
+                <Typography variant="h5" gutterBottom>Medical AI Assistant</Typography>
+                <Typography variant="body2" color="text.secondary" paragraph>
+                  Get AI-powered insights for diagnosis, treatment recommendations, and medical research.
+                </Typography>
+                
+                {/* Chat Messages Area */}
+                <Box 
+                  sx={{ 
+                    flexGrow: 1, 
+                    border: 1, 
+                    borderColor: 'divider', 
+                    borderRadius: 1, 
+                    p: 2, 
+                    mb: 2,
+                    maxHeight: '350px',
+                    overflowY: 'auto',
+                    backgroundColor: 'grey.50'
+                  }}
+                >
+                  <Box sx={{ textAlign: 'center', color: 'text.secondary', mt: 4 }}>
+                    <LocalHospital sx={{ fontSize: 48, mb: 2, color: 'primary.main' }} />
+                    <Typography variant="body2">
+                      Ask your AI medical assistant for clinical insights
+                    </Typography>
+                  </Box>
+                </Box>
+
+                {/* Chat Input */}
+                <Box sx={{ display: 'flex', gap: 1 }}>
+                  <Box sx={{ flexGrow: 1, position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="Ask about symptoms, diagnoses, treatments..."
+                      style={{
+                        width: '100%',
+                        padding: '12px',
+                        border: '1px solid #ddd',
+                        borderRadius: '4px',
+                        fontSize: '14px'
+                      }}
+                    />
+                  </Box>
+                  <Button
+                    variant="contained"
+                    sx={{ minWidth: 'auto', px: 2 }}
+                  >
+                    <Chat />
+                  </Button>
+                </Box>
+              </CardContent>
+            </Card>
+          </Grid>
+
+          {/* Medical Resources */}
+          <Grid item xs={12} md={4}>
+            <Card sx={{ boxShadow: 2 }}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom>Quick Medical References</Typography>
+                <List dense>
+                  <ListItem>
+                    <ListItemText 
+                      primary="Drug Interactions" 
+                      secondary="Check medication compatibility"
+                    />
+                  </ListItem>
+                  <ListItem>
+                    <ListItemText 
+                      primary="ICD-10 Codes" 
+                      secondary="Medical diagnosis codes"
+                    />
+                  </ListItem>
+                  <ListItem>
+                    <ListItemText 
+                      primary="Lab Values" 
+                      secondary="Normal ranges and interpretations"
+                    />
+                  </ListItem>
+                </List>
+              </CardContent>
+            </Card>
+
+            <Card sx={{ mt: 2, boxShadow: 2 }}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom>AI Capabilities</Typography>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                  <Chip label="Differential Diagnosis" size="small" color="primary" />
+                  <Chip label="Treatment Plans" size="small" color="secondary" />
+                  <Chip label="Medical Research" size="small" color="success" />
+                  <Chip label="Drug Information" size="small" color="info" />
+                </Box>
+              </CardContent>
+            </Card>
+          </Grid>
+        </Grid>
+      )}
+
+      {/* Activity Tab */}
+      {activeTab === 2 && (
+        <Grid container spacing={3}>
+          <Grid item xs={12} md={6}>
+            <Card sx={{ boxShadow: 2 }}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
+                  Recent Activity
+                </Typography>
+                <List>
+                  <ListItem>
+                    <ListItemIcon>
+                      <Avatar sx={{ bgcolor: 'primary.main' }}>
+                        <Assignment />
+                      </Avatar>
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="New patient assigned"
+                      secondary="Patient John Doe assigned to your care"
+                    />
+                    <Chip label="2 min ago" size="small" />
+                  </ListItem>
+                  <Divider />
+                  <ListItem>
+                    <ListItemIcon>
+                      <Avatar sx={{ bgcolor: 'secondary.main' }}>
+                        <CalendarToday />
+                      </Avatar>
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Appointment scheduled"
+                      secondary="Follow-up appointment with Sarah Johnson"
+                    />
+                    <Chip label="15 min ago" size="small" />
+                  </ListItem>
+                  <Divider />
+                  <ListItem>
+                    <ListItemIcon>
+                      <Avatar sx={{ bgcolor: 'success.main' }}>
+                        <CheckCircle />
+                      </Avatar>
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Task completed"
+                      secondary="Patient vitals recorded successfully"
+                    />
+                    <Chip label="1 hour ago" size="small" />
+                  </ListItem>
+                </List>
+              </CardContent>
+            </Card>
+          </Grid>
+
+          <Grid item xs={12} md={6}>
+            <Card sx={{ boxShadow: 2 }}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom sx={{ fontWeight: 'bold' }}>
+                  System Status
+                </Typography>
+                <List>
+                  <ListItem>
+                    <ListItemIcon>
+                      <CheckCircle color="success" />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="System Online"
+                      secondary="All systems operational"
+                    />
+                  </ListItem>
+                  <Divider />
+                  <ListItem>
+                    <ListItemIcon>
+                      <Warning color="warning" />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Maintenance Required"
+                      secondary="Equipment #3 needs attention"
+                    />
+                  </ListItem>
+                  <Divider />
+                  <ListItem>
+                    <ListItemIcon>
+                      <Info color="info" />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary="Updates Available"
+                      secondary="System update ready for deployment"
+                    />
+                  </ListItem>
+                </List>
+              </CardContent>
+            </Card>
+          </Grid>
+        </Grid>
+      )}
     </Container>
   );
 };

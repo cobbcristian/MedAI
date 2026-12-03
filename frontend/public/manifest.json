@@ -1,6 +1,6 @@
 {
   "short_name": "MedAI",
-  "name": "MedAI Healthcare Platform",
+  "name": "MedAI — Personal Health Platform",
   "icons": [
     {
       "src": "favicon.ico",
@@ -20,7 +20,7 @@
   ],
   "start_url": ".",
   "display": "standalone",
-  "theme_color": "#1976d2",
-  "background_color": "#ffffff",
-  "description": "AI-Powered Healthcare Platform with Advanced Medical Records, Symptom Analysis, and Telemedicine Features"
+  "theme_color": "#0F3D38",
+  "background_color": "#F4F7F6",
+  "description": "Know more. Live better. Stay ahead. Bloodwork, imaging, personalized treatments, and AI health insights."
 } 

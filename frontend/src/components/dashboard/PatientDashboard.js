@@ -33,7 +33,6 @@ import {
   HealthAndSafety,
   Description,
 } from '@mui/icons-material';
-import { useAuth } from '../../context/AuthContext';
 
 function GlobalSymptomMapPlaceholder() {
   return (
@@ -49,34 +48,25 @@ function GlobalSymptomMapPlaceholder() {
 }
 
 const PatientDashboard = () => {
-  const { user } = useAuth();
   const [upcomingAppointments, setUpcomingAppointments] = useState([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState({ name: 'Patient', email: '' });
 
-  // Mock data for demo mode
   useEffect(() => {
-    const mockAppointments = [
-      {
-        id: 1,
-        doctorName: 'Dr. Sarah Johnson',
-        specialty: 'Cardiology',
-        date: '2024-01-15',
-        time: '10:00 AM',
-        status: 'CONFIRMED',
-        type: 'IN_PERSON'
-      },
-      {
-        id: 2,
-        doctorName: 'Dr. Michael Chen',
-        specialty: 'Dermatology',
-        date: '2024-01-18',
-        time: '2:30 PM',
-        status: 'PENDING',
-        type: 'VIDEO_CALL'
+    const load = async () => {
+      try {
+        const api = (await import('../../services/api')).default;
+        const { data: userData } = await api.get('/api/auth/me');
+        setUser(userData?.user ? { name: userData.user.name, email: userData.user.email } : { name: 'Patient', email: '' });
+        const { data: apptData } = await api.get('/api/appointments/upcoming').catch(() => ({ data: [] }));
+        setUpcomingAppointments(Array.isArray(apptData) ? apptData : (apptData?.appointments || []));
+      } catch {
+        setUpcomingAppointments([]);
+      } finally {
+        setLoading(false);
       }
-    ];
-    setUpcomingAppointments(mockAppointments);
-    setLoading(false);
+    };
+    load();
   }, []);
 
   const getStatusColor = (status) => {
