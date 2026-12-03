@@ -17,6 +17,7 @@ from dotenv import load_dotenv
 from contextlib import asynccontextmanager
 
 from copilot_router import router as copilot_router
+from catalog_router import router as catalog_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 
 load_dotenv()
@@ -197,6 +198,7 @@ app.add_middleware(
 )
 
 app.include_router(copilot_router)
+app.include_router(catalog_router)
 
 # Security headers
 @app.middleware("http")
@@ -1695,7 +1697,14 @@ async def query_medical_knowledge(
         raise HTTPException(status_code=400, detail="Question is required.")
 
     svc = _get_medical_knowledge_service()
-    brief = _store_health_context(str(current_user.get("id") or ""), payload.health_context)
+    uid = str(current_user.get("id") or "")
+    brief = _store_health_context(uid, payload.health_context)
+    from consumer_store import list_lab_results
+    from services.health_context import render_entered_labs
+
+    lab_text = render_entered_labs(list_lab_results(uid, limit=6))
+    if lab_text:
+        brief = f"{brief}\n\n{lab_text}" if brief else lab_text
     response = svc.answer_with_citations(payload.question, top_k=payload.top_k, health_brief=brief)
     return {
         "success": True,

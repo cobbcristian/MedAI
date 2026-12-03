@@ -337,6 +337,26 @@ def _fmt(value: Any) -> str:
     return str(value)
 
 
+def render_entered_labs(results: List[Dict[str, Any]]) -> str:
+    """Short lines from labs the member entered. No raw documents."""
+    lines: List[str] = []
+    for panel in results[:6]:
+        bits = []
+        for marker in (panel.get("biomarkers") or [])[:8]:
+            if not isinstance(marker, dict):
+                continue
+            name = _text(marker.get("name"), 80)
+            value = _text(str(marker.get("value")), 40) if marker.get("value") is not None else None
+            unit = _text(marker.get("unit"), 20) or ""
+            if name and value:
+                bits.append(f"{name} {value} {unit}".strip())
+        panel_name = _text(panel.get("panel_name"), 80) or "Lab panel"
+        if bits:
+            lines.append(f"Entered lab {panel_name}: " + "; ".join(bits))
+    text = "\n".join(lines)
+    return text[:1500]
+
+
 def render_health_brief(context: Dict[str, Any]) -> str:
     lines: List[str] = []
     characteristics = context.get("characteristics") or {}

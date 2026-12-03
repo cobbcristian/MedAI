@@ -623,14 +623,24 @@ def get_health_context(user_id: str) -> Optional[str]:
 
 
 def delete_all_consumer_data(user_id: str) -> Dict[str, int]:
-    """Delete all consumer records (push tokens, preferences, HealthKit metrics, labs, health context) for user_id."""
+    """Delete all consumer records (push tokens, preferences, HealthKit metrics, labs, health context, orders) for user_id."""
     _init()
+    from catalog_store import ensure_catalog
+
+    ensure_catalog()
     conn = _get_conn()
     counts: Dict[str, int] = {}
     try:
         pg = _use_pg()
         cur = conn.cursor()
-        for table in ("push_tokens", "notification_preferences", "healthkit_metrics", "lab_results", "health_context"):
+        item_sql = (
+            "DELETE FROM catalog_order_items WHERE order_id IN (SELECT id FROM catalog_orders WHERE user_id = %s)"
+            if pg
+            else "DELETE FROM catalog_order_items WHERE order_id IN (SELECT id FROM catalog_orders WHERE user_id = ?)"
+        )
+        cur.execute(item_sql, (user_id,))
+        counts["catalog_order_items"] = cur.rowcount or 0
+        for table in ("push_tokens", "notification_preferences", "healthkit_metrics", "lab_results", "health_context", "catalog_orders"):
             q = f"DELETE FROM {table} WHERE user_id = %s" if pg else f"DELETE FROM {table} WHERE user_id = ?"
             cur.execute(q, (user_id,))
             counts[table] = cur.rowcount or 0
