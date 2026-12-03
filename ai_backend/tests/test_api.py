@@ -130,11 +130,26 @@ def test_payments_memberships_and_subscription_demo():
     r = client.get("/payments/memberships")
     assert r.status_code == 200
     assert r.json().get("success") is True
-    sub = client.post("/payments/create-subscription", json={"plan_id": "plus"})
+    headers = _auth_headers()
+    refused = client.post("/payments/create-subscription", json={"plan_id": "plus", "amount": 1})
+    assert refused.status_code == 401
+    sub = client.post(
+        "/payments/create-subscription",
+        json={"plan_id": "plus", "amount": 1},
+        headers=headers,
+    )
     assert sub.status_code == 200
     body = sub.json()
     assert body.get("success") is True
     assert body.get("plan_id") == "plus"
+    assert body.get("amount") == 39900
+    intent = client.post(
+        "/payments/create-payment-intent",
+        json={"item_id": "consult_basic", "amount": 1},
+        headers=headers,
+    )
+    assert intent.status_code == 200
+    assert intent.json()["amount"] == 4900
 
 
 def test_video_room():
@@ -411,4 +426,198 @@ def test_push_notifications_healthkit_labs_and_account_deletion(tmp_path, monkey
     # Token and login must now fail
     assert client.get("/api/auth/me", headers=headers).status_code == 401
     assert client.post("/api/auth/login", json={"email": email, "password": "strongpassword123"}).status_code == 401
+
+
+def test_health_context_answers_without_logging_phi(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import uuid
+
+    db_file = str(tmp_path / "health_context.db")
+    audit_file = tmp_path / "audit.jsonl"
+    monkeypatch.setenv("AUTH_DB_PATH", db_file)
+    monkeypatch.setenv("CONSUMER_DB_PATH", db_file)
+    monkeypatch.setenv("AUDIT_LOG_PATH", str(audit_file))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    import main_simple
+
+    main_simple._medical_knowledge_service = None
+
+    email = f"health-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Health Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg.json()['accessToken']}"}
+    payload = {
+        "generated_at": "2026-12-03T00:00:00Z",
+        "types_requested": 12,
+        "characteristics": {"age_years": 36, "date_of_birth": "1990-01-01"},
+        "metrics": [
+            {
+                "id": "HKQuantityTypeIdentifierStepCount",
+                "unit": "count",
+                "latest": 9000,
+                "avg_7d": 8000,
+                "avg_30d": 7500,
+                "trend": "up",
+                "latitude": 25.1,
+                "longitude": -80.2,
+                "voltages": [0.1, 0.2],
+            }
+        ],
+    }
+    saved = client.post("/api/wearables/health-context", json=payload, headers=headers)
+    assert saved.status_code == 200
+    assert saved.json() == {"success": True, "stored": True}
+
+    fetched = client.get("/api/wearables/health-context", headers=headers)
+    assert fetched.status_code == 200
+    body = json.dumps(fetched.json())
+    assert "1990-01-01" not in body
+    assert "25.1" not in body
+    assert fetched.json()["context"]["characteristics"]["age_years"] == 36
+    assert fetched.json()["context"]["metrics"][0]["avg_7d"] == 8000
+
+    answer = client.post(
+        "/api/knowledge/query",
+        json={"question": "How many steps have I been averaging?", "top_k": 3},
+        headers=headers,
+    )
+    assert answer.status_code == 200, answer.text
+    text = answer.json()["answer"]
+    assert "8000" in text
+    assert "36" in text
+    assert "1990-01-01" not in text
+    assert "health_context" not in answer.json()
+
+    audit = audit_file.read_text(encoding="utf-8") if audit_file.exists() else ""
+    assert "8000" not in audit
+    assert "1990-01-01" not in audit
+
+    many_metrics = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "mg",
+            "latest": index + 1,
+            "avg_7d": index + 1,
+            "avg_30d": index + 1,
+            "trend": "flat",
+        }
+        for index in range(29)
+    ]
+    many_metrics.append(
+        {
+            "id": "HKQuantityTypeIdentifierHeartRate",
+            "unit": "count/min",
+            "latest": 72,
+            "avg_7d": 70,
+            "avg_30d": 68,
+            "trend": "flat",
+        }
+    )
+    wide = client.post(
+        "/api/wearables/health-context",
+        json={"generated_at": "2026-12-03T00:00:00Z", "types_requested": 30, "metrics": many_metrics},
+        headers=headers,
+    )
+    assert wide.status_code == 200, wide.text
+    stored_metrics = client.get("/api/wearables/health-context", headers=headers).json()["context"]["metrics"]
+    heart = next(item for item in stored_metrics if item["id"] == "HKQuantityTypeIdentifierHeartRate")
+    steps = next(item for item in stored_metrics if item["id"] == "HKQuantityTypeIdentifierStepCount")
+    assert heart["avg_7d"] == 70
+    assert steps["avg_7d"] == 8000
+    assert len(stored_metrics) <= 80
+
+    room = f"user_{user_id}"
+    chat = client.post(
+        f"/api/chat/{room}/send",
+        json={"message": "hello care team", "sender": "patient", "health_context": payload},
+        headers=headers,
+    )
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["message"]["text"] == "hello care team"
+    assert "8000" not in json.dumps(chat.json()["message"])
+
+    huge = {"generated_at": "2026-12-03T00:00:00Z", "notes": "Z" * 200_000}
+    too_big = client.post(
+        "/api/wearables/health-context",
+        content=json.dumps(huge),
+        headers={**headers, "Content-Type": "application/json"},
+    )
+    assert too_big.status_code == 413
+    assert "ZZZZ" not in too_big.text
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200
+    conn = sqlite3.connect(db_file)
+    try:
+        count = conn.execute("SELECT COUNT(*) FROM health_context").fetchone()[0]
+    finally:
+        conn.close()
+    assert count == 0
+
+
+def test_health_brief_omits_gaps_and_keeps_vitals_ahead_of_nutrition():
+    from services.health_context import MAX_BRIEF_CHARS, MAX_METRICS, render_health_brief, sanitize_health_context
+
+    dietary = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "g",
+            "latest": index + 1,
+            "avg_7d": index + 1,
+            "avg_30d": index + 1,
+            "trend": "flat",
+        }
+        for index in range(90)
+    ]
+    steps = {
+        "id": "HKQuantityTypeIdentifierStepCount",
+        "unit": "count",
+        "latest": 9000,
+        "avg_7d": 8000,
+        "avg_30d": 7500,
+        "trend": "up",
+    }
+    heart = {
+        "id": "HKQuantityTypeIdentifierHeartRate",
+        "unit": "count/min",
+        "latest": 72,
+        "avg_7d": 70,
+        "avg_30d": 68,
+        "trend": "flat",
+    }
+    payload = {
+        "metrics": dietary + [steps, heart],
+        "sleep": {"last_hours": None, "avg_7d": 7.5, "avg_30d": None, "trend": "flat"},
+        "workouts": {
+            "count_7d": 4,
+            "count_30d": 40,
+            "recent": [{"activity": "running", "minutes": None, "date": "2026-12-01"}],
+        },
+        "clinical": {"conditions": [{"name": "Hypertension"}]},
+        "medications": {"names": ["lisinopril"]},
+    }
+    clean = sanitize_health_context(payload)
+    ids = [item["id"] for item in clean["metrics"]]
+    assert len(ids) == MAX_METRICS
+    assert "HKQuantityTypeIdentifierStepCount" in ids
+    assert "HKQuantityTypeIdentifierHeartRate" in ids
+
+    brief = render_health_brief(clean)
+    assert "None" not in brief
+    assert "8000" in brief
+    assert "Step Count" in brief
+    assert "Heart Rate" in brief
+    assert "7.5" in brief
+    assert "running" in brief
+    assert "Hypertension" in brief
+    assert "lisinopril" in brief
+    assert len(brief) <= MAX_BRIEF_CHARS
+    # Nutrition is the tail, so a full dietary list cannot push vitals out of the brief.
+    assert brief.index("Step Count") < brief.index("Dietary")
 

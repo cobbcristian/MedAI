@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -10,12 +9,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { COLORS, ENV, NON_MEDICAL_DISCLAIMER } from '../config/env';
 import { useAuth } from '../context/AuthContext';
 import { getHealthKitHistoryApi, getLabResultsApi, LabResultPanel } from '../services/api';
+import { AppleHealthScreen } from './AppleHealthScreen';
 import {
-  connectAndSyncHealthKit,
   getCachedHealthKitSummary,
   HealthKitSummary,
 } from '../services/healthkit';
@@ -23,10 +22,11 @@ import {
 export const OverviewScreen: React.FC = () => {
   const { user } = useAuth();
   const navigation = useNavigation<any>();
+  const route = useRoute<any>();
   const [healthkit, setHealthkit] = useState<HealthKitSummary | null>(null);
   const [labs, setLabs] = useState<LabResultPanel[]>([]);
-  const [syncingHk, setSyncingHk] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [healthOpen, setHealthOpen] = useState(false);
 
   const loadData = useCallback(async () => {
     const [cached, hkRemote, labRes] = await Promise.allSettled([
@@ -62,15 +62,12 @@ export const OverviewScreen: React.FC = () => {
     loadData();
   }, [loadData]);
 
-  const handleSyncHealthKit = async () => {
-    setSyncingHk(true);
-    try {
-      const summary = await connectAndSyncHealthKit(true);
-      setHealthkit(summary);
-    } finally {
-      setSyncingHk(false);
+  useEffect(() => {
+    if (route.params?.openHealth) {
+      setHealthOpen(true);
+      navigation.setParams({ openHealth: false });
     }
-  };
+  }, [navigation, route.params?.openHealth]);
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -112,7 +109,8 @@ export const OverviewScreen: React.FC = () => {
             <Text style={styles.pill}>{healthkit?.authorized ? 'Connected' : 'Ready'}</Text>
           </View>
           <Text style={styles.cardSub}>
-            Read-only wellness tracking for daily steps, heart rate, and sleep duration.
+            Read-only Apple Health summaries — activity, vitals, sleep, workouts, cycle, labs, and records you
+            allow — stay private and are used in MedAI answers.
           </Text>
 
           <View style={styles.metricsGrid}>
@@ -145,27 +143,28 @@ export const OverviewScreen: React.FC = () => {
               <Text style={styles.metricValue}>
                 {healthkit?.sleepHours != null ? healthkit.sleepHours.toFixed(1) : '—'}
               </Text>
-              <Text style={styles.metricUnit}>hrs (last 36h)</Text>
+              <Text style={styles.metricUnit}>hrs last night</Text>
             </View>
           </View>
 
           {healthkit?.note ? <Text style={styles.noteText}>{healthkit.note}</Text> : null}
+          {healthkit?.lastSyncedAt ? (
+            <Text style={styles.noteText}>
+              Last sync {new Date(healthkit.lastSyncedAt).toLocaleString()}
+              {healthkit.typesRequested != null ? ` · ${healthkit.typesRequested} types` : ''}
+              {healthkit.metricsWithData != null ? ` · ${healthkit.metricsWithData} summaries` : ''}
+            </Text>
+          ) : null}
 
-          <TouchableOpacity
-            style={[styles.primaryBtn, syncingHk && { opacity: 0.65 }]}
-            onPress={handleSyncHealthKit}
-            disabled={syncingHk}
-          >
-            {syncingHk ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <>
-                <Ionicons name="sync-outline" size={18} color="#FFFFFF" />
-                <Text style={styles.primaryBtnText}>
-                  {healthkit?.authorized ? 'Sync Apple Health' : 'Connect Apple Health'}
-                </Text>
-              </>
-            )}
+          <TouchableOpacity style={styles.secondaryLink} onPress={() => navigation.navigate('Health')}>
+            <Text style={styles.linkText}>Open Health dashboard →</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.primaryBtn} onPress={() => setHealthOpen(true)}>
+            <Ionicons name="heart-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.primaryBtnText}>
+              {healthkit?.authorized ? 'Apple Health sync' : 'Connect Apple Health'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -227,6 +226,12 @@ export const OverviewScreen: React.FC = () => {
           <Text style={styles.disclaimerText}>{NON_MEDICAL_DISCLAIMER}</Text>
         </View>
       </ScrollView>
+      <AppleHealthScreen
+        visible={healthOpen}
+        summary={healthkit}
+        onClose={() => setHealthOpen(false)}
+        onSynced={setHealthkit}
+      />
     </SafeAreaView>
   );
 };
@@ -287,6 +292,7 @@ const styles = StyleSheet.create({
   metricValue: { fontSize: 22, fontWeight: '700', color: COLORS.primaryDark, marginTop: 4 },
   metricUnit: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
   noteText: { fontSize: 12, color: COLORS.muted, marginBottom: 12 },
+  secondaryLink: { marginBottom: 12 },
   primaryBtn: {
     backgroundColor: COLORS.primary,
     borderRadius: 12,

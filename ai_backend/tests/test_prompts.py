@@ -61,6 +61,17 @@ def test_strip_boilerplate_removes_disclaimers_and_filler():
     assert "ibuprofen 400 mg" in out
 
 
+def test_strip_boilerplate_drops_the_disclaimer_and_keeps_the_clinical_remainder():
+    text = (
+        "Please consult a doctor, this is not medical advice, but take lisinopril 10 mg every morning "
+        "for blood pressure."
+    )
+    out = strip_boilerplate(text)
+    assert "not medical advice" not in out.lower()
+    assert "consult a doctor" not in out.lower()
+    assert "lisinopril 10 mg" in out
+
+
 def test_strip_boilerplate_keeps_specific_referrals():
     text = "See your doctor if the fever is above 102 F or lasts more than 3 days."
     assert strip_boilerplate(text) == text
