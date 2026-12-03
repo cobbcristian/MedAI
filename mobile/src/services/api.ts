@@ -1,4 +1,5 @@
 import { ENV } from '../config/env';
+import type { HealthContextPayload } from './healthTypes';
 import {
   getSessionTokens,
   saveSessionTokens,
@@ -237,4 +238,13 @@ export async function getHealthKitHistoryApi(): Promise<{
   latest: HealthKitBackendSummary | null;
 }> {
   return request('/api/wearables/healthkit?limit=14', { method: 'GET' });
+}
+
+export async function syncHealthContextApi(
+  context: HealthContextPayload,
+): Promise<{ success: boolean; stored: boolean }> {
+  return request('/api/wearables/health-context', {
+    method: 'POST',
+    body: JSON.stringify(context),
+  });
 }
