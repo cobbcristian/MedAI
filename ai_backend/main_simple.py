@@ -359,11 +359,48 @@ class OutreachSendRequest(BaseModel):
 class ChatMessageRequest(BaseModel):
     message: str
     sender: str = "patient"
+    health_context: Optional[Dict[str, Any]] = None
 
 
 class MedicalKnowledgeQueryRequest(BaseModel):
     question: str
     top_k: int = 5
+    health_context: Optional[Dict[str, Any]] = None
+
+
+_HEALTH_CONTEXT_MAX_BYTES = 200_000
+_HEALTH_CONTEXT_STORED_MAX = 48_000
+
+
+def _store_health_context(user_id: str, incoming: Optional[Dict[str, Any]]) -> Optional[str]:
+    """Persist a sanitized summary and return the prompt brief. Never logs the payload."""
+    from consumer_store import get_health_context, save_health_context
+    from services.health_context import render_health_brief, sanitize_health_context
+
+    if incoming is None:
+        stored = get_health_context(user_id)
+        if not stored:
+            return None
+        try:
+            parsed = json.loads(stored)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        return render_health_brief(parsed) or None
+
+    if not isinstance(incoming, dict):
+        raise HTTPException(status_code=400, detail="Health context must be an object.")
+    encoded = json.dumps(incoming, separators=(",", ":"))
+    if len(encoded.encode("utf-8")) > _HEALTH_CONTEXT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Health context is too large.")
+    clean = sanitize_health_context(incoming)
+    stored = json.dumps(clean, separators=(",", ":"))
+    if len(stored.encode("utf-8")) > _HEALTH_CONTEXT_STORED_MAX:
+        raise HTTPException(status_code=413, detail="Health context is too large.")
+    save_health_context(user_id, stored)
+    brief = render_health_brief(clean)
+    return brief or None
 
 @app.post("/api/auth/login")
 @limiter.limit("20/minute")
@@ -700,6 +737,40 @@ async def get_healthkit_metrics(
     }
 
 
+@app.post("/api/wearables/health-context")
+@limiter.limit("30/minute")
+async def save_member_health_context(request: Request, current_user: Dict = Depends(get_current_user)):
+    uid = str(current_user["id"])
+    raw = await request.body()
+    if len(raw) > _HEALTH_CONTEXT_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Health context is too large.")
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise HTTPException(status_code=400, detail="Invalid JSON.")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Health context must be an object.")
+    _log_phi_access_sync(request, current_user, "sync", "health_context", uid)
+    _store_health_context(uid, payload)
+    return {"success": True, "stored": True}
+
+
+@app.get("/api/wearables/health-context")
+async def read_member_health_context(request: Request, current_user: Dict = Depends(get_current_user)):
+    uid = str(current_user["id"])
+    _log_phi_access_sync(request, current_user, "read", "health_context", uid)
+    from consumer_store import get_health_context
+    stored = get_health_context(uid)
+    context = None
+    if stored:
+        try:
+            parsed = json.loads(stored)
+            context = parsed if isinstance(parsed, dict) else None
+        except json.JSONDecodeError:
+            context = None
+    return {"success": True, "context": context}
+
+
 # --- Chat (WebSocket + persistent storage) ---
 _chat_connections: Dict[str, list] = {}
 
@@ -933,6 +1004,8 @@ async def send_chat_message(room_id: str, request: Request, req: ChatMessageRequ
     if not _can_access_chat_room(room_id, current_user):
         raise HTTPException(status_code=403, detail="Access denied to this chat room")
     _log_phi_access_sync(request, current_user, "send", "chat", room_id)
+    if req.health_context is not None:
+        _store_health_context(str(current_user.get("id") or ""), req.health_context)
     try:
         from chat_store import add_message
         msg = add_message(room_id, req.sender, req.message)
@@ -1622,7 +1695,8 @@ async def query_medical_knowledge(
         raise HTTPException(status_code=400, detail="Question is required.")
 
     svc = _get_medical_knowledge_service()
-    response = svc.answer_with_citations(payload.question, top_k=payload.top_k)
+    brief = _store_health_context(str(current_user.get("id") or ""), payload.health_context)
+    response = svc.answer_with_citations(payload.question, top_k=payload.top_k, health_brief=brief)
     return {
         "success": True,
         "question": payload.question,
