@@ -1833,9 +1833,6 @@ async def query_medical_knowledge(
     uid = str(current_user.get("id") or "")
     context = _assistant_context(current_user, payload.context)
     brief = _store_health_context(uid, payload.health_context)
-    records = _records_context(uid)
-    if records:
-        brief = f"{brief}\n{records}" if brief else records
     response = await run_in_threadpool(
         svc.answer_with_citations,
         payload.question,

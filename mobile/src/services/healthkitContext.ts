@@ -392,17 +392,19 @@ async function readMindful(
       ascending: false,
       filter: { date: { startDate: daysAgo(30, now), endDate: now } },
     });
-    const cutoff7 = daysAgo(7, now).getTime();
+    const start30 = daysAgo(30, now).getTime();
+    const start7 = daysAgo(7, now).getTime();
+    const end = now.getTime();
     let minutes7 = 0;
     let minutes30 = 0;
     let counted = 0;
     for (const sample of samples) {
-      const end = new Date(sample.endDate).getTime();
-      const minutes = minutesBetween(sample.startDate, sample.endDate, daysAgo(30, now).getTime(), now.getTime());
-      if (minutes == null) continue;
+      const in30 = minutesBetween(sample.startDate, sample.endDate, start30, end);
+      const in7 = minutesBetween(sample.startDate, sample.endDate, start7, end);
+      if (in30 == null && in7 == null) continue;
       counted += 1;
-      minutes30 += minutes;
-      if (end >= cutoff7) minutes7 += minutes;
+      minutes30 += in30 ?? 0;
+      minutes7 += in7 ?? 0;
     }
     if (!counted) return undefined;
     return {

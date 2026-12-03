@@ -110,13 +110,55 @@ def ensure_user(client_user_id: str) -> Dict[str, Any]:
     return {"ok": True, "user_id": user_id}
 
 
-def link_url(vital_user_id: str) -> Dict[str, Any]:
+LAB_SLUGS = {"quest": "quest", "labcorp": "labcorp"}
+
+
+def client_user_id_for(user_id: str, provider: str) -> str:
+    """One Junction user per lab so Quest orders are not stored as Labcorp."""
+    slug = LAB_SLUGS.get(provider, provider)
+    return f"{user_id}:{slug}"
+
+
+def _lab_slug(order: Dict[str, Any]) -> Optional[str]:
+    pieces = []
+    for key in ("lab", "laboratory", "provider"):
+        value = order.get(key)
+        if isinstance(value, str):
+            pieces.append(value)
+        elif isinstance(value, dict):
+            pieces.extend(str(value.get(field) or "") for field in ("slug", "name", "id"))
+    lab_test = order.get("lab_test") if isinstance(order.get("lab_test"), dict) else {}
+    nested = lab_test.get("lab") or lab_test.get("method")
+    if isinstance(nested, str):
+        pieces.append(nested)
+    elif isinstance(nested, dict):
+        pieces.extend(str(nested.get(field) or "") for field in ("slug", "name", "id"))
+    text = " ".join(pieces).lower()
+    if "labcorp" in text:
+        return "labcorp"
+    if "quest" in text:
+        return "quest"
+    return None
+
+
+def order_matches_provider(order: Dict[str, Any], provider: str) -> bool:
+    slug = _lab_slug(order)
+    if slug is None:
+        return True
+    return slug == LAB_SLUGS.get(provider, provider)
+
+
+def link_url(vital_user_id: str, provider: str) -> Dict[str, Any]:
     settings = junction_settings()
+    body: Dict[str, Any] = {"user_id": vital_user_id, "redirect_url": settings["redirect_uri"]}
+    slug = LAB_SLUGS.get(provider)
+    if slug:
+        body["filter_on_providers"] = [slug]
     status, payload = request_json(
         "POST",
         f"{settings['base']}/v2/link/token",
         headers=_headers(settings["api_key"]),
-        body={"user_id": vital_user_id, "redirect_url": settings["redirect_uri"]},
+        body=body,
     )
     if status not in (200, 201) or not isinstance(payload, dict):
         message = payload.get("message") if isinstance(payload, dict) else "Junction link is unavailable."
@@ -125,7 +167,7 @@ def link_url(vital_user_id: str) -> Dict[str, Any]:
     return {"ok": True, "link_url": url, "link_token": payload.get("link_token")}
 
 
-def fetch_results(vital_user_id: str) -> Dict[str, Any]:
+def fetch_results(vital_user_id: str, provider: str) -> Dict[str, Any]:
     settings = junction_settings()
     headers = _headers(settings["api_key"])
     status, payload = request_json(
@@ -138,23 +180,27 @@ def fetch_results(vital_user_id: str) -> Dict[str, Any]:
     if status != 200:
         message = payload.get("message") if isinstance(payload, dict) else "Junction returned no lab orders."
         return {"ok": False, "observations": [], "message": str(message)[:300]}
-    observations = normalize_junction_payload(payload, "junction")
     orders = []
     if isinstance(payload, dict):
         orders = payload.get("orders") or payload.get("data") or []
     if isinstance(payload, list):
         orders = payload
-    if isinstance(orders, list):
-        for order in orders[:15]:
-            if not isinstance(order, dict) or not order.get("id"):
-                continue
-            result_status, result_payload = request_json(
-                "GET",
-                f"{settings['base']}/v3/order/{order['id']}/result",
-                headers=headers,
-            )
-            if result_status == 200:
-                observations.extend(normalize_junction_payload(result_payload, "junction"))
+    matched = [
+        order
+        for order in (orders if isinstance(orders, list) else [])
+        if isinstance(order, dict) and order_matches_provider(order, provider)
+    ]
+    observations = normalize_junction_payload({"orders": matched}, "junction")
+    for order in matched[:15]:
+        if not order.get("id"):
+            continue
+        result_status, result_payload = request_json(
+            "GET",
+            f"{settings['base']}/v3/order/{order['id']}/result",
+            headers=headers,
+        )
+        if result_status == 200:
+            observations.extend(normalize_junction_payload(result_payload, "junction"))
     deduped = []
     seen = set()
     for row in observations:
