@@ -164,13 +164,67 @@ def _init() -> None:
                 )
                 """
             )
+        _init_record_tables(conn)
         conn.commit()
     finally:
         conn.close()
 
 
+def _init_record_tables(conn) -> None:
+    """Connected lab/health-system accounts and normalized observations."""
+    cur = conn.cursor()
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS connected_accounts (
+            user_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            status TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            external_id TEXT,
+            detail_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, provider)
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS oauth_states (
+            state TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            verifier TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS lab_observations (
+            id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            source TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            loinc TEXT,
+            name TEXT NOT NULL,
+            value TEXT,
+            unit TEXT,
+            reference_range TEXT,
+            observed_at TEXT,
+            status TEXT,
+            sample INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _sql(sql: str, pg: bool) -> str:
+    return sql.replace("?", "%s") if pg else sql
 
 
 def upsert_push_token(
@@ -630,11 +684,316 @@ def delete_all_consumer_data(user_id: str) -> Dict[str, int]:
     try:
         pg = _use_pg()
         cur = conn.cursor()
-        for table in ("push_tokens", "notification_preferences", "healthkit_metrics", "lab_results", "health_context"):
+        for table in (
+            "push_tokens",
+            "notification_preferences",
+            "healthkit_metrics",
+            "lab_results",
+            "health_context",
+            "connected_accounts",
+            "oauth_states",
+            "lab_observations",
+        ):
             q = f"DELETE FROM {table} WHERE user_id = %s" if pg else f"DELETE FROM {table} WHERE user_id = ?"
             cur.execute(q, (user_id,))
             counts[table] = cur.rowcount or 0
         conn.commit()
         return counts
+    finally:
+        conn.close()
+
+
+_SECRET_DETAIL_KEYS = {
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "verifier",
+    "client_secret",
+    "code_verifier",
+}
+
+
+def _public_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: value for key, value in detail.items() if key not in _SECRET_DETAIL_KEYS}
+
+
+def save_oauth_state(state: str, user_id: str, provider: str, verifier: str) -> None:
+    _init()
+    now = _now_iso()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql(
+                """
+                INSERT INTO oauth_states (state, user_id, provider, verifier, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                pg,
+            ),
+            (state, user_id, provider, verifier, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def pop_oauth_state(state: str) -> Optional[Dict[str, str]]:
+    _init()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql(
+                "SELECT state, user_id, provider, verifier, created_at FROM oauth_states WHERE state = ?",
+                pg,
+            ),
+            (state,),
+        )
+        row = cur.fetchone()
+        if not row:
+            return None
+        cur.execute(_sql("DELETE FROM oauth_states WHERE state = ?", pg), (state,))
+        conn.commit()
+        return {
+            "state": row[0],
+            "user_id": row[1],
+            "provider": row[2],
+            "verifier": row[3],
+            "created_at": row[4],
+        }
+    finally:
+        conn.close()
+
+
+def upsert_connected_account(
+    user_id: str,
+    provider: str,
+    status: str,
+    mode: str,
+    external_id: Optional[str],
+    detail: Dict[str, Any],
+) -> Dict[str, Any]:
+    _init()
+    now = _now_iso()
+    payload = json.dumps(detail, separators=(",", ":"))
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        sql = """
+                INSERT INTO connected_accounts (user_id, provider, status, mode, external_id, detail_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (user_id, provider) DO UPDATE SET
+                    status = excluded.status,
+                    mode = excluded.mode,
+                    external_id = excluded.external_id,
+                    detail_json = excluded.detail_json,
+                    updated_at = excluded.updated_at
+                """
+        if pg:
+            sql = sql.replace("excluded.", "EXCLUDED.")
+        cur.execute(
+            _sql(sql, pg),
+            (user_id, provider, status, mode, external_id, payload, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return public_connected_account(
+        {
+            "provider": provider,
+            "status": status,
+            "mode": mode,
+            "external_id": external_id,
+            "detail": detail,
+            "updated_at": now,
+        }
+    )
+
+
+def _account_from_row(row: Any) -> Dict[str, Any]:
+    try:
+        detail = json.loads(row[4] or "{}")
+    except json.JSONDecodeError:
+        detail = {}
+    if not isinstance(detail, dict):
+        detail = {}
+    return {
+        "provider": row[0],
+        "status": row[1],
+        "mode": row[2],
+        "external_id": row[3],
+        "detail": detail,
+        "updated_at": row[5],
+    }
+
+
+def public_connected_account(account: Dict[str, Any]) -> Dict[str, Any]:
+    detail = account.get("detail") if isinstance(account.get("detail"), dict) else {}
+    return {
+        "provider": account.get("provider"),
+        "status": account.get("status"),
+        "mode": account.get("mode"),
+        "external_id": account.get("external_id"),
+        "detail": _public_detail(detail),
+        "updated_at": account.get("updated_at"),
+    }
+
+
+def get_connected_account(user_id: str, provider: str) -> Optional[Dict[str, Any]]:
+    """Server-side row, including tokens. Do not return this from an API response."""
+    _init()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql(
+                """
+                SELECT provider, status, mode, external_id, detail_json, updated_at
+                FROM connected_accounts WHERE user_id = ? AND provider = ?
+                """,
+                pg,
+            ),
+            (user_id, provider),
+        )
+        row = cur.fetchone()
+        return _account_from_row(row) if row else None
+    finally:
+        conn.close()
+
+
+def list_connected_accounts(user_id: str) -> List[Dict[str, Any]]:
+    _init()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql(
+                """
+                SELECT provider, status, mode, external_id, detail_json, updated_at
+                FROM connected_accounts WHERE user_id = ? ORDER BY provider
+                """,
+                pg,
+            ),
+            (user_id,),
+        )
+        return [public_connected_account(_account_from_row(row)) for row in cur.fetchall()]
+    finally:
+        conn.close()
+
+
+def delete_connected_account(user_id: str, provider: str) -> None:
+    _init()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql("DELETE FROM connected_accounts WHERE user_id = ? AND provider = ?", pg),
+            (user_id, provider),
+        )
+        cur.execute(
+            _sql("DELETE FROM lab_observations WHERE user_id = ? AND provider = ?", pg),
+            (user_id, provider),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def replace_lab_observations(user_id: str, provider: str, rows: List[Dict[str, Any]]) -> int:
+    _init()
+    now = _now_iso()
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql("DELETE FROM lab_observations WHERE user_id = ? AND provider = ?", pg),
+            (user_id, provider),
+        )
+        stored = 0
+        for row in rows[:200]:
+            name = str(row.get("name") or "").strip()
+            if not name:
+                continue
+            cur.execute(
+                _sql(
+                    """
+                    INSERT INTO lab_observations (
+                        id, user_id, source, provider, loinc, name, value, unit,
+                        reference_range, observed_at, status, sample, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    pg,
+                ),
+                (
+                    str(uuid.uuid4()),
+                    user_id,
+                    str(row.get("source") or provider)[:40],
+                    provider,
+                    (str(row.get("loinc")).strip()[:32] if row.get("loinc") else None),
+                    name[:120],
+                    (str(row.get("value")).strip()[:80] if row.get("value") not in (None, "") else None),
+                    (str(row.get("unit")).strip()[:32] if row.get("unit") else None),
+                    (str(row.get("reference_range")).strip()[:80] if row.get("reference_range") else None),
+                    (str(row.get("observed_at")).strip()[:40] if row.get("observed_at") else None),
+                    (str(row.get("status")).strip()[:32] if row.get("status") else None),
+                    1 if row.get("sample") else 0,
+                    now,
+                ),
+            )
+            stored += 1
+        conn.commit()
+        return stored
+    finally:
+        conn.close()
+
+
+def list_lab_observations(user_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+    _init()
+    limit = max(1, min(int(limit or 100), 200))
+    conn = _get_conn()
+    try:
+        pg = _use_pg()
+        cur = conn.cursor()
+        cur.execute(
+            _sql(
+                """
+                SELECT id, source, provider, loinc, name, value, unit, reference_range,
+                       observed_at, status, sample, created_at
+                FROM lab_observations
+                WHERE user_id = ?
+                ORDER BY observed_at DESC, name ASC
+                LIMIT ?
+                """,
+                pg,
+            ),
+            (user_id, limit),
+        )
+        out = []
+        for row in cur.fetchall():
+            out.append(
+                {
+                    "id": row[0],
+                    "source": row[1],
+                    "provider": row[2],
+                    "loinc": row[3],
+                    "name": row[4],
+                    "value": row[5],
+                    "unit": row[6],
+                    "reference_range": row[7],
+                    "observed_at": row[8],
+                    "status": row[9],
+                    "sample": bool(row[10]),
+                    "created_at": row[11],
+                }
+            )
+        return out
     finally:
         conn.close()
