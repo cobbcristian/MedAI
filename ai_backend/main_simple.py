@@ -624,6 +624,12 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     from chat_store import delete_user_messages
     from consumer_store import delete_all_consumer_data
 
+    try:
+        from services.records.smart import revoke_user_epic_grants
+
+        revoke_user_epic_grants(uid)
+    except Exception:
+        pass
     consumer_counts = delete_all_consumer_data(uid)
     try:
         from services.meds.store import delete_all_for_user as delete_meds_data
@@ -1833,9 +1839,6 @@ async def query_medical_knowledge(
     uid = str(current_user.get("id") or "")
     context = _assistant_context(current_user, payload.context)
     brief = _store_health_context(uid, payload.health_context)
-    records = _records_context(uid)
-    if records:
-        brief = f"{brief}\n{records}" if brief else records
     response = await run_in_threadpool(
         svc.answer_with_citations,
         payload.question,

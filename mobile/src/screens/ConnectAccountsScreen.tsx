@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -47,6 +47,7 @@ export const ConnectAccountsScreen: React.FC = () => {
   const [note, setNote] = useState<string | null>(null);
   const [healthOpen, setHealthOpen] = useState(false);
   const [healthkit, setHealthkit] = useState<HealthKitSummary | null>(null);
+  const handledCallbacks = useRef(new Set<string>());
 
   const load = useCallback(async () => {
     const [connections, labs, cached] = await Promise.allSettled([
@@ -71,6 +72,9 @@ export const ConnectAccountsScreen: React.FC = () => {
     async (url: string) => {
       const params = callbackParams(url);
       if (!params?.code || !params.state) return;
+      const callbackKey = `${params.state}:${params.code}`;
+      if (handledCallbacks.current.has(callbackKey)) return;
+      handledCallbacks.current.add(callbackKey);
       setBusy('epic');
       setNote(null);
       try {
