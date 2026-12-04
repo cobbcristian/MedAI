@@ -228,16 +228,18 @@ def group_health_context(context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         if activity_id in used:
             continue
         used.add(activity_id)
+        minutes = item.get("minutes")
+        count = item.get("count")
         buckets["activity"].append(
             _special(
                 activity_id,
                 activity_name,
                 "min",
-                item.get("minutes"),
-                item.get("count"),
-                item.get("minutes"),
+                minutes,
+                item.get("minutes_7d"),
+                minutes,
                 "unknown",
-                f"{item.get('count', 0)} sessions in 30 days",
+                f"{count} sessions in 30 days" if count is not None else None,
             )
         )
 

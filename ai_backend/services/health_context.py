@@ -272,13 +272,15 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
             activity = _text(item.get("activity"), 60)
             if not activity:
                 continue
-            activities.append(
-                {
-                    "activity": activity,
-                    "count": int(_number(item.get("count")) or 0),
-                    "minutes": _number(item.get("minutes")) or 0,
-                }
-            )
+            row = {
+                "activity": activity,
+                "count": int(_number(item.get("count")) or 0),
+                "minutes": _number(item.get("minutes")) or 0,
+            }
+            minutes_7d = _number(item.get("minutes_7d"))
+            if minutes_7d is not None:
+                row["minutes_7d"] = minutes_7d
+            activities.append(row)
         clean["workouts"] = {
             "count_7d": int(_number(workouts.get("count_7d")) or 0),
             "count_30d": int(_number(workouts.get("count_30d")) or 0),

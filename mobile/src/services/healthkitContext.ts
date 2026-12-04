@@ -487,19 +487,20 @@ async function readWorkouts(
     let count7 = 0;
     let minutes7 = 0;
     let minutes30 = 0;
-    const totals = new Map<string, { count: number; minutes: number }>();
+    const totals = new Map<string, { count: number; minutes: number; minutes7: number }>();
     const recent = workouts.slice(0, 16).map((workout) => {
       const minutes = quantityOf(workout.duration, 'minutes');
       const activityName = workoutLabel(Number(workout.workoutActivityType));
-      const total = totals.get(activityName) ?? { count: 0, minutes: 0 };
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0, minutes7: 0 };
       total.count += 1;
       total.minutes += minutes ?? 0;
-      totals.set(activityName, total);
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
         minutes7 += minutes ?? 0;
+        total.minutes7 += minutes ?? 0;
       }
+      totals.set(activityName, total);
       minutes30 += minutes ?? 0;
       return {
         activity: activityName,
@@ -512,15 +513,16 @@ async function readWorkouts(
     for (const workout of workouts.slice(16)) {
       const minutes = quantityOf(workout.duration, 'minutes');
       const activityName = workoutLabel(Number(workout.workoutActivityType));
-      const total = totals.get(activityName) ?? { count: 0, minutes: 0 };
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0, minutes7: 0 };
       total.count += 1;
       total.minutes += minutes ?? 0;
-      totals.set(activityName, total);
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
         minutes7 += minutes ?? 0;
+        total.minutes7 += minutes ?? 0;
       }
+      totals.set(activityName, total);
       minutes30 += minutes ?? 0;
     }
     return {
@@ -533,6 +535,7 @@ async function readWorkouts(
         activity,
         count: total.count,
         minutes: roundMetric(total.minutes) ?? 0,
+        minutes_7d: roundMetric(total.minutes7) ?? 0,
       })),
     };
   } catch {

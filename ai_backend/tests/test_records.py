@@ -174,7 +174,7 @@ def test_dashboard_groups_cover_the_requested_healthkit_types():
                 {"id": "HKCategoryTypeIdentifierMenstrualFlow", "latest": "medium", "count_30d": 4},
             ],
             "workouts": {
-                "activities": [{"activity": "cycling", "count": 2, "minutes": 80}],
+                "activities": [{"activity": "cycling", "count": 2, "minutes": 80, "minutes_7d": 25}],
             },
         }
     )
@@ -187,7 +187,12 @@ def test_dashboard_groups_cover_the_requested_healthkit_types():
     assert fuller_flat["HKQuantityTypeIdentifierHeartRateVariabilityRMSSD"]["latest"] == 35
     assert fuller_flat["HKCategoryTypeIdentifierHeadache"]["detail"] == "severe"
     assert fuller_flat["HKCategoryTypeIdentifierMenstrualFlow"]["detail"] == "medium"
-    assert fuller_flat["workout-activity-cycling"]["latest"] == 80
+    cycling = fuller_flat["workout-activity-cycling"]
+    assert cycling["latest"] == 80
+    assert cycling["avg_7d"] == 25
+    assert cycling["avg_30d"] == 80
+    assert cycling["unit"] == "min"
+    assert cycling["detail"] == "2 sessions in 30 days"
 
 
 def _member(tmp_path, monkeypatch):
