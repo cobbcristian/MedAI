@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { COLORS } from '../config/env';
 import { DashboardGroup, DashboardItem, getHealthDashboardApi } from '../services/api';
+import { getCachedHealthKitSummary, refreshAuthorizedHealthKit } from '../services/healthkit';
 
 const TREND: Record<string, string> = {
   up: '↑',
@@ -77,6 +78,8 @@ export const HealthDashboardScreen: React.FC = () => {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
+      const cached = await getCachedHealthKitSummary();
+      if (cached?.authorized) await refreshAuthorizedHealthKit(cached);
       await load();
     } finally {
       setRefreshing(false);

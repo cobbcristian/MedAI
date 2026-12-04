@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional
 MAX_BRIEF_CHARS = 4500
 MAX_DEPTH = 6
 MAX_LIST = 24
-MAX_METRICS = 80
+# Apple documents 121 quantity types. Keep a reading for each one.
+MAX_METRICS = 160
 # Read past the stored cap so a vital that arrives after a long nutrition list is not dropped.
 MAX_METRICS_SCAN = 400
 MAX_STRING = 180
@@ -83,6 +84,7 @@ CLINICAL_GROUPS = {
     "procedures",
     "vitals",
     "coverage",
+    "notes",
 }
 
 TRENDS = {"up", "down", "flat", "unknown"}
@@ -127,6 +129,8 @@ def _text(value: Any, limit: int = MAX_STRING) -> Optional[str]:
 def _list_limit(key: str) -> int:
     if key == "metrics":
         return MAX_METRICS_SCAN
+    if key in ("categories", "cycle", "recent", "activities", "names"):
+        return 80
     return MAX_LIST
 
 
@@ -178,11 +182,11 @@ def _metric(item: Any) -> Optional[Dict[str, Any]]:
     return metric
 
 
-def _named_rows(value: Any) -> List[Dict[str, Any]]:
+def _named_rows(value: Any, limit: int = MAX_LIST) -> List[Dict[str, Any]]:
     if not isinstance(value, list):
         return []
     rows = []
-    for item in value[:MAX_LIST]:
+    for item in value[:limit]:
         if not isinstance(item, dict):
             continue
         name = _text(item.get("name") or item.get("activity") or item.get("id"), 80)
@@ -246,7 +250,7 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
     workouts = raw.get("workouts")
     if isinstance(workouts, dict):
         recent = []
-        for item in (workouts.get("recent") or [])[:6]:
+        for item in (workouts.get("recent") or [])[:16]:
             if not isinstance(item, dict):
                 continue
             activity = _text(item.get("activity"), 60)
@@ -261,16 +265,33 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
                     "date": _text(item.get("date"), 20) or "",
                 }
             )
+        activities = []
+        for item in (workouts.get("activities") or [])[:40]:
+            if not isinstance(item, dict):
+                continue
+            activity = _text(item.get("activity"), 60)
+            if not activity:
+                continue
+            row = {
+                "activity": activity,
+                "count": int(_number(item.get("count")) or 0),
+                "minutes": _number(item.get("minutes")) or 0,
+            }
+            minutes_7d = _number(item.get("minutes_7d"))
+            if minutes_7d is not None:
+                row["minutes_7d"] = minutes_7d
+            activities.append(row)
         clean["workouts"] = {
             "count_7d": int(_number(workouts.get("count_7d")) or 0),
             "count_30d": int(_number(workouts.get("count_30d")) or 0),
             "minutes_7d": _number(workouts.get("minutes_7d")) or 0,
             "minutes_30d": _number(workouts.get("minutes_30d")) or 0,
             "recent": recent,
+            "activities": activities,
         }
 
     for key in ("cycle", "categories"):
-        rows = _named_rows(raw.get(key))
+        rows = _named_rows(raw.get(key), 80)
         if rows:
             clean[key] = rows
 
@@ -288,7 +309,7 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
         for group in CLINICAL_GROUPS:
             rows = _named_rows(clinical.get(group))
             if rows:
-                groups[group] = rows[:8]
+                groups[group] = rows[:16]
         if groups:
             clean["clinical"] = groups
 

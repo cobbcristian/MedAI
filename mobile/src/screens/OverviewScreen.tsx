@@ -9,7 +9,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useNavigation, useRoute } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { COLORS, ENV, NON_MEDICAL_DISCLAIMER } from '../config/env';
 import { useAuth } from '../context/AuthContext';
 import { getHealthKitHistoryApi, getLabResultsApi, LabResultPanel } from '../services/api';
@@ -17,6 +17,8 @@ import { AppleHealthScreen } from './AppleHealthScreen';
 import {
   getCachedHealthKitSummary,
   HealthKitSummary,
+  refreshAuthorizedHealthKit,
+  syncHealthKitIfStale,
 } from '../services/healthkit';
 
 export const OverviewScreen: React.FC = () => {
@@ -58,9 +60,19 @@ export const OverviewScreen: React.FC = () => {
     }
   }, []);
 
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      (async () => {
+        await loadData();
+        const next = await syncHealthKitIfStale();
+        if (!cancelled && next) setHealthkit(next);
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [loadData]),
+  );
 
   useEffect(() => {
     if (route.params?.openHealth) {
@@ -72,7 +84,19 @@ export const OverviewScreen: React.FC = () => {
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      await loadData();
+      const cached = await getCachedHealthKitSummary();
+      if (cached?.authorized) {
+        const next = await refreshAuthorizedHealthKit(cached);
+        if (next) setHealthkit(next);
+        try {
+          const labRes = await getLabResultsApi();
+          if (Array.isArray(labRes.results)) setLabs(labRes.results);
+        } catch {
+          // Lab refresh is independent of the Apple Health read.
+        }
+      } else {
+        await loadData();
+      }
     } finally {
       setRefreshing(false);
     }

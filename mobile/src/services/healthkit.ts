@@ -123,12 +123,15 @@ async function authorize(
   if (isCombinedHealthAuthAvailable()) {
     const result = await requestCombinedReadAccess([...toRead]);
     if (result.error !== 'combined_auth_module_unavailable') {
-      return {
-        granted: result.granted,
-        requested: result.requested,
-        skipped: [...skipped, ...result.skipped],
-        error: result.error,
-      };
+      if (result.granted || !result.error) {
+        return {
+          granted: result.granted,
+          requested: result.requested,
+          skipped: [...skipped, ...result.skipped],
+          error: result.error,
+        };
+      }
+      skipped = [...skipped, ...result.skipped];
     }
   }
 
@@ -188,7 +191,41 @@ async function authorize(
   };
 }
 
-export async function connectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
+const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
+
+export function connectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
+  if (healthSyncInFlight) return healthSyncInFlight;
+  const run = runConnectAndSyncHealthKit(syncToBackend).finally(() => {
+    if (healthSyncInFlight === run) healthSyncInFlight = null;
+  });
+  healthSyncInFlight = run;
+  return run;
+}
+
+/** Re-read Apple Health only after the user has already allowed it. */
+export async function refreshAuthorizedHealthKit(
+  previous: HealthKitSummary | null,
+): Promise<HealthKitSummary | null> {
+  if (!previous?.authorized) return previous;
+  const next = await connectAndSyncHealthKit(true);
+  if (next.authorized) return next;
+  return {
+    ...previous,
+    note: next.note || previous.note,
+  };
+}
+
+/** Background refresh for a connected phone whose last successful sync is old. */
+export async function syncHealthKitIfStale(): Promise<HealthKitSummary | null> {
+  const cached = await getCachedHealthKitSummary();
+  if (!cached?.authorized) return cached;
+  const syncedAt = cached.lastSyncedAt ? Date.parse(cached.lastSyncedAt) : Number.NaN;
+  if (Number.isFinite(syncedAt) && Date.now() - syncedAt < STALE_AFTER_MS) return cached;
+  return refreshAuthorizedHealthKit(cached);
+}
+
+async function runConnectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
   const recordedDate = todayDateKey();
   const hk = getHealthKitModule();
   if (!hk) {
