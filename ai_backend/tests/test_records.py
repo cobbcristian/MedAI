@@ -147,6 +147,48 @@ def test_dashboard_groups_cover_the_requested_healthkit_types():
     blood_ids = [item["id"] for item in grouped["groups"][2]["items"]]
     assert "HKQuantityTypeIdentifierBloodGlucose" in blood_ids
 
+    fuller = group_health_context(
+        {
+            "metrics": [
+                {
+                    "id": "HKQuantityTypeIdentifierDietaryCaffeine",
+                    "unit": "mg",
+                    "latest": 40,
+                    "avg_7d": 30,
+                    "avg_30d": 20,
+                    "trend": "flat",
+                },
+                {
+                    "id": "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD",
+                    "unit": "ms",
+                    "latest": 35,
+                    "avg_7d": 34,
+                    "avg_30d": 33,
+                    "trend": "flat",
+                },
+            ],
+            "categories": [
+                {"id": "HKCategoryTypeIdentifierHeadache", "latest": "severe", "count_30d": 3},
+            ],
+            "cycle": [
+                {"id": "HKCategoryTypeIdentifierMenstrualFlow", "latest": "medium", "count_30d": 4},
+            ],
+            "workouts": {
+                "activities": [{"activity": "cycling", "count": 2, "minutes": 80}],
+            },
+        }
+    )
+    fuller_flat = {item["id"]: item for group in fuller["groups"] for item in group["items"]}
+    titles = [group["title"] for group in fuller["groups"]]
+    assert "Nutrition" in titles
+    assert "Symptoms" in titles
+    assert "Reproductive Health" in titles
+    assert fuller_flat["HKQuantityTypeIdentifierDietaryCaffeine"]["latest"] == 40
+    assert fuller_flat["HKQuantityTypeIdentifierHeartRateVariabilityRMSSD"]["latest"] == 35
+    assert fuller_flat["HKCategoryTypeIdentifierHeadache"]["detail"] == "severe"
+    assert fuller_flat["HKCategoryTypeIdentifierMenstrualFlow"]["detail"] == "medium"
+    assert fuller_flat["workout-activity-cycling"]["latest"] == 80
+
 
 def _member(tmp_path, monkeypatch):
     db_file = str(tmp_path / "records.db")

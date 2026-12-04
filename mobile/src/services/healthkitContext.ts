@@ -66,6 +66,7 @@ const CLINICAL_GROUPS = {
   HKClinicalTypeIdentifierProcedureRecord: 'procedures',
   HKClinicalTypeIdentifierVitalSignRecord: 'vitals',
   HKClinicalTypeIdentifierCoverageRecord: 'coverage',
+  HKClinicalTypeIdentifierClinicalNoteRecord: 'notes',
 } as const;
 
 type ClinicalGroup = (typeof CLINICAL_GROUPS)[keyof typeof CLINICAL_GROUPS];
@@ -371,7 +372,7 @@ async function readQuantities(
   const present = rows.filter((row): row is QuantitySummary => row != null);
   const primary = present.filter((row) => !row.id.includes('Dietary'));
   const dietary = present.filter((row) => row.id.includes('Dietary'));
-  return [...primary, ...dietary].slice(0, 80);
+  return [...primary, ...dietary];
 }
 
 async function readMindful(
@@ -461,11 +462,10 @@ async function readCategories(
     }
   });
   const present = rows.filter((row): row is NonNullable<typeof row> => row != null);
-  const cycle = present.filter((row) => CYCLE_IDS.has(row.id)).slice(0, 12);
+  const cycle = present.filter((row) => CYCLE_IDS.has(row.id));
   const categories = present
     .filter((row) => !CYCLE_IDS.has(row.id))
-    .sort((a, b) => b.count_30d - a.count_30d)
-    .slice(0, 24);
+    .sort((a, b) => b.count_30d - a.count_30d);
   return {
     ...(cycle.length ? { cycle } : {}),
     ...(categories.length ? { categories } : {}),
@@ -487,8 +487,14 @@ async function readWorkouts(
     let count7 = 0;
     let minutes7 = 0;
     let minutes30 = 0;
-    const recent = workouts.slice(0, 6).map((workout) => {
+    const totals = new Map<string, { count: number; minutes: number }>();
+    const recent = workouts.slice(0, 16).map((workout) => {
       const minutes = quantityOf(workout.duration, 'minutes');
+      const activityName = workoutLabel(Number(workout.workoutActivityType));
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0 };
+      total.count += 1;
+      total.minutes += minutes ?? 0;
+      totals.set(activityName, total);
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
@@ -496,15 +502,20 @@ async function readWorkouts(
       }
       minutes30 += minutes ?? 0;
       return {
-        activity: workoutLabel(Number(workout.workoutActivityType)),
+        activity: activityName,
         minutes,
         energy_kcal: quantityOf(workout.totalEnergyBurned, 'kcal'),
         distance_m: quantityOf(workout.totalDistance, 'meters'),
         date: isoDay(workout.startDate) ?? '',
       };
     });
-    for (const workout of workouts.slice(6)) {
+    for (const workout of workouts.slice(16)) {
       const minutes = quantityOf(workout.duration, 'minutes');
+      const activityName = workoutLabel(Number(workout.workoutActivityType));
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0 };
+      total.count += 1;
+      total.minutes += minutes ?? 0;
+      totals.set(activityName, total);
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
@@ -518,6 +529,11 @@ async function readWorkouts(
       minutes_7d: roundMetric(minutes7),
       minutes_30d: roundMetric(minutes30),
       recent: recent.filter((item) => item.date),
+      activities: [...totals.entries()].map(([activity, total]) => ({
+        activity,
+        count: total.count,
+        minutes: roundMetric(total.minutes) ?? 0,
+      })),
     };
   } catch {
     return undefined;
@@ -594,7 +610,7 @@ async function readClinical(
     const group = CLINICAL_GROUPS[id as keyof typeof CLINICAL_GROUPS];
     if (!group) return;
     try {
-      const samples = await records.queryClinicalRecords(id, { limit: 8, ascending: false });
+      const samples = await records.queryClinicalRecords(id, { limit: 16, ascending: false });
       const items: ClinicalItem[] = [];
       for (const sample of samples) {
         const name = (sample.displayName || '').trim().slice(0, 80);
@@ -606,7 +622,7 @@ async function readClinical(
           ...(isoDay(sample.startDate) ? { date: isoDay(sample.startDate) } : {}),
         });
       }
-      if (items.length) groups[group as ClinicalGroup] = items.slice(0, 8);
+      if (items.length) groups[group as ClinicalGroup] = items.slice(0, 16);
     } catch {
       // This record type was not shared.
     }

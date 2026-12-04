@@ -49,6 +49,7 @@ export interface HealthContextPayload {
       distance_m: number | null;
       date: string;
     }>;
+    activities?: Array<{ activity: string; count: number; minutes: number }>;
   };
   cycle?: Array<{ id: string; count_30d: number; latest?: string; latest_at?: string }>;
   categories?: Array<{ id: string; count_30d: number; latest?: string; latest_at?: string }>;
@@ -65,7 +66,8 @@ export interface HealthContextPayload {
     | 'medications'
     | 'procedures'
     | 'vitals'
-    | 'coverage',
+    | 'coverage'
+    | 'notes',
     ClinicalItem[]
   >>;
   medications?: {
