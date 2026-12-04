@@ -53,10 +53,15 @@ export const AppleHealthScreen: React.FC<AppleHealthScreenProps> = ({
 
   const connect = async () => {
     setSyncing(true);
+    const previous = latest ?? summary;
     try {
       const next = await connectAndSyncHealthKit(true);
-      setLatest(next);
-      onSynced(next);
+      const shownNext =
+        next.authorized || !previous?.authorized
+          ? next
+          : { ...previous, note: next.note || previous.note };
+      setLatest(shownNext);
+      onSynced(shownNext);
     } finally {
       setSyncing(false);
     }

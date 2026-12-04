@@ -31,8 +31,9 @@ export function isCombinedHealthAuthAvailable(): boolean {
 }
 
 /**
- * One HKHealthStore.requestAuthorization(toShare: nil, read:) call.
- * The native side drops identifiers the running OS cannot construct.
+ * One read-only HealthKit authorization request.
+ * The native side drops identifiers this iOS version cannot construct, and
+ * catches the authorization exception current iOS can raise.
  */
 export async function requestCombinedReadAccess(identifiers: string[]): Promise<HealthAuthResult> {
   const native = nativeModule();

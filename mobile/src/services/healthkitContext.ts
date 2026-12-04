@@ -320,31 +320,19 @@ async function readQuantities(
 ): Promise<QuantitySummary[]> {
   const start7 = daysAgo(7, now);
   const start30 = daysAgo(30, now);
-  const rows = await mapPool(ids, 6, async (id): Promise<QuantitySummary | null> => {
-    const unit = unitForQuantity(id);
-    if (!unit) return null;
+  const rows = await mapPool(ids, 2, async (id): Promise<QuantitySummary | null> => {
     const cumulative = isCumulativeQuantity(id);
-    const preferred = cumulative
+    const stats = cumulative
       ? (['cumulativeSum', 'mostRecent'] as const)
       : (['discreteAverage', 'mostRecent'] as const);
-    const alternate = cumulative
-      ? (['discreteAverage', 'mostRecent'] as const)
-      : (['cumulativeSum', 'mostRecent'] as const);
     const identifier = id as QuantityTypeIdentifier;
-    const queryWindow = async (startDate: Date, stats: readonly ['cumulativeSum' | 'discreteAverage' | 'mostRecent', ...Array<'cumulativeSum' | 'discreteAverage' | 'mostRecent'>]) =>
+    const load = (startDate: Date) =>
       hk.queryStatisticsForQuantity(identifier, [...stats], {
         filter: { date: { startDate, endDate: now } },
-        unit,
       });
     try {
-      const load = async (startDate: Date) => {
-        try {
-          return await queryWindow(startDate, preferred);
-        } catch {
-          return queryWindow(startDate, alternate);
-        }
-      };
-      const [week, month] = await Promise.all([load(start7), load(start30)]);
+      const week = await load(start7);
+      const month = await load(start30);
       const weekSum = finite(week.sumQuantity?.quantity);
       const weekAvg = finite(week.averageQuantity?.quantity);
       const monthSum = finite(month.sumQuantity?.quantity);
@@ -361,6 +349,13 @@ async function readQuantities(
       const avg7 = cumulative && weekSum != null && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
       const avg30 = cumulative && monthSum != null && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
       if (latest == null && avg7 == null && avg30 == null) return null;
+      const unit =
+        week.mostRecentQuantity?.unit ||
+        week.sumQuantity?.unit ||
+        week.averageQuantity?.unit ||
+        month.mostRecentQuantity?.unit ||
+        unitForQuantity(id) ||
+        '';
       return {
         id,
         unit,
@@ -445,7 +440,7 @@ async function readCategories(
   ids: readonly string[],
   now: Date,
 ): Promise<{ cycle?: HealthContextPayload['cycle']; categories?: HealthContextPayload['categories'] }> {
-  const rows = await mapPool(ids, 6, async (id) => {
+  const rows = await mapPool(ids, 2, async (id) => {
     try {
       const samples = await hk.queryCategorySamples(id as CategoryTypeIdentifier, {
         limit: 200,
@@ -700,7 +695,7 @@ async function readTodaySteps(hk: typeof HealthKit, now: Date): Promise<number |
     const stats = await hk.queryStatisticsForQuantity(
       'HKQuantityTypeIdentifierStepCount',
       ['cumulativeSum'],
-      { filter: { date: { startDate: start, endDate: now } }, unit: 'count' },
+      { filter: { date: { startDate: start, endDate: now } } },
     );
     const steps = finite(stats.sumQuantity?.quantity);
     return steps == null ? null : Math.round(steps);
@@ -731,10 +726,11 @@ export async function buildHealthContext(
   const wantsWorkouts = requestedIds.includes('HKWorkoutTypeIdentifier');
   const wantsRings = requestedIds.includes('HKActivitySummaryTypeIdentifier');
 
-  const [characteristics, metrics, sleep, mindful, categorySummary, workouts, rings, clinical, ecg, mood, medications, todaySteps] =
+  const characteristics = await readCharacteristics(hk, now);
+  const metrics = await readQuantities(hk, quantityIds, now);
+  const todaySteps = await readTodaySteps(hk, now);
+  const [sleep, mindful, categorySummary, workouts, rings, clinical, ecg, mood, medications] =
     await Promise.all([
-      readCharacteristics(hk, now),
-      readQuantities(hk, quantityIds, now),
       wantsSleep ? readSleep(hk, now) : Promise.resolve(undefined),
       wantsMindful ? readMindful(hk, now) : Promise.resolve(undefined),
       readCategories(hk, categoryIds, now),
@@ -744,7 +740,6 @@ export async function buildHealthContext(
       wantsEcg ? readEcg(hk) : Promise.resolve(undefined),
       wantsMood ? readStateOfMind(hk) : Promise.resolve(undefined),
       includeMedications ? readMedications(hk, now) : Promise.resolve(undefined),
-      readTodaySteps(hk, now),
     ]);
 
   const heart = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierHeartRate');
