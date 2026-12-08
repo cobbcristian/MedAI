@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AppState,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -20,6 +21,11 @@ import {
   refreshAuthorizedHealthKit,
   syncHealthKitIfStale,
 } from '../services/healthkit';
+
+function formatWeightLbs(kg: number | null | undefined): string {
+  if (kg == null || Number.isNaN(kg)) return '—';
+  return (kg * 2.20462).toFixed(1);
+}
 
 export const OverviewScreen: React.FC = () => {
   const { user } = useAuth();
@@ -49,6 +55,10 @@ export const OverviewScreen: React.FC = () => {
         heartRateAvg: l.heart_rate_avg ?? null,
         restingHeartRate: l.heart_rate_resting ?? null,
         sleepHours: l.sleep_hours ?? null,
+        weightKg: null,
+        bodyFatPercent: null,
+        leanBodyMassKg: null,
+        bmi: null,
         recordedDate: l.recorded_date,
         lastSyncedAt: l.synced_at ?? null,
         note: 'Loaded from your MedAI wellness log.',
@@ -73,6 +83,16 @@ export const OverviewScreen: React.FC = () => {
       };
     }, [loadData]),
   );
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      syncHealthKitIfStale().then((next) => {
+        if (next) setHealthkit(next);
+      });
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (route.params?.openHealth) {
@@ -133,9 +153,30 @@ export const OverviewScreen: React.FC = () => {
             <Text style={styles.pill}>{healthkit?.authorized ? 'Connected' : 'Ready'}</Text>
           </View>
           <Text style={styles.cardSub}>
-            Read-only Apple Health summaries — activity, vitals, sleep, workouts, cycle, labs, and records you
-            allow — stay private and are used in MedAI answers.
+            Read-only Apple Health summaries — body composition from scales like Hume, activity, vitals, sleep,
+            workouts, cycle, labs, and records you allow — stay private and are used in MedAI answers. Quest and
+            Labcorp labs sync under Connect accounts.
           </Text>
+
+          <View style={styles.metricsGrid}>
+            <View style={styles.metricTile}>
+              <Text style={styles.metricLabel}>Weight</Text>
+              <Text style={styles.metricValue}>{formatWeightLbs(healthkit?.weightKg)}</Text>
+              <Text style={styles.metricUnit}>lbs</Text>
+            </View>
+            <View style={styles.metricTile}>
+              <Text style={styles.metricLabel}>Body Fat</Text>
+              <Text style={styles.metricValue}>
+                {healthkit?.bodyFatPercent != null ? healthkit.bodyFatPercent.toFixed(1) : '—'}
+              </Text>
+              <Text style={styles.metricUnit}>%</Text>
+            </View>
+            <View style={styles.metricTile}>
+              <Text style={styles.metricLabel}>Lean Mass</Text>
+              <Text style={styles.metricValue}>{formatWeightLbs(healthkit?.leanBodyMassKg)}</Text>
+              <Text style={styles.metricUnit}>lbs</Text>
+            </View>
+          </View>
 
           <View style={styles.metricsGrid}>
             <View style={styles.metricTile}>

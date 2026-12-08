@@ -23,6 +23,11 @@ export interface HealthKitSummary {
   heartRateAvg: number | null;
   restingHeartRate: number | null;
   sleepHours: number | null;
+  /** Latest body mass from Apple Health (Hume / scale writes land here). */
+  weightKg: number | null;
+  bodyFatPercent: number | null;
+  leanBodyMassKg: number | null;
+  bmi: number | null;
   recordedDate: string;
   lastSyncedAt: string | null;
   note: string;
@@ -79,6 +84,10 @@ function emptySummary(partial: Partial<HealthKitSummary> & Pick<HealthKitSummary
     heartRateAvg: null,
     restingHeartRate: null,
     sleepHours: null,
+    weightKg: null,
+    bodyFatPercent: null,
+    leanBodyMassKg: null,
+    bmi: null,
     recordedDate: partial.recordedDate ?? todayDateKey(),
     lastSyncedAt: null,
     note: partial.note,
@@ -191,7 +200,8 @@ async function authorize(
   };
 }
 
-const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
+/** Re-read Apple Health whenever the phone is opened and the last success is older than this. */
+const STALE_AFTER_MS = 15 * 60 * 1000;
 let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
 
 export function connectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
@@ -306,6 +316,10 @@ async function runConnectAndSyncHealthKit(syncToBackend = true): Promise<HealthK
       heartRateAvg: built.heartRateAvg,
       restingHeartRate: built.restingHeartRate,
       sleepHours: built.sleepHours,
+      weightKg: built.weightKg,
+      bodyFatPercent: built.bodyFatPercent,
+      leanBodyMassKg: built.leanBodyMassKg,
+      bmi: built.bmi,
       recordedDate,
       lastSyncedAt: new Date().toISOString(),
       typesRequested: requested.length,

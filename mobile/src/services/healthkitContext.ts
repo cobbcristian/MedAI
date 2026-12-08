@@ -101,6 +101,10 @@ export interface BuiltHealth {
   heartRateAvg: number | null;
   restingHeartRate: number | null;
   sleepHours: number | null;
+  weightKg: number | null;
+  bodyFatPercent: number | null;
+  leanBodyMassKg: number | null;
+  bmi: number | null;
 }
 
 function daysAgo(days: number, now: Date): Date {
@@ -763,6 +767,10 @@ export async function buildHealthContext(
 
   const heart = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierHeartRate');
   const resting = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierRestingHeartRate');
+  const weight = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyMass');
+  const bodyFat = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyFatPercentage');
+  const lean = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierLeanBodyMass');
+  const bmiMetric = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyMassIndex');
   const context: HealthContextPayload = {
     generated_at: now.toISOString(),
     types_requested: requestedIds.length,
@@ -787,5 +795,9 @@ export async function buildHealthContext(
     heartRateAvg: heart?.avg_7d ?? null,
     restingHeartRate: resting?.latest ?? resting?.avg_7d ?? null,
     sleepHours: sleep?.last_hours ?? null,
+    weightKg: weight?.latest ?? weight?.avg_7d ?? null,
+    bodyFatPercent: bodyFat?.latest ?? bodyFat?.avg_7d ?? null,
+    leanBodyMassKg: lean?.latest ?? lean?.avg_7d ?? null,
+    bmi: bmiMetric?.latest ?? bmiMetric?.avg_7d ?? null,
   };
 }

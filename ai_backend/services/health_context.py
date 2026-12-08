@@ -353,13 +353,29 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
     return {key: clean[key] for key in ALLOWED_TOP if key in clean}
 
 
+# Body composition written by scales like Hume into Apple Health. Keep these ahead of nutrition.
+_BODY_PRIORITY = (
+    "HKQuantityTypeIdentifierBodyMass",
+    "HKQuantityTypeIdentifierBodyMassIndex",
+    "HKQuantityTypeIdentifierBodyFatPercentage",
+    "HKQuantityTypeIdentifierLeanBodyMass",
+    "HKQuantityTypeIdentifierWaistCircumference",
+    "HKQuantityTypeIdentifierHeight",
+)
+
+
 def _cap_metrics(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Keep every reading up to the cap. Past the cap, keep non-dietary rows first."""
+    """Keep every reading up to the cap. Past the cap, keep body/vitals ahead of nutrition."""
     if len(metrics) <= MAX_METRICS:
         return metrics
-    primary = [item for item in metrics if not _is_dietary(item.get("id", ""))]
+    body = [item for item in metrics if item.get("id") in _BODY_PRIORITY]
+    primary = [
+        item
+        for item in metrics
+        if item.get("id") not in _BODY_PRIORITY and not _is_dietary(item.get("id", ""))
+    ]
     dietary = [item for item in metrics if _is_dietary(item.get("id", ""))]
-    return (primary + dietary)[:MAX_METRICS]
+    return (body + primary + dietary)[:MAX_METRICS]
 
 
 def _is_dietary(identifier: str) -> bool:
@@ -459,12 +475,17 @@ def render_health_brief(context: Dict[str, Any]) -> str:
             head.append(f"{title}: {characteristics[key]}")
 
     dietary: List[str] = []
+    body_lines: List[str] = []
     for metric in context.get("metrics") or []:
         line = _metric_line(metric)
-        if _is_dietary(str(metric.get("id") or "")):
+        identifier = str(metric.get("id") or "")
+        if _is_dietary(identifier):
             dietary.append(line)
+        elif identifier in _BODY_PRIORITY:
+            body_lines.append(line)
         else:
             metric_lines.append(line)
+    metric_lines = body_lines + metric_lines
 
     sleep = context.get("sleep") or {}
     sleep_parts = []

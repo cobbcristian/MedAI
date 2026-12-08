@@ -13,7 +13,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { COLORS } from '../config/env';
 import { DashboardGroup, DashboardItem, getHealthDashboardApi } from '../services/api';
-import { getCachedHealthKitSummary, refreshAuthorizedHealthKit } from '../services/healthkit';
+import {
+  getCachedHealthKitSummary,
+  refreshAuthorizedHealthKit,
+  syncHealthKitIfStale,
+} from '../services/healthkit';
 
 const TREND: Record<string, string> = {
   up: '↑',
@@ -71,7 +75,14 @@ export const HealthDashboardScreen: React.FC = () => {
 
   useFocusEffect(
     useCallback(() => {
-      load();
+      let cancelled = false;
+      (async () => {
+        await syncHealthKitIfStale();
+        if (!cancelled) await load();
+      })();
+      return () => {
+        cancelled = true;
+      };
     }, [load]),
   );
 
@@ -94,8 +105,8 @@ export const HealthDashboardScreen: React.FC = () => {
       >
         <Text style={styles.title}>Health</Text>
         <Text style={styles.subtitle}>
-          Apple Health readings grouped like Activity, Heart, Blood, Body Measurements, and Other. Trends compare the
-          recent window with the 30-day window.
+          Apple Health readings from scales like Hume, vitals, nutrition, symptoms, and clinical records. Quest and
+          Labcorp labs sync under Connect accounts. Trends compare the recent window with the 30-day window.
         </Text>
         <View style={styles.actions}>
           <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>

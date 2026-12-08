@@ -35,12 +35,15 @@ BLOOD = (
     ("HKQuantityTypeIdentifierBloodGlucose", "Blood glucose", "mg/dL"),
 )
 BODY = (
-    ("HKQuantityTypeIdentifierBodyFatPercentage", "Body fat", "%"),
     ("HKQuantityTypeIdentifierBodyMass", "Weight", "kg"),
     ("HKQuantityTypeIdentifierBodyMassIndex", "BMI", "count"),
+    ("HKQuantityTypeIdentifierBodyFatPercentage", "Body fat", "%"),
     ("HKQuantityTypeIdentifierLeanBodyMass", "Lean body mass", "kg"),
+    ("HKQuantityTypeIdentifierWaistCircumference", "Waist circumference", "m"),
     ("HKQuantityTypeIdentifierHeight", "Height", "m"),
     ("HKQuantityTypeIdentifierBodyTemperature", "Body temperature", "degC"),
+    ("HKQuantityTypeIdentifierBasalBodyTemperature", "Basal body temperature", "degC"),
+    ("HKQuantityTypeIdentifierAppleSleepingWristTemperature", "Sleeping wrist temperature", "degC"),
 )
 OTHER_METRICS = (
     ("HKQuantityTypeIdentifierEnvironmentalAudioExposure", "Environmental audio exposure", "dBASPL"),
