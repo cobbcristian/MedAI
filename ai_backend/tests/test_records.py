@@ -609,3 +609,117 @@ def test_quest_orders_are_not_stored_as_labcorp(tmp_path, monkeypatch):
     assert synced.status_code == 200, synced.text
     loincs = {row["loinc"] for row in synced.json()["observations"]}
     assert loincs == {"2085-9"}
+
+
+def test_junction_sync_reuses_the_stored_user_instead_of_an_empty_new_one(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("JUNCTION_API_KEY", "test-key")
+    monkeypatch.setenv("JUNCTION_ENV", "sandbox")
+    calls = {"resolve": 0, "orders": []}
+
+    def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
+        if "/v2/user/resolve/" in url:
+            calls["resolve"] += 1
+            if calls["resolve"] == 1:
+                return 404, {}
+            return 200, {"user_id": "vital-empty"}
+        if url.endswith("/v2/user") and method == "POST":
+            return 200, {"user_id": "vital-with-orders"}
+        if url.endswith("/v2/link/token"):
+            return 200, {"link_web_url": "https://link.example/sandbox"}
+        if "/v3/order?" in url:
+            calls["orders"].append(unquote(url))
+            if "vital-empty" in url:
+                return 200, {"orders": []}
+            return 200, {
+                "orders": [
+                    {
+                        "id": "order-1",
+                        "results": [{"name": "LDL", "loinc": "2089-1", "result": "110", "unit": "mg/dL"}],
+                    }
+                ]
+            }
+        if url.endswith("/result"):
+            return 200, {"results": []}
+        return 500, {"message": "unexpected " + url}
+
+    monkeypatch.setattr("services.records.junction.request_json", fake_request)
+    started = client.post("/api/connections/labcorp/start", headers=headers)
+    assert started.status_code == 200, started.text
+    first = client.post("/api/connections/labcorp/sync", headers=headers)
+    assert first.status_code == 200, first.text
+    assert first.json()["observations"][0]["loinc"] == "2089-1"
+    second = client.post("/api/connections/labcorp/sync", headers=headers)
+    assert second.status_code == 200, second.text
+    assert {row["loinc"] for row in second.json()["observations"]} == {"2089-1"}
+    assert calls["resolve"] == 1
+    assert calls["orders"]
+    assert all("vital-with-orders" in url for url in calls["orders"])
+
+
+def test_epic_reconnect_keeps_clinical_summary_and_labs_when_fhir_fails(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+
+    def reads(method, url, headers, body, form):
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        if "category=laboratory" in url:
+            return 200, {"resourceType": "Bundle", "entry": [{"resource": GLUCOSE}]}
+        if "/Condition" in url:
+            return 200, {
+                "resourceType": "Bundle",
+                "entry": [{"resource": {"resourceType": "Condition", "code": {"text": "Hypertension"}}}],
+            }
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    done = _connect_epic(monkeypatch, headers, reads)
+    assert done.json()["status"] == "connected"
+
+    def failed(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST" and form and form.get("grant_type") == "authorization_code":
+            return 200, {"access_token": "new-token", "patient": "patient-1", "refresh_token": "new-refresh"}
+        return 503, {"message": "epic down"}
+
+    started = client.post("/api/connections/epic/start", headers=headers)
+    assert started.status_code == 200, started.text
+    monkeypatch.setattr("services.records.smart.request_json", failed)
+    again = client.post(
+        "/api/connections/epic/complete",
+        json={"code": "auth-code-2", "state": started.json()["state"]},
+        headers=headers,
+    )
+    assert again.status_code == 200, again.text
+    body = again.json()
+    assert body["status"] == "error"
+    assert body["connection"]["detail"]["clinical_summary"]["conditions"] == ["Hypertension"]
+    assert "new-token" not in again.text
+    stored = client.get("/api/labs/observations", headers=headers)
+    assert stored.json()["observations"][0]["loinc"] == "2345-7"
+
+
+def test_account_deletion_revokes_the_epic_grant(tmp_path, monkeypatch):
+    headers, _audit, db_file, user_id = _member(tmp_path, monkeypatch)
+    revoked_hints = []
+
+    def reads(method, url, headers=None, body=None, form=None, timeout=12):
+        if method == "POST" and form and form.get("token"):
+            revoked_hints.append(form.get("token_type_hint"))
+            return 200, {}
+        if method == "POST":
+            return 200, {"access_token": "secret-token", "patient": "patient-1", "refresh_token": "secret-refresh"}
+        return 200, {"resourceType": "Bundle", "entry": []}
+
+    _connect_epic(monkeypatch, headers, reads)
+    monkeypatch.setattr("services.records.smart.request_json", reads)
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert revoked_hints == ["refresh_token", "access_token"]
+    conn = sqlite3.connect(db_file)
+    try:
+        accounts = conn.execute(
+            "SELECT COUNT(*) FROM connected_accounts WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    assert accounts == 0
