@@ -311,6 +311,8 @@ def test_greenway_start_builds_pkce_url_against_greenway_auth(tmp_path, monkeypa
     started = client.post("/api/connections/greenway/start", headers=headers)
     assert started.status_code == 200, started.text
     url = started.json()["authorize_url"]
+    state = started.json()["state"]
+    assert state.startswith("greenway.")
     assert "auth-api.login.greenwayhealth.com/oauth2/auth-code" in url
     assert "greenway-client" in url
     assert "clinic-tenant" in url
@@ -334,6 +336,7 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     assert "offline_access" in url
     assert "sandbox-client" in url
     state = started.json()["state"]
+    assert state.startswith("epic.")
 
     def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
         if method == "POST":

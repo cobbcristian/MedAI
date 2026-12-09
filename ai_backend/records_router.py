@@ -165,7 +165,9 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
                 f"{settings['display_name']} SMART on FHIR needs {settings['credential_hint']}.",
             )
         verifier, challenge = new_pkce()
-        state = secrets.token_urlsafe(24)
+        # Prefix so the mobile callback can recover the provider after an app relaunch
+        # even if local SecureStore is empty. The full string is the OAuth state key.
+        state = f"{provider_id}.{secrets.token_urlsafe(24)}"
         save_oauth_state(state, str(user["id"]), provider_id, verifier)
         return {
             "success": True,

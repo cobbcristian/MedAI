@@ -99,6 +99,10 @@ export const ConnectAccountsScreen: React.FC = () => {
       const params = claimCallback(url);
       if (!params) return;
       const providerId = await takeSmartOAuthProvider(params.state);
+      if (!providerId) {
+        setNote('Could not tell which health system finished signing in. Start the connection again.');
+        return;
+      }
       setBusy(providerId);
       setNote(null);
       try {
