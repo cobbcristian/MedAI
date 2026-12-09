@@ -203,6 +203,10 @@ def _member(tmp_path, monkeypatch):
     monkeypatch.setenv("AUDIT_LOG_PATH", str(audit_file))
     monkeypatch.delenv("EPIC_CLIENT_ID", raising=False)
     monkeypatch.delenv("EPIC_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("GREENWAY_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GREENWAY_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("GREENWAY_TENANT_ID", raising=False)
+    monkeypatch.delenv("GREENWAY_FHIR_BASE_URL", raising=False)
     monkeypatch.delenv("JUNCTION_API_KEY", raising=False)
     monkeypatch.delenv("VITAL_API_KEY", raising=False)
     monkeypatch.setenv("JUNCTION_ENV", "sandbox")
@@ -221,14 +225,28 @@ def test_connections_degrade_without_credentials_and_sandbox_labs_reach_the_assi
     listed = client.get("/api/connections", headers=headers)
     assert listed.status_code == 200
     ids = [row["id"] for row in listed.json()["providers"]]
-    assert ids == ["apple_health", "quest", "labcorp", "function_health", "epic"]
+    assert ids == ["apple_health", "hume", "quest", "labcorp", "greenway", "function_health", "epic"]
     epic = next(row for row in listed.json()["providers"] if row["id"] == "epic")
     assert epic["credentials_present"] is False
+    greenway = next(row for row in listed.json()["providers"] if row["id"] == "greenway")
+    assert greenway["credentials_present"] is False
+    hume = next(row for row in listed.json()["providers"] if row["id"] == "hume")
+    assert hume["mode"] == "device"
 
     missing = client.post("/api/connections/epic/start", headers=headers)
     assert missing.status_code == 200
     assert missing.json()["status"] == "needs_credentials"
     assert "EPIC_CLIENT_ID" in missing.json()["message"]
+
+    missing_greenway = client.post("/api/connections/greenway/start", headers=headers)
+    assert missing_greenway.status_code == 200
+    assert missing_greenway.json()["status"] == "needs_credentials"
+    assert "GREENWAY_CLIENT_ID" in missing_greenway.json()["message"]
+
+    hume_start = client.post("/api/connections/hume/start", headers=headers)
+    assert hume_start.status_code == 200
+    assert hume_start.json()["status"] == "device"
+    assert hume_start.json()["opens"] == "apple_health"
 
     function = client.post("/api/connections/function_health/start", headers=headers)
     assert function.status_code == 200
@@ -284,6 +302,24 @@ def test_connections_degrade_without_credentials_and_sandbox_labs_reach_the_assi
     assert accounts == 0
 
 
+def test_greenway_start_builds_pkce_url_against_greenway_auth(tmp_path, monkeypatch):
+    headers, _audit, _db, _user = _member(tmp_path, monkeypatch)
+    monkeypatch.setenv("GREENWAY_CLIENT_ID", "greenway-client")
+    monkeypatch.setenv("GREENWAY_TENANT_ID", "clinic-tenant")
+    monkeypatch.delenv("GREENWAY_CLIENT_SECRET", raising=False)
+
+    started = client.post("/api/connections/greenway/start", headers=headers)
+    assert started.status_code == 200, started.text
+    url = started.json()["authorize_url"]
+    state = started.json()["state"]
+    assert state.startswith("greenway.")
+    assert "auth-api.login.greenwayhealth.com/oauth2/auth-code" in url
+    assert "greenway-client" in url
+    assert "clinic-tenant" in url
+    assert "code_challenge_method=S256" in url
+    assert "launch%2Fpatient" in url or "launch/patient" in url
+
+
 def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path, monkeypatch):
     headers, audit_file, _db, _user = _member(tmp_path, monkeypatch)
     monkeypatch.setenv("EPIC_CLIENT_ID", "sandbox-client")
@@ -300,6 +336,7 @@ def test_epic_start_builds_pkce_url_and_complete_stores_normalized_labs(tmp_path
     assert "offline_access" in url
     assert "sandbox-client" in url
     state = started.json()["state"]
+    assert state.startswith("epic.")
 
     def fake_request(method, url, headers=None, body=None, form=None, timeout=12):
         if method == "POST":

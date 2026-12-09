@@ -25,10 +25,38 @@ import {
 } from '../services/api';
 import { AppleHealthScreen } from './AppleHealthScreen';
 import { getCachedHealthKitSummary, HealthKitSummary } from '../services/healthkit';
-import { claimCallback } from '../services/oauthCallback';
+import { claimCallback, rememberSmartOAuthState, takeSmartOAuthProvider } from '../services/oauthCallback';
+
+const LOCAL_DEVICE_PROVIDERS: ConnectionProvider[] = [
+  {
+    id: 'apple_health',
+    name: 'Apple Health',
+    kind: 'device',
+    description:
+      'Activity, heart, body measurements, sleep, workouts, and Health Records on this iPhone. Hume scale readings sync here.',
+    mode: 'device',
+    configured: true,
+    credentials_present: true,
+  },
+  {
+    id: 'hume',
+    name: 'Hume',
+    kind: 'device',
+    aggregator: 'apple_health',
+    description:
+      'Hume Pod / scale body composition. Connect Apple Health and allow Body Mass, Body Fat Percentage, and Lean Body Mass.',
+    mode: 'device',
+    configured: true,
+    credentials_present: true,
+  },
+];
+
+function opensAppleHealth(provider: ConnectionProvider): boolean {
+  return provider.id === 'apple_health' || provider.id === 'hume' || provider.aggregator === 'apple_health';
+}
 
 export const ConnectAccountsScreen: React.FC = () => {
-  const [providers, setProviders] = useState<ConnectionProvider[]>([]);
+  const [providers, setProviders] = useState<ConnectionProvider[]>(LOCAL_DEVICE_PROVIDERS);
   const [observations, setObservations] = useState<LabObservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -43,8 +71,18 @@ export const ConnectAccountsScreen: React.FC = () => {
       getLabObservationsApi(),
       getCachedHealthKitSummary(),
     ]);
-    if (connections.status === 'fulfilled') setProviders(connections.value.providers || []);
-    else setNote(connections.reason instanceof Error ? connections.reason.message : 'Could not load accounts.');
+    if (connections.status === 'fulfilled') {
+      setProviders(connections.value.providers || LOCAL_DEVICE_PROVIDERS);
+    } else {
+      const message =
+        connections.reason instanceof Error ? connections.reason.message : 'Could not load accounts.';
+      setProviders(LOCAL_DEVICE_PROVIDERS);
+      setNote(
+        /404|not found/i.test(message)
+          ? 'Connect Accounts API is not on the live server yet. Quest, Labcorp, Greenway, and Epic need that deploy. Hume and Apple Health still work on this phone.'
+          : message,
+      );
+    }
     if (labs.status === 'fulfilled') setObservations(labs.value.observations || []);
     if (cached.status === 'fulfilled') setHealthkit(cached.value);
     setLoading(false);
@@ -56,23 +94,32 @@ export const ConnectAccountsScreen: React.FC = () => {
     }, [load]),
   );
 
-  const finishEpic = useCallback(
+  const finishSmart = useCallback(
     async (url: string) => {
       const params = claimCallback(url);
       if (!params) return;
-      setBusy('epic');
+      const providerId = await takeSmartOAuthProvider(params.state);
+      if (!providerId) {
+        setNote('Could not tell which health system finished signing in. Start the connection again.');
+        return;
+      }
+      setBusy(providerId);
       setNote(null);
       try {
-        const done = await completeConnectionApi('epic', params.code, params.state);
+        const done = await completeConnectionApi(providerId, params.code, params.state);
         if (done.status === 'connected') {
-          await syncConnectionApi('epic');
-          setNote('Epic MyChart records are saved for your Health answers.');
+          await syncConnectionApi(providerId);
+          setNote(
+            providerId === 'greenway'
+              ? 'Greenway Health records are saved for your Health answers.'
+              : 'Epic MyChart records are saved for your Health answers.',
+          );
         } else {
-          setNote(done.message || 'Epic did not finish connecting.');
+          setNote(done.message || 'That health system did not finish connecting.');
         }
         await load();
       } catch (err) {
-        setNote(err instanceof Error ? err.message : 'Epic connection could not be completed.');
+        setNote(err instanceof Error ? err.message : 'Health system connection could not be completed.');
       } finally {
         setBusy(null);
       }
@@ -82,18 +129,23 @@ export const ConnectAccountsScreen: React.FC = () => {
 
   useEffect(() => {
     const onUrl = ({ url }: { url: string }) => {
-      finishEpic(url);
+      finishSmart(url);
     };
     const sub = Linking.addEventListener('url', onUrl);
     Linking.getInitialURL().then((url) => {
-      if (url) finishEpic(url);
+      if (url) finishSmart(url);
     });
     return () => sub.remove();
-  }, [finishEpic]);
+  }, [finishSmart]);
 
   const connect = async (provider: ConnectionProvider) => {
-    if (provider.id === 'apple_health') {
+    if (opensAppleHealth(provider)) {
       setHealthOpen(true);
+      if (provider.id === 'hume') {
+        setNote(
+          'Hume syncs through Apple Health. Allow Body Mass, Body Fat Percentage, and Lean Body Mass, then Sync.',
+        );
+      }
       return;
     }
     setBusy(provider.id);
@@ -101,6 +153,7 @@ export const ConnectAccountsScreen: React.FC = () => {
     try {
       const started = await startConnectionApi(provider.id);
       if (started.authorize_url) {
+        if (started.state) await rememberSmartOAuthState(started.state, provider.id);
         await Linking.openURL(started.authorize_url);
         setNote('Finish signing in, then return to MedAI.');
         return;
@@ -114,6 +167,11 @@ export const ConnectAccountsScreen: React.FC = () => {
         const synced = await syncConnectionApi(provider.id);
         setNote(synced.message || 'Sandbox samples loaded.');
         await load();
+        return;
+      }
+      if (started.opens === 'apple_health') {
+        setHealthOpen(true);
+        setNote(started.message || 'Continue in Apple Health.');
         return;
       }
       setNote(started.message || 'This account is not ready to connect.');
@@ -171,8 +229,8 @@ export const ConnectAccountsScreen: React.FC = () => {
       >
         <Text style={styles.title}>Connect accounts</Text>
         <Text style={styles.subtitle}>
-          Apple Health stays on this iPhone. Quest and Labcorp use Junction. Epic MyChart health systems use SMART on
-          FHIR. Missing credentials show a message instead of failing.
+          Hume uses Apple Health on this iPhone. Quest and Labcorp use Junction. Greenway and Epic MyChart use SMART on
+          FHIR. Missing server credentials show a message instead of failing.
         </Text>
         {note ? <Text style={styles.note}>{note}</Text> : null}
         {loading ? (
@@ -201,9 +259,11 @@ export const ConnectAccountsScreen: React.FC = () => {
                       <ActivityIndicator color="#FFFFFF" />
                     ) : (
                       <Text style={styles.buttonText}>
-                        {provider.id === 'apple_health'
+                        {opensAppleHealth(provider)
                           ? healthkit?.authorized
-                            ? 'Apple Health'
+                            ? provider.id === 'hume'
+                              ? 'Open Apple Health'
+                              : 'Apple Health'
                             : 'Connect'
                           : connected
                             ? 'Reconnect'
@@ -213,12 +273,12 @@ export const ConnectAccountsScreen: React.FC = () => {
                       </Text>
                     )}
                   </TouchableOpacity>
-                  {provider.id !== 'apple_health' && provider.mode !== 'unavailable' ? (
+                  {!opensAppleHealth(provider) && provider.mode !== 'unavailable' ? (
                     <TouchableOpacity style={styles.ghost} disabled={busy != null} onPress={() => sync(provider.id)}>
                       <Text style={styles.ghostText}>Sync</Text>
                     </TouchableOpacity>
                   ) : null}
-                  {connected && provider.id !== 'apple_health' ? (
+                  {connected && !opensAppleHealth(provider) ? (
                     <TouchableOpacity style={styles.ghost} disabled={busy != null} onPress={() => disconnect(provider.id)}>
                       <Ionicons name="close" size={16} color={COLORS.ink} />
                     </TouchableOpacity>

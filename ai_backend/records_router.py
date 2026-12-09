@@ -1,4 +1,4 @@
-"""Connect accounts: Apple Health (device), Junction labs, and Epic SMART on FHIR."""
+"""Connect accounts: Apple Health / Hume, Junction labs, Epic + Greenway SMART."""
 from __future__ import annotations
 
 import json
@@ -13,11 +13,11 @@ from pydantic import BaseModel
 from services.health_dashboard import group_health_context
 from services.records.junction import client_user_id, ensure_user, fetch_results, link_url, sandbox_rows
 from services.records.providers import (
-    epic_settings,
     junction_settings,
     list_public_providers,
     provider_by_id,
     public_provider,
+    smart_settings,
 )
 from services.records.smart import (
     authorize_url,
@@ -135,13 +135,21 @@ async def health_dashboard(request: Request, user: Dict = Depends(current_user))
 async def start_connection(provider_id: str, request: Request, user: Dict = Depends(current_user)):
     provider = _require_provider(provider_id)
     _audit(request, user, "start", provider_id)
-    if provider_id == "apple_health":
+    if provider_id == "apple_health" or provider.get("aggregator") == "apple_health":
+        message = (
+            "Hume writes weight and body composition into Apple Health. "
+            "Connect Apple Health on this iPhone and allow Body Mass, Body Fat Percentage, and Lean Body Mass."
+            if provider_id == "hume"
+            else "Apple Health connects on this iPhone. MedAI reads it only after you allow access. "
+            "Hume scale readings are included when Hume writes them to Apple Health."
+        )
         return {
             "success": True,
             "provider": provider_id,
             "configured": True,
             "status": "device",
-            "message": "Apple Health connects on this iPhone. MedAI reads it only after you allow access.",
+            "opens": "apple_health",
+            "message": message,
         }
     if provider_id == "function_health":
         return _needs(
@@ -150,14 +158,16 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             "unavailable",
         )
     if provider.get("aggregator") == "smart":
-        settings = epic_settings()
+        settings = smart_settings(provider_id)
         if not settings["configured"]:
             return _needs(
                 provider_id,
-                "Epic SMART on FHIR needs EPIC_CLIENT_ID from an open.epic app with patient-standalone launch.",
+                f"{settings['display_name']} SMART on FHIR needs {settings['credential_hint']}.",
             )
         verifier, challenge = new_pkce()
-        state = secrets.token_urlsafe(24)
+        # Prefix so the mobile callback can recover the provider after an app relaunch
+        # even if local SecureStore is empty. The full string is the OAuth state key.
+        state = f"{provider_id}.{secrets.token_urlsafe(24)}"
         save_oauth_state(state, str(user["id"]), provider_id, verifier)
         return {
             "success": True,
@@ -165,7 +175,7 @@ async def start_connection(provider_id: str, request: Request, user: Dict = Depe
             "configured": True,
             "credentials_present": True,
             "status": "authorization_required",
-            "authorize_url": authorize_url(state, challenge),
+            "authorize_url": authorize_url(state, challenge, provider_id),
             "redirect_uri": settings["redirect_uri"],
             "state": state,
         }
@@ -248,9 +258,10 @@ async def complete_connection(
         raise HTTPException(status_code=400, detail="Authorization state is invalid. Start the connection again.")
     if not _state_is_fresh(saved["created_at"]):
         raise HTTPException(status_code=400, detail="Authorization state expired. Start the connection again.")
-    status, token_payload = exchange_code(body.code, saved["verifier"])
+    display = smart_settings(provider_id).get("display_name") or provider_id
+    status, token_payload = exchange_code(body.code, saved["verifier"], provider_id)
     if status != 200 or not isinstance(token_payload, dict) or not token_payload.get("access_token"):
-        message = "Epic did not return an access token."
+        message = f"{display} did not return an access token."
         if isinstance(token_payload, dict) and token_payload.get("message"):
             message = str(token_payload["message"])[:300]
         return {"success": True, "provider": provider_id, "status": "error", "message": message}
@@ -260,20 +271,20 @@ async def complete_connection(
             "success": True,
             "provider": provider_id,
             "status": "error",
-            "message": "Epic did not include a patient id. Confirm the app uses patient-standalone launch.",
+            "message": f"{display} did not include a patient id. Confirm the app uses patient-standalone launch.",
         }
     detail = {
         "access_token": token_payload.get("access_token"),
         "refresh_token": token_payload.get("refresh_token"),
     }
-    fetched = fetch_records(token_payload["access_token"], patient_id)
+    fetched = fetch_records(token_payload["access_token"], patient_id, provider_id)
     if not fetched.get("ok"):
         account = upsert_connected_account(str(user["id"]), provider_id, "connected", "live", patient_id, detail)
         return {
             "success": True,
             "provider": provider_id,
             "status": "error",
-            "message": fetched.get("message") or "Epic records could not be read. Saved labs were kept.",
+            "message": fetched.get("message") or f"{display} records could not be read. Saved labs were kept.",
             "observation_count": 0,
             "connection": account,
         }
@@ -290,23 +301,31 @@ async def complete_connection(
     }
 
 
-def _read_epic(user_id: str, account: Dict[str, Any]) -> Dict[str, Any]:
+def _read_smart(user_id: str, provider_id: str, account: Dict[str, Any]) -> Dict[str, Any]:
+    display = smart_settings(provider_id).get("display_name") or provider_id
     detail = dict(account.get("detail") or {})
     token = detail.get("access_token")
     refresh = detail.get("refresh_token")
     patient_id = account.get("external_id")
     if not token or not patient_id:
-        return {"ok": False, "status": 0, "message": "Connect Epic MyChart before syncing records."}
-    fetched = fetch_records(token, patient_id)
+        return {"ok": False, "status": 0, "message": f"Connect {display} before syncing records."}
+    fetched = fetch_records(token, patient_id, provider_id)
     if fetched.get("ok") or fetched.get("status") != 401 or not refresh:
         return fetched
-    refreshed = refresh_access_token(refresh)
+    refreshed = refresh_access_token(refresh, provider_id)
     if not refreshed.get("ok"):
         return fetched
     detail["access_token"] = refreshed["access_token"]
     detail["refresh_token"] = refreshed.get("refresh_token") or refresh
-    upsert_connected_account(user_id, "epic", account.get("status") or "connected", account.get("mode") or "live", patient_id, detail)
-    return fetch_records(detail["access_token"], patient_id)
+    upsert_connected_account(
+        user_id,
+        provider_id,
+        account.get("status") or "connected",
+        account.get("mode") or "live",
+        patient_id,
+        detail,
+    )
+    return fetch_records(detail["access_token"], patient_id, provider_id)
 
 
 @router.post("/api/connections/{provider_id}/sync")
@@ -314,23 +333,24 @@ async def sync_connection(provider_id: str, request: Request, user: Dict = Depen
     provider = _require_provider(provider_id)
     _audit(request, user, "sync", provider_id)
     user_id = str(user["id"])
-    if provider_id in ("apple_health", "function_health"):
-        status = "device" if provider_id == "apple_health" else "unavailable"
+    if provider_id in ("apple_health", "hume", "function_health") or provider.get("aggregator") == "apple_health":
+        status = "unavailable" if provider_id == "function_health" else "device"
         return _needs(provider_id, public_provider(provider)["description"], status)
 
     if provider.get("aggregator") == "smart":
+        display = smart_settings(provider_id).get("display_name") or provider_id
         account = get_connected_account(user_id, provider_id)
         token = (account or {}).get("detail", {}).get("access_token") if account else None
         patient_id = (account or {}).get("external_id") if account else None
         if not token or not patient_id:
-            return _needs(provider_id, "Connect Epic MyChart before syncing records.", "needs_connection")
-        fetched = _read_epic(user_id, account)
+            return _needs(provider_id, f"Connect {display} before syncing records.", "needs_connection")
+        fetched = _read_smart(user_id, provider_id, account)
         if not fetched.get("ok"):
             return {
                 "success": True,
                 "provider": provider_id,
                 "status": "error",
-                "message": fetched.get("message") or "Epic records could not be read. Saved labs were kept.",
+                "message": fetched.get("message") or f"{display} records could not be read. Saved labs were kept.",
                 "observations": list_lab_observations(user_id),
             }
         observations = [dict(row, provider=provider_id) for row in fetched["observations"]]
@@ -421,6 +441,6 @@ async def disconnect(provider_id: str, request: Request, user: Dict = Depends(cu
         detail = account.get("detail") or {}
         token = detail.get("refresh_token") or detail.get("access_token")
         if token:
-            revoked = revoke_token(token)
+            revoked = revoke_token(token, provider_id)
     delete_connected_account(user_id, provider_id)
     return {"success": True, "provider": provider_id, "status": "disconnected", "revoked": revoked}
