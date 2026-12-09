@@ -1,6 +1,5 @@
 import ExpoModulesCore
 import HealthKit
-import MedaiHealthAuthExceptionCatcher
 
 public class MedaiHealthAuthModule: Module {
   private let healthStore = HKHealthStore()
@@ -105,6 +104,7 @@ public class MedaiHealthAuthModule: Module {
     return try await withCheckedThrowingContinuation { continuation in
       let once = ResumeOnce(continuation)
       var caught: NSError?
+      // Declared in MedaiHealthAuthExceptionCatcher.h, imported by this pod's umbrella.
       let started = MedaiHealthAuthRequestReadAuthorization(self.healthStore, types, { success, error in
         if let error {
           once.resume(throwing: error)
