@@ -124,26 +124,17 @@ function countSummaries(built: Awaited<ReturnType<typeof buildHealthContext>>): 
   );
 }
 
+/**
+ * Ask HealthKit for read access through the library's Objective-C-safe path.
+ * Do not call MedaiHealthAuth first: on current iOS that Swift module can raise
+ * an NSException that kills the process before JavaScript can catch it. Build 6
+ * shipped that path; every sync tap crashed.
+ */
 async function authorize(
   hk: typeof HealthKitTypes,
   toRead: readonly string[],
   skipped: HealthTypeSkip[],
 ): Promise<{ granted: boolean; requested: string[]; skipped: HealthTypeSkip[]; error?: string }> {
-  if (isCombinedHealthAuthAvailable()) {
-    const result = await requestCombinedReadAccess([...toRead]);
-    if (result.error !== 'combined_auth_module_unavailable') {
-      if (result.granted || !result.error) {
-        return {
-          granted: result.granted,
-          requested: result.requested,
-          skipped: [...skipped, ...result.skipped],
-          error: result.error,
-        };
-      }
-      skipped = [...skipped, ...result.skipped];
-    }
-  }
-
   const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
   const clinical = toRead.filter((id) => id.startsWith('HKClinicalTypeIdentifier'));
   let available = standard;
@@ -160,14 +151,42 @@ async function authorize(
     available = standard;
   }
 
-  const granted = await hk.requestAuthorization({
-    toRead: available as ObjectTypeIdentifier[],
-  });
+  let granted = false;
+  try {
+    granted = await hk.requestAuthorization({
+      toRead: available as ObjectTypeIdentifier[],
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'HealthKit authorization failed.';
+    // Last resort: the combined native module, which now catches ObjC exceptions.
+    if (isCombinedHealthAuthAvailable()) {
+      try {
+        const result = await requestCombinedReadAccess([...available, ...clinical]);
+        if (result.granted) {
+          return {
+            granted: true,
+            requested: result.requested,
+            skipped: [...skipped, ...result.skipped],
+            error: result.error,
+          };
+        }
+        skipped = [...skipped, ...result.skipped];
+      } catch {
+        // Fall through with the library error.
+      }
+    }
+    return {
+      granted: false,
+      requested: [],
+      skipped,
+      error: message.slice(0, 180),
+    };
+  }
+
   const records = getClinicalReader();
   let clinicalRequested: string[] = [];
   if (granted && clinical.length && records?.supportsHealthRecords()) {
     try {
-      // A second sheet only happens when the combined native module is missing.
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const recordsApi = require('@react-native-healthkit/health-records') as {
         requestAuthorization: (ids: string[]) => Promise<boolean>;
@@ -204,9 +223,12 @@ async function authorize(
 const STALE_AFTER_MS = 15 * 60 * 1000;
 let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
 
-export function connectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
+export function connectAndSyncHealthKit(
+  syncToBackend = true,
+  options: { skipAuthorization?: boolean } = {},
+): Promise<HealthKitSummary> {
   if (healthSyncInFlight) return healthSyncInFlight;
-  const run = runConnectAndSyncHealthKit(syncToBackend).finally(() => {
+  const run = runConnectAndSyncHealthKit(syncToBackend, options).finally(() => {
     if (healthSyncInFlight === run) healthSyncInFlight = null;
   });
   healthSyncInFlight = run;
@@ -218,7 +240,9 @@ export async function refreshAuthorizedHealthKit(
   previous: HealthKitSummary | null,
 ): Promise<HealthKitSummary | null> {
   if (!previous?.authorized) return previous;
-  const next = await connectAndSyncHealthKit(true);
+  // Never re-open the HealthKit permission API on a refresh. On current iOS that
+  // call can raise a process-killing exception even when access was already granted.
+  const next = await connectAndSyncHealthKit(true, { skipAuthorization: true });
   if (next.authorized) return next;
   return {
     ...previous,
@@ -235,7 +259,10 @@ export async function syncHealthKitIfStale(): Promise<HealthKitSummary | null> {
   return refreshAuthorizedHealthKit(cached);
 }
 
-async function runConnectAndSyncHealthKit(syncToBackend = true): Promise<HealthKitSummary> {
+async function runConnectAndSyncHealthKit(
+  syncToBackend = true,
+  options: { skipAuthorization?: boolean } = {},
+): Promise<HealthKitSummary> {
   const recordedDate = todayDateKey();
   const hk = getHealthKitModule();
   if (!hk) {
@@ -253,57 +280,74 @@ async function runConnectAndSyncHealthKit(syncToBackend = true): Promise<HealthK
     }
 
     const plan = readPlanForIos(currentIosVersion());
-    const auth = await authorize(hk, plan.toRead, [...plan.skipped]);
-    let requested = auth.requested;
-    const skipped = auth.skipped;
+    const cached = await getCachedHealthKitSummary();
+    const alreadyAuthorized = Boolean(options.skipAuthorization || cached?.authorized);
+    let requested = [...plan.toRead];
+    let skipped = [...plan.skipped];
+    let medicationsReady = alreadyAuthorized && plan.perObjectMedications;
 
-    if (auth.granted && plan.perObjectVision) {
-      try {
-        await hk.requestPerObjectReadAuthorization('HKVisionPrescriptionTypeIdentifier');
-        requested = [...requested, 'HKVisionPrescriptionTypeIdentifier'];
-      } catch {
-        skipped.push({
-          id: 'HKVisionPrescriptionTypeIdentifier',
-          reason: 'per_object_authorization_unavailable',
-        });
+    if (alreadyAuthorized) {
+      if (plan.perObjectVision) requested = [...requested, 'HKVisionPrescriptionTypeIdentifier'];
+      if (plan.perObjectMedications) {
+        requested = [
+          ...requested,
+          'HKUserAnnotatedMedicationTypeIdentifier',
+          'HKMedicationDoseEventType',
+        ];
       }
-    }
-    let medicationsReady = false;
-    if (auth.granted && plan.perObjectMedications) {
-      try {
-        medicationsReady = await hk.requestMedicationsAuthorization();
-        if (medicationsReady) {
-          requested = [
-            ...requested,
-            'HKUserAnnotatedMedicationTypeIdentifier',
-            'HKMedicationDoseEventType',
-          ];
-        } else {
+    } else {
+      const auth = await authorize(hk, plan.toRead, [...plan.skipped]);
+      requested = auth.requested;
+      skipped = auth.skipped;
+
+      if (auth.granted && plan.perObjectVision) {
+        try {
+          await hk.requestPerObjectReadAuthorization('HKVisionPrescriptionTypeIdentifier');
+          requested = [...requested, 'HKVisionPrescriptionTypeIdentifier'];
+        } catch {
           skipped.push({
-            id: 'HKUserAnnotatedMedicationTypeIdentifier',
-            reason: 'medications_authorization_unavailable',
+            id: 'HKVisionPrescriptionTypeIdentifier',
+            reason: 'per_object_authorization_unavailable',
           });
         }
-      } catch {
-        skipped.push({
-          id: 'HKUserAnnotatedMedicationTypeIdentifier',
-          reason: 'medications_api_unavailable_until_ios_26',
+      }
+      medicationsReady = false;
+      if (auth.granted && plan.perObjectMedications) {
+        try {
+          medicationsReady = await hk.requestMedicationsAuthorization();
+          if (medicationsReady) {
+            requested = [
+              ...requested,
+              'HKUserAnnotatedMedicationTypeIdentifier',
+              'HKMedicationDoseEventType',
+            ];
+          } else {
+            skipped.push({
+              id: 'HKUserAnnotatedMedicationTypeIdentifier',
+              reason: 'medications_authorization_unavailable',
+            });
+          }
+        } catch {
+          skipped.push({
+            id: 'HKUserAnnotatedMedicationTypeIdentifier',
+            reason: 'medications_api_unavailable_until_ios_26',
+          });
+        }
+      }
+
+      if (!auth.granted) {
+        return emptySummary({
+          available: true,
+          authorized: false,
+          recordedDate,
+          typesRequested: requested.length,
+          skipped,
+          note:
+            auth.error && auth.error !== 'combined_auth_module_unavailable'
+              ? `Apple Health access was not granted. ${auth.error}`
+              : 'Apple Health access was not granted. You can allow it in the Health app under Sharing.',
         });
       }
-    }
-
-    if (!auth.granted) {
-      return emptySummary({
-        available: true,
-        authorized: false,
-        recordedDate,
-        typesRequested: requested.length,
-        skipped,
-        note:
-          auth.error && auth.error !== 'combined_auth_module_unavailable'
-            ? `Apple Health access was not granted. ${auth.error}`
-            : 'Apple Health access was not granted. You can allow it in the Health app under Sharing.',
-      });
     }
 
     const built = await buildHealthContext(hk, requested, getClinicalReader(), medicationsReady);

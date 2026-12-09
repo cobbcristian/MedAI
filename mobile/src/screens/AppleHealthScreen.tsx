@@ -55,7 +55,11 @@ export const AppleHealthScreen: React.FC<AppleHealthScreenProps> = ({
     setSyncing(true);
     const previous = latest ?? summary;
     try {
-      const next = await connectAndSyncHealthKit(true);
+      // If access was already granted, only re-read. Calling requestAuthorization
+      // again on current iOS can kill the app even when permissions are Full Access.
+      const next = await connectAndSyncHealthKit(true, {
+        skipAuthorization: Boolean(previous?.authorized),
+      });
       const shownNext =
         next.authorized || !previous?.authorized
           ? next
