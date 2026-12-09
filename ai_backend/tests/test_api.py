@@ -604,9 +604,26 @@ def test_health_brief_omits_gaps_and_keeps_vitals_ahead_of_nutrition():
     }
     clean = sanitize_health_context(payload)
     ids = [item["id"] for item in clean["metrics"]]
-    assert len(ids) == MAX_METRICS
+    assert len(ids) == 92
     assert "HKQuantityTypeIdentifierStepCount" in ids
     assert "HKQuantityTypeIdentifierHeartRate" in ids
+
+    overflow_dietary = [
+        {
+            "id": f"HKQuantityTypeIdentifierDietaryMarker{index}",
+            "unit": "g",
+            "latest": 1,
+            "avg_7d": 1,
+            "avg_30d": 1,
+            "trend": "flat",
+        }
+        for index in range(MAX_METRICS)
+    ]
+    overflow = sanitize_health_context({"metrics": overflow_dietary + [steps, heart]})
+    overflow_ids = [item["id"] for item in overflow["metrics"]]
+    assert len(overflow_ids) == MAX_METRICS
+    assert "HKQuantityTypeIdentifierStepCount" in overflow_ids
+    assert "HKQuantityTypeIdentifierHeartRate" in overflow_ids
 
     brief = render_health_brief(clean)
     assert "None" not in brief

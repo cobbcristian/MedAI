@@ -1,7 +1,10 @@
 """Group a stored Apple Health summary the way the Health dashboard renders it."""
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional
+
+_CAMEL = re.compile(r"([a-z0-9])([A-Z])")
 
 # Quantity identifiers the dashboard always lists, even when Apple Health has no sample yet.
 ACTIVITY = (
@@ -32,12 +35,15 @@ BLOOD = (
     ("HKQuantityTypeIdentifierBloodGlucose", "Blood glucose", "mg/dL"),
 )
 BODY = (
-    ("HKQuantityTypeIdentifierBodyFatPercentage", "Body fat", "%"),
     ("HKQuantityTypeIdentifierBodyMass", "Weight", "kg"),
     ("HKQuantityTypeIdentifierBodyMassIndex", "BMI", "count"),
+    ("HKQuantityTypeIdentifierBodyFatPercentage", "Body fat", "%"),
     ("HKQuantityTypeIdentifierLeanBodyMass", "Lean body mass", "kg"),
+    ("HKQuantityTypeIdentifierWaistCircumference", "Waist circumference", "m"),
     ("HKQuantityTypeIdentifierHeight", "Height", "m"),
     ("HKQuantityTypeIdentifierBodyTemperature", "Body temperature", "degC"),
+    ("HKQuantityTypeIdentifierBasalBodyTemperature", "Basal body temperature", "degC"),
+    ("HKQuantityTypeIdentifierAppleSleepingWristTemperature", "Sleeping wrist temperature", "degC"),
 )
 OTHER_METRICS = (
     ("HKQuantityTypeIdentifierEnvironmentalAudioExposure", "Environmental audio exposure", "dBASPL"),
@@ -93,7 +99,7 @@ def group_health_context(context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     mindful = context.get("mindful") if isinstance(context.get("mindful"), dict) else {}
     clinical = context.get("clinical") if isinstance(context.get("clinical"), dict) else {}
     clinical_bits = []
-    for group in ("labs", "conditions", "medications", "immunizations", "allergies", "vitals", "procedures", "coverage"):
+    for group in ("labs", "conditions", "medications", "immunizations", "allergies", "vitals", "procedures", "coverage", "notes"):
         count = len(clinical.get(group) or [])
         if count:
             clinical_bits.append(f"{group} {count}")
@@ -151,24 +157,218 @@ def group_health_context(context: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         ),
     ]
 
+    heart = rows(HEART)
+    blood = rows(BLOOD)
+    body = rows(BODY)
     used = set(CANONICAL_IDS)
-    extras = []
+    used.update(
+        {
+            "HKWorkoutTypeIdentifier",
+            "HKCategoryTypeIdentifierSleepAnalysis",
+            "HKCategoryTypeIdentifierMindfulSession",
+            "HKClinicalTypeIdentifier",
+        }
+    )
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "activity": [],
+        "heart": [],
+        "blood": [],
+        "body": [],
+        "mobility": [],
+        "respiratory": [],
+        "hearing": [],
+        "nutrition": [],
+        "reproductive": [],
+        "symptoms": [],
+        "other": [],
+    }
+
+    def add_extra(identifier: str, item: Dict[str, Any]) -> None:
+        if identifier in used:
+            return
+        used.add(identifier)
+        buckets[_bucket(identifier)].append(item)
+
     for metric in context.get("metrics") or []:
         if not isinstance(metric, dict):
             continue
         identifier = metric.get("id")
-        if not isinstance(identifier, str) or identifier in used:
+        if not isinstance(identifier, str):
             continue
-        extras.append(_metric_item(identifier, identifier, metric.get("unit") or "", metric))
-        if len(extras) >= 24:
-            break
-    other.extend(extras)
+        add_extra(identifier, _metric_item(identifier, _pretty(identifier), metric.get("unit") or "", metric))
+
+    for source in (context.get("cycle") or [], context.get("categories") or []):
+        if not isinstance(source, list):
+            continue
+        for row in source:
+            if not isinstance(row, dict):
+                continue
+            identifier = row.get("id") or row.get("name")
+            if not isinstance(identifier, str) or not identifier:
+                continue
+            latest = row.get("latest")
+            add_extra(
+                identifier,
+                _special(
+                    identifier,
+                    _pretty(identifier),
+                    "",
+                    None,
+                    None,
+                    row.get("count_30d"),
+                    "unknown",
+                    str(latest) if latest else None,
+                ),
+            )
+
+    for item in workouts.get("activities") or []:
+        if not isinstance(item, dict):
+            continue
+        activity_name = item.get("activity")
+        if not isinstance(activity_name, str) or not activity_name:
+            continue
+        activity_id = f"workout-activity-{activity_name}"
+        if activity_id in used:
+            continue
+        used.add(activity_id)
+        minutes = item.get("minutes")
+        count = item.get("count")
+        buckets["activity"].append(
+            _special(
+                activity_id,
+                activity_name,
+                "min",
+                minutes,
+                item.get("minutes_7d"),
+                minutes,
+                "unknown",
+                f"{count} sessions in 30 days" if count is not None else None,
+            )
+        )
+
+    activity.extend(buckets["activity"])
+    heart.extend(buckets["heart"])
+    blood.extend(buckets["blood"])
+    body.extend(buckets["body"])
+    other.extend(buckets["other"])
 
     groups = [
         {"id": "activity", "title": "Activity", "items": activity},
-        {"id": "heart", "title": "Heart", "items": rows(HEART)},
-        {"id": "blood", "title": "Blood", "items": rows(BLOOD)},
-        {"id": "body", "title": "Body Measurements", "items": rows(BODY)},
-        {"id": "other", "title": "Other", "items": other},
+        {"id": "heart", "title": "Heart", "items": heart},
+        {"id": "blood", "title": "Blood", "items": blood},
+        {"id": "body", "title": "Body Measurements", "items": body},
     ]
+    for group_id, title in (
+        ("mobility", "Mobility"),
+        ("respiratory", "Respiratory"),
+        ("hearing", "Hearing"),
+        ("nutrition", "Nutrition"),
+        ("reproductive", "Reproductive Health"),
+        ("symptoms", "Symptoms"),
+    ):
+        if buckets[group_id]:
+            groups.append({"id": group_id, "title": title, "items": buckets[group_id]})
+    groups.append({"id": "other", "title": "Other", "items": other})
     return {"groups": groups}
+
+
+def _pretty(identifier: str) -> str:
+    name = identifier
+    for prefix in (
+        "HKQuantityTypeIdentifier",
+        "HKCategoryTypeIdentifier",
+        "HKClinicalTypeIdentifier",
+        "HKCorrelationTypeIdentifier",
+    ):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    return _CAMEL.sub(r"\1 \2", name).replace("_", " ").strip() or identifier
+
+
+def _bucket(identifier: str) -> str:
+    if "Dietary" in identifier or identifier.endswith("NumberOfAlcoholicBeverages"):
+        return "nutrition"
+    if any(
+        token in identifier
+        for token in (
+            "HeartRate",
+            "AtrialFibrillation",
+            "PeripheralPerfusion",
+            "Electrodermal",
+            "HighHeartRate",
+            "LowHeartRate",
+            "IrregularHeart",
+            "Hypertension",
+        )
+    ):
+        return "heart"
+    if any(token in identifier for token in ("BloodPressure", "BloodGlucose", "Insulin", "BloodAlcohol")):
+        return "blood"
+    if any(
+        token in identifier
+        for token in ("BodyMass", "BodyFat", "LeanBody", "Height", "Waist", "BodyTemperature", "BasalBody")
+    ):
+        return "body"
+    if "Audio" in identifier:
+        return "hearing"
+    if any(
+        token in identifier
+        for token in (
+            "Respiratory",
+            "OxygenSaturation",
+            "VO2Max",
+            "Inhaler",
+            "ForcedExpiratory",
+            "ForcedVital",
+            "PeakExpiratory",
+        )
+    ):
+        return "respiratory"
+    if "HeartRate" not in identifier and any(
+        token in identifier for token in ("Walking", "Stair", "Steadiness", "SixMinute")
+    ):
+        return "mobility"
+    if any(
+        token in identifier
+        for token in (
+            "Step",
+            "Distance",
+            "Energy",
+            "Flights",
+            "Exercise",
+            "Stand",
+            "MoveTime",
+            "Swim",
+            "Cycling",
+            "Running",
+            "NikeFuel",
+            "PushCount",
+            "Rowing",
+            "Paddle",
+            "Skating",
+            "Skiing",
+        )
+    ):
+        return "activity"
+    if any(
+        token in identifier
+        for token in (
+            "Menstrual",
+            "Pregnancy",
+            "Ovulation",
+            "Cervical",
+            "Contraceptive",
+            "Lactation",
+            "Menopause",
+            "Progesterone",
+            "Intermenstrual",
+            "Bleeding",
+            "Sexual",
+            "Vaginal",
+        )
+    ):
+        return "reproductive"
+    if identifier.startswith("HKCategoryTypeIdentifier"):
+        return "symptoms"
+    return "other"

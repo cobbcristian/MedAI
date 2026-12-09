@@ -1,0 +1,4 @@
+module MedaiHealthAuthExceptionCatcher {
+  header "MedaiHealthAuthExceptionCatcher.h"
+  export *
+}

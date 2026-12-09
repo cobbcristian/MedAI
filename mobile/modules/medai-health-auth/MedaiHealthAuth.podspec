@@ -18,7 +18,11 @@ Pod::Spec.new do |s|
   s.frameworks = 'HealthKit'
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
-    'SWIFT_COMPILATION_MODE' => 'wholemodule'
+    'SWIFT_COMPILATION_MODE' => 'wholemodule',
+    'HEADER_SEARCH_PATHS' => '$(inherited) $(PODS_TARGET_SRCROOT)/ios',
+    'OTHER_SWIFT_FLAGS' => '$(inherited) -Xcc -fmodule-map-file=$(PODS_TARGET_SRCROOT)/ios/MedaiHealthAuthExceptionCatcher.modulemap'
   }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
+  s.private_header_files = 'ios/MedaiHealthAuthExceptionCatcher.h'
+  s.preserve_paths = 'ios/MedaiHealthAuthExceptionCatcher.modulemap'
 end
