@@ -25,16 +25,38 @@ import {
 } from '../services/api';
 import { AppleHealthScreen } from './AppleHealthScreen';
 import { getCachedHealthKitSummary, HealthKitSummary } from '../services/healthkit';
-import { claimCallback } from '../services/oauthCallback';
+import { claimCallback, rememberSmartOAuthState, takeSmartOAuthProvider } from '../services/oauthCallback';
 
-const pendingSmartByState = new Map<string, string>();
+const LOCAL_DEVICE_PROVIDERS: ConnectionProvider[] = [
+  {
+    id: 'apple_health',
+    name: 'Apple Health',
+    kind: 'device',
+    description:
+      'Activity, heart, body measurements, sleep, workouts, and Health Records on this iPhone. Hume scale readings sync here.',
+    mode: 'device',
+    configured: true,
+    credentials_present: true,
+  },
+  {
+    id: 'hume',
+    name: 'Hume',
+    kind: 'device',
+    aggregator: 'apple_health',
+    description:
+      'Hume Pod / scale body composition. Connect Apple Health and allow Body Mass, Body Fat Percentage, and Lean Body Mass.',
+    mode: 'device',
+    configured: true,
+    credentials_present: true,
+  },
+];
 
 function opensAppleHealth(provider: ConnectionProvider): boolean {
   return provider.id === 'apple_health' || provider.id === 'hume' || provider.aggregator === 'apple_health';
 }
 
 export const ConnectAccountsScreen: React.FC = () => {
-  const [providers, setProviders] = useState<ConnectionProvider[]>([]);
+  const [providers, setProviders] = useState<ConnectionProvider[]>(LOCAL_DEVICE_PROVIDERS);
   const [observations, setObservations] = useState<LabObservation[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,15 +72,14 @@ export const ConnectAccountsScreen: React.FC = () => {
       getCachedHealthKitSummary(),
     ]);
     if (connections.status === 'fulfilled') {
-      setProviders(connections.value.providers || []);
-      setNote(null);
+      setProviders(connections.value.providers || LOCAL_DEVICE_PROVIDERS);
     } else {
       const message =
         connections.reason instanceof Error ? connections.reason.message : 'Could not load accounts.';
-      setProviders([]);
+      setProviders(LOCAL_DEVICE_PROVIDERS);
       setNote(
         /404|not found/i.test(message)
-          ? 'Connect Accounts API is not on the live server yet. Quest, Labcorp, Greenway, and Epic need that deploy. Hume still works through Apple Health on this phone.'
+          ? 'Connect Accounts API is not on the live server yet. Quest, Labcorp, Greenway, and Epic need that deploy. Hume and Apple Health still work on this phone.'
           : message,
       );
     }
@@ -77,8 +98,7 @@ export const ConnectAccountsScreen: React.FC = () => {
     async (url: string) => {
       const params = claimCallback(url);
       if (!params) return;
-      const providerId = pendingSmartByState.get(params.state) || 'epic';
-      pendingSmartByState.delete(params.state);
+      const providerId = await takeSmartOAuthProvider(params.state);
       setBusy(providerId);
       setNote(null);
       try {
@@ -129,7 +149,7 @@ export const ConnectAccountsScreen: React.FC = () => {
     try {
       const started = await startConnectionApi(provider.id);
       if (started.authorize_url) {
-        if (started.state) pendingSmartByState.set(started.state, provider.id);
+        if (started.state) await rememberSmartOAuthState(started.state, provider.id);
         await Linking.openURL(started.authorize_url);
         setNote('Finish signing in, then return to MedAI.');
         return;
