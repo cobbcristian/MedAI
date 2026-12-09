@@ -62,6 +62,8 @@ const UNIT_OVERRIDE: Record<string, string> = {
   HKQuantityTypeIdentifierUVExposure: 'count',
 };
 
+// Audio exposure and physical effort are discrete. A cumulative sum on them
+// makes HealthKit raise NSInvalidArgumentException, which JavaScript cannot catch.
 const CUMULATIVE_MARKERS = [
   'Dietary',
   'Distance',
@@ -80,8 +82,6 @@ const CUMULATIVE_MARKERS = [
   'SleepingBreathingDisturbances',
   'UVExposure',
   'InsulinDelivery',
-  'AudioExposure',
-  'PhysicalEffort',
   'NikeFuel',
 ];
 

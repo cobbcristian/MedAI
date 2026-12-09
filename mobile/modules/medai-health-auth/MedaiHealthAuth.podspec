@@ -21,4 +21,9 @@ Pod::Spec.new do |s|
     'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
+  # Public so the generated umbrella imports it into this pod's own module.
+  # Same-target Swift then calls the catcher with no separate Clang module.
+  # A module map passed only via OTHER_SWIFT_FLAGS is invisible to the app
+  # target's explicit-module scan (Xcode: Unable to resolve module dependency).
+  s.public_header_files = 'ios/MedaiHealthAuthExceptionCatcher.h'
 end

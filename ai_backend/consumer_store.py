@@ -714,14 +714,39 @@ _SECRET_DETAIL_KEYS = {
 
 
 def _public_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        key: value
-        for key, value in detail.items()
-        if key not in _SECRET_DETAIL_KEYS and not str(key).endswith("_enc")
-    }
+    return {key: value for key, value in detail.items() if key not in _SECRET_DETAIL_KEYS}
+
+
+def _seal_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
+    from services.records.token_crypto import encrypt_secret
+
+    sealed: Dict[str, Any] = {}
+    for key, value in detail.items():
+        if key in _SECRET_DETAIL_KEYS and isinstance(value, str) and value:
+            sealed[key] = encrypt_secret(value)
+        else:
+            sealed[key] = value
+    return sealed
+
+
+def _open_detail(detail: Dict[str, Any]) -> Dict[str, Any]:
+    from services.records.token_crypto import decrypt_secret
+
+    opened: Dict[str, Any] = {}
+    for key, value in detail.items():
+        if key in _SECRET_DETAIL_KEYS and isinstance(value, str) and value:
+            try:
+                opened[key] = decrypt_secret(value)
+            except Exception:
+                opened[key] = ""
+        else:
+            opened[key] = value
+    return opened
 
 
 def save_oauth_state(state: str, user_id: str, provider: str, verifier: str) -> None:
+    from services.records.token_crypto import encrypt_secret
+
     _init()
     now = _now_iso()
     conn = _get_conn()
@@ -736,7 +761,7 @@ def save_oauth_state(state: str, user_id: str, provider: str, verifier: str) -> 
                 """,
                 pg,
             ),
-            (state, user_id, provider, verifier, now),
+            (state, user_id, provider, encrypt_secret(verifier), now),
         )
         conn.commit()
     finally:
@@ -761,11 +786,18 @@ def pop_oauth_state(state: str) -> Optional[Dict[str, str]]:
             return None
         cur.execute(_sql("DELETE FROM oauth_states WHERE state = ?", pg), (state,))
         conn.commit()
+        from services.records.token_crypto import decrypt_secret
+
+        verifier = row[3] or ""
+        try:
+            verifier = decrypt_secret(verifier) if verifier else ""
+        except Exception:
+            verifier = ""
         return {
             "state": row[0],
             "user_id": row[1],
             "provider": row[2],
-            "verifier": row[3],
+            "verifier": verifier,
             "created_at": row[4],
         }
     finally:
@@ -780,12 +812,9 @@ def upsert_connected_account(
     external_id: Optional[str],
     detail: Dict[str, Any],
 ) -> Dict[str, Any]:
-    from services.records.token_crypto import seal_detail
-
     _init()
     now = _now_iso()
-    stored = seal_detail(detail)
-    payload = json.dumps(stored, separators=(",", ":"))
+    payload = json.dumps(_seal_detail(detail), separators=(",", ":"))
     conn = _get_conn()
     try:
         pg = _use_pg()
@@ -815,7 +844,7 @@ def upsert_connected_account(
             "status": status,
             "mode": mode,
             "external_id": external_id,
-            "detail": stored,
+            "detail": detail,
             "updated_at": now,
         }
     )
@@ -833,7 +862,7 @@ def _account_from_row(row: Any) -> Dict[str, Any]:
         "status": row[1],
         "mode": row[2],
         "external_id": row[3],
-        "detail": detail,
+        "detail": _open_detail(detail),
         "updated_at": row[5],
     }
 
@@ -851,13 +880,7 @@ def public_connected_account(account: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def get_connected_account(user_id: str, provider: str) -> Optional[Dict[str, Any]]:
-    """Server-side row, including decrypted tokens. Do not return this from an API response.
-
-    A row that still has plaintext tokens is rewritten sealed (or with the
-    tokens removed, when RECORDS_TOKEN_KEY is unset) before it is returned.
-    """
-    from services.records.token_crypto import has_plaintext_tokens, open_detail
-
+    """Server-side row, including tokens. Do not return this from an API response."""
     _init()
     conn = _get_conn()
     try:
@@ -874,24 +897,9 @@ def get_connected_account(user_id: str, provider: str) -> Optional[Dict[str, Any
             (user_id, provider),
         )
         row = cur.fetchone()
-        if not row:
-            return None
-        account = _account_from_row(row)
+        return _account_from_row(row) if row else None
     finally:
         conn.close()
-    raw = account.get("detail") if isinstance(account.get("detail"), dict) else {}
-    opened = open_detail(raw)
-    if has_plaintext_tokens(raw):
-        upsert_connected_account(
-            user_id,
-            provider,
-            str(account.get("status") or ""),
-            str(account.get("mode") or ""),
-            account.get("external_id"),
-            opened,
-        )
-    account["detail"] = opened
-    return account
 
 
 def list_connected_accounts(user_id: str) -> List[Dict[str, Any]]:

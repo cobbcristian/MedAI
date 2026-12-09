@@ -67,7 +67,7 @@ async def _read_images(files: List[Optional[UploadFile]]) -> List[bytes]:
     for f in files:
         if f is None:
             continue
-        data = await f.read()
+        data = await f.read(MAX_IMAGE_BYTES + 1)
         if not data:
             continue
         if len(data) > MAX_IMAGE_BYTES:
@@ -297,6 +297,7 @@ async def meds_coverage(request: Request, drug: str = Query(..., min_length=2, m
     if not concept:
         raise HTTPException(status_code=404, detail="Drug not found in RxNorm")
     prods = await rxnorm.product_rxcuis(concept["rxcui"], concept.get("strength"))
+    prods = answer_mod.products_for_coverage(concept, prods)
     _audit(request, user, "read", "coverage", pk)
     cov = await answer_mod._coverage_for(pk, [p["rxcui"] for p in prods], days_supply)
     names = {p["rxcui"]: p["name"] for p in prods}

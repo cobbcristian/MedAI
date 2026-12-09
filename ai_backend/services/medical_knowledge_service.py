@@ -18,6 +18,17 @@ from services.openai_client import (
 )
 
 
+def _fallback_answer(lead: str, brief: str, context: str) -> str:
+    """Keep external records out of the Apple Health heading."""
+    parts = [lead]
+    if brief:
+        parts.append(f"Apple Health summary:\n{brief}")
+    extra = (context or "").strip()
+    if extra:
+        parts.append(f"Known context:\n{extra}")
+    return "\n\n".join(parts)
+
+
 def _safe_text(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip())
 
@@ -256,19 +267,10 @@ class MedicalKnowledgeService:
             for idx, item in enumerate(hits)
         )
         brief = (health_brief or "").strip()
-        known = (context or "").strip()
-        prompt_context = known
+        prompt_context = context or ""
         if brief:
             summary = f"Apple Health summary:\n{brief}"
             prompt_context = f"{prompt_context}\n\n{summary}" if prompt_context else summary
-
-        def _fallback(prefix: str) -> str:
-            parts = [prefix]
-            if known:
-                parts.append("What is known about this person:\n" + known)
-            if brief:
-                parts.append("Apple Health summary:\n" + brief)
-            return "\n\n".join(parts)
 
         if self._client:
             messages: List[Dict[str, str]] = [system_message()]
@@ -287,9 +289,17 @@ class MedicalKnowledgeService:
                 )
                 answer = strip_boilerplate((completion.choices[0].message.content or "").strip())
             except Exception:
-                answer = _fallback("The assistant could not generate an answer just now. Please try again in a moment.")
+                answer = _fallback_answer(
+                    "The assistant could not generate an answer just now. Please try again in a moment.",
+                    brief,
+                    context,
+                )
         else:
-            answer = _fallback("The AI assistant is not configured on this server yet.")
+            answer = _fallback_answer(
+                "The AI assistant is not configured on this server yet.",
+                brief,
+                context,
+            )
 
         citations = [
             {

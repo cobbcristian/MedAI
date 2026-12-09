@@ -13,7 +13,8 @@ from typing import Any, Dict, List, Optional
 MAX_BRIEF_CHARS = 4500
 MAX_DEPTH = 6
 MAX_LIST = 24
-MAX_METRICS = 80
+# Apple documents 121 quantity types. Keep a reading for each one.
+MAX_METRICS = 160
 # Read past the stored cap so a vital that arrives after a long nutrition list is not dropped.
 MAX_METRICS_SCAN = 400
 MAX_STRING = 180
@@ -83,6 +84,7 @@ CLINICAL_GROUPS = {
     "procedures",
     "vitals",
     "coverage",
+    "notes",
 }
 
 TRENDS = {"up", "down", "flat", "unknown"}
@@ -127,6 +129,8 @@ def _text(value: Any, limit: int = MAX_STRING) -> Optional[str]:
 def _list_limit(key: str) -> int:
     if key == "metrics":
         return MAX_METRICS_SCAN
+    if key in ("categories", "cycle", "recent", "activities", "names"):
+        return 80
     return MAX_LIST
 
 
@@ -178,11 +182,11 @@ def _metric(item: Any) -> Optional[Dict[str, Any]]:
     return metric
 
 
-def _named_rows(value: Any) -> List[Dict[str, Any]]:
+def _named_rows(value: Any, limit: int = MAX_LIST) -> List[Dict[str, Any]]:
     if not isinstance(value, list):
         return []
     rows = []
-    for item in value[:MAX_LIST]:
+    for item in value[:limit]:
         if not isinstance(item, dict):
             continue
         name = _text(item.get("name") or item.get("activity") or item.get("id"), 80)
@@ -246,7 +250,7 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
     workouts = raw.get("workouts")
     if isinstance(workouts, dict):
         recent = []
-        for item in (workouts.get("recent") or [])[:6]:
+        for item in (workouts.get("recent") or [])[:16]:
             if not isinstance(item, dict):
                 continue
             activity = _text(item.get("activity"), 60)
@@ -261,16 +265,33 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
                     "date": _text(item.get("date"), 20) or "",
                 }
             )
+        activities = []
+        for item in (workouts.get("activities") or [])[:40]:
+            if not isinstance(item, dict):
+                continue
+            activity = _text(item.get("activity"), 60)
+            if not activity:
+                continue
+            row = {
+                "activity": activity,
+                "count": int(_number(item.get("count")) or 0),
+                "minutes": _number(item.get("minutes")) or 0,
+            }
+            minutes_7d = _number(item.get("minutes_7d"))
+            if minutes_7d is not None:
+                row["minutes_7d"] = minutes_7d
+            activities.append(row)
         clean["workouts"] = {
             "count_7d": int(_number(workouts.get("count_7d")) or 0),
             "count_30d": int(_number(workouts.get("count_30d")) or 0),
             "minutes_7d": _number(workouts.get("minutes_7d")) or 0,
             "minutes_30d": _number(workouts.get("minutes_30d")) or 0,
             "recent": recent,
+            "activities": activities,
         }
 
     for key in ("cycle", "categories"):
-        rows = _named_rows(raw.get(key))
+        rows = _named_rows(raw.get(key), 80)
         if rows:
             clean[key] = rows
 
@@ -288,7 +309,7 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
         for group in CLINICAL_GROUPS:
             rows = _named_rows(clinical.get(group))
             if rows:
-                groups[group] = rows[:8]
+                groups[group] = rows[:16]
         if groups:
             clean["clinical"] = groups
 
@@ -332,13 +353,29 @@ def sanitize_health_context(payload: Any) -> Dict[str, Any]:
     return {key: clean[key] for key in ALLOWED_TOP if key in clean}
 
 
+# Body composition written by scales like Hume into Apple Health. Keep these ahead of nutrition.
+_BODY_PRIORITY = (
+    "HKQuantityTypeIdentifierBodyMass",
+    "HKQuantityTypeIdentifierBodyMassIndex",
+    "HKQuantityTypeIdentifierBodyFatPercentage",
+    "HKQuantityTypeIdentifierLeanBodyMass",
+    "HKQuantityTypeIdentifierWaistCircumference",
+    "HKQuantityTypeIdentifierHeight",
+)
+
+
 def _cap_metrics(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Keep every reading up to the cap. Past the cap, keep non-dietary rows first."""
+    """Keep every reading up to the cap. Past the cap, keep body/vitals ahead of nutrition."""
     if len(metrics) <= MAX_METRICS:
         return metrics
-    primary = [item for item in metrics if not _is_dietary(item.get("id", ""))]
+    body = [item for item in metrics if item.get("id") in _BODY_PRIORITY]
+    primary = [
+        item
+        for item in metrics
+        if item.get("id") not in _BODY_PRIORITY and not _is_dietary(item.get("id", ""))
+    ]
     dietary = [item for item in metrics if _is_dietary(item.get("id", ""))]
-    return (primary + dietary)[:MAX_METRICS]
+    return (body + primary + dietary)[:MAX_METRICS]
 
 
 def _is_dietary(identifier: str) -> bool:
@@ -390,8 +427,41 @@ def _fit_lines(lines: List[str], limit: int = MAX_BRIEF_CHARS) -> str:
     return "\n".join(kept)
 
 
+def merge_health_context(previous: Optional[Dict[str, Any]], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep stored sections when a later Apple Health sync sends an empty or partial payload."""
+    if not isinstance(previous, dict) or not previous:
+        return incoming
+    merged = dict(previous)
+    for key, value in incoming.items():
+        if key == "metrics" and isinstance(value, list):
+            by_id = {
+                item.get("id"): item
+                for item in (merged.get("metrics") or [])
+                if isinstance(item, dict) and item.get("id")
+            }
+            for item in value:
+                if isinstance(item, dict) and item.get("id"):
+                    by_id[item["id"]] = item
+            if by_id:
+                merged["metrics"] = _cap_metrics(list(by_id.values()))
+            continue
+        if key == "clinical" and isinstance(value, dict):
+            groups = dict(merged.get("clinical") or {})
+            for group, rows in value.items():
+                if rows:
+                    groups[group] = rows
+            if groups:
+                merged["clinical"] = groups
+            continue
+        if value in (None, "", [], {}):
+            continue
+        merged[key] = value
+    return merged
+
+
 def render_health_brief(context: Dict[str, Any]) -> str:
     head: List[str] = []
+    metric_lines: List[str] = []
     characteristics = context.get("characteristics") or {}
     if characteristics.get("age_years") is not None:
         head.append(f"Age: {characteristics['age_years']} years")
@@ -405,12 +475,17 @@ def render_health_brief(context: Dict[str, Any]) -> str:
             head.append(f"{title}: {characteristics[key]}")
 
     dietary: List[str] = []
+    body_lines: List[str] = []
     for metric in context.get("metrics") or []:
         line = _metric_line(metric)
-        if _is_dietary(str(metric.get("id") or "")):
+        identifier = str(metric.get("id") or "")
+        if _is_dietary(identifier):
             dietary.append(line)
+        elif identifier in _BODY_PRIORITY:
+            body_lines.append(line)
         else:
-            head.append(line)
+            metric_lines.append(line)
+    metric_lines = body_lines + metric_lines
 
     sleep = context.get("sleep") or {}
     sleep_parts = []
@@ -477,6 +552,6 @@ def render_health_brief(context: Dict[str, Any]) -> str:
     if context.get("types_requested"):
         tail.append(f"Apple Health types included in the last read request: {context['types_requested']}")
 
-    # Vitals, sleep, workouts, and clinical rows are placed before nutrition so a
-    # long dietary list is what the character budget drops.
-    return _fit_lines(head + tail)
+    # Clinical rows and sleep are placed before quantity lines so a long metric
+    # list is what the character budget drops, after nutrition.
+    return _fit_lines(head + metric_lines + tail)

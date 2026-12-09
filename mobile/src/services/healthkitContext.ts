@@ -22,6 +22,7 @@ import {
   isQuantityIdentifier,
   unitForQuantity,
 } from './healthkitCatalog';
+import { latestQuantity, overlapMinutes } from './healthWindows';
 import type {
   ClinicalItem,
   HealthContextPayload,
@@ -65,6 +66,7 @@ const CLINICAL_GROUPS = {
   HKClinicalTypeIdentifierProcedureRecord: 'procedures',
   HKClinicalTypeIdentifierVitalSignRecord: 'vitals',
   HKClinicalTypeIdentifierCoverageRecord: 'coverage',
+  HKClinicalTypeIdentifierClinicalNoteRecord: 'notes',
 } as const;
 
 type ClinicalGroup = (typeof CLINICAL_GROUPS)[keyof typeof CLINICAL_GROUPS];
@@ -99,6 +101,10 @@ export interface BuiltHealth {
   heartRateAvg: number | null;
   restingHeartRate: number | null;
   sleepHours: number | null;
+  weightKg: number | null;
+  bodyFatPercent: number | null;
+  leanBodyMassKg: number | null;
+  bmi: number | null;
 }
 
 function daysAgo(days: number, now: Date): Date {
@@ -319,41 +325,42 @@ async function readQuantities(
 ): Promise<QuantitySummary[]> {
   const start7 = daysAgo(7, now);
   const start30 = daysAgo(30, now);
-  const rows = await mapPool(ids, 6, async (id): Promise<QuantitySummary | null> => {
-    const unit = unitForQuantity(id);
-    if (!unit) return null;
+  const rows = await mapPool(ids, 2, async (id): Promise<QuantitySummary | null> => {
     const cumulative = isCumulativeQuantity(id);
-    const preferred = cumulative
+    const stats = cumulative
       ? (['cumulativeSum', 'mostRecent'] as const)
       : (['discreteAverage', 'mostRecent'] as const);
-    const alternate = cumulative
-      ? (['discreteAverage', 'mostRecent'] as const)
-      : (['cumulativeSum', 'mostRecent'] as const);
     const identifier = id as QuantityTypeIdentifier;
-    const queryWindow = async (startDate: Date, stats: readonly ['cumulativeSum' | 'discreteAverage' | 'mostRecent', ...Array<'cumulativeSum' | 'discreteAverage' | 'mostRecent'>]) =>
+    const load = (startDate: Date) =>
       hk.queryStatisticsForQuantity(identifier, [...stats], {
         filter: { date: { startDate, endDate: now } },
-        unit,
       });
     try {
-      const load = async (startDate: Date) => {
-        try {
-          return await queryWindow(startDate, preferred);
-        } catch {
-          return queryWindow(startDate, alternate);
-        }
-      };
-      const [week, month] = await Promise.all([load(start7), load(start30)]);
+      const week = await load(start7);
+      const month = await load(start30);
       const weekSum = finite(week.sumQuantity?.quantity);
       const weekAvg = finite(week.averageQuantity?.quantity);
       const monthSum = finite(month.sumQuantity?.quantity);
       const monthAvg = finite(month.averageQuantity?.quantity);
       const weekValue = cumulative ? (weekSum ?? weekAvg) : (weekAvg ?? weekSum);
       const monthValue = cumulative ? (monthSum ?? monthAvg) : (monthAvg ?? monthSum);
-      const latest = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      const recent = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      let todayTotal: number | null = null;
+      if (cumulative) {
+        const day = await load(daysAgo(1, now));
+        todayTotal = finite(day.sumQuantity?.quantity) ?? finite(day.averageQuantity?.quantity);
+      }
+      const latest = latestQuantity(cumulative, todayTotal, recent);
       const avg7 = cumulative && weekSum != null && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
       const avg30 = cumulative && monthSum != null && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
       if (latest == null && avg7 == null && avg30 == null) return null;
+      const unit =
+        week.mostRecentQuantity?.unit ||
+        week.sumQuantity?.unit ||
+        week.averageQuantity?.unit ||
+        month.mostRecentQuantity?.unit ||
+        unitForQuantity(id) ||
+        '';
       return {
         id,
         unit,
@@ -369,17 +376,7 @@ async function readQuantities(
   const present = rows.filter((row): row is QuantitySummary => row != null);
   const primary = present.filter((row) => !row.id.includes('Dietary'));
   const dietary = present.filter((row) => row.id.includes('Dietary'));
-  return [...primary, ...dietary].slice(0, 80);
-}
-
-function minutesBetween(start: Date | string, end: Date | string, clipStart: number, clipEnd: number): number | null {
-  let from = new Date(start).getTime();
-  let to = new Date(end).getTime();
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
-  from = Math.max(from, clipStart);
-  to = Math.min(to, clipEnd);
-  if (to <= from) return null;
-  return (to - from) / 60_000;
+  return [...primary, ...dietary];
 }
 
 async function readMindful(
@@ -392,19 +389,19 @@ async function readMindful(
       ascending: false,
       filter: { date: { startDate: daysAgo(30, now), endDate: now } },
     });
-    const start30 = daysAgo(30, now).getTime();
-    const start7 = daysAgo(7, now).getTime();
-    const end = now.getTime();
+    const windowEnd = now.getTime();
+    const windowStart30 = daysAgo(30, now).getTime();
+    const cutoff7 = daysAgo(7, now).getTime();
     let minutes7 = 0;
     let minutes30 = 0;
     let counted = 0;
     for (const sample of samples) {
-      const in30 = minutesBetween(sample.startDate, sample.endDate, start30, end);
-      const in7 = minutesBetween(sample.startDate, sample.endDate, start7, end);
-      if (in30 == null && in7 == null) continue;
+      const minutes = overlapMinutes(sample.startDate, sample.endDate, windowStart30, windowEnd);
+      if (minutes == null) continue;
       counted += 1;
-      minutes30 += in30 ?? 0;
-      minutes7 += in7 ?? 0;
+      minutes30 += minutes;
+      const recent = overlapMinutes(sample.startDate, sample.endDate, cutoff7, windowEnd);
+      if (recent != null) minutes7 += recent;
     }
     if (!counted) return undefined;
     return {
@@ -448,7 +445,7 @@ async function readCategories(
   ids: readonly string[],
   now: Date,
 ): Promise<{ cycle?: HealthContextPayload['cycle']; categories?: HealthContextPayload['categories'] }> {
-  const rows = await mapPool(ids, 6, async (id) => {
+  const rows = await mapPool(ids, 2, async (id) => {
     try {
       const samples = await hk.queryCategorySamples(id as CategoryTypeIdentifier, {
         limit: 200,
@@ -469,11 +466,10 @@ async function readCategories(
     }
   });
   const present = rows.filter((row): row is NonNullable<typeof row> => row != null);
-  const cycle = present.filter((row) => CYCLE_IDS.has(row.id)).slice(0, 12);
+  const cycle = present.filter((row) => CYCLE_IDS.has(row.id));
   const categories = present
     .filter((row) => !CYCLE_IDS.has(row.id))
-    .sort((a, b) => b.count_30d - a.count_30d)
-    .slice(0, 24);
+    .sort((a, b) => b.count_30d - a.count_30d);
   return {
     ...(cycle.length ? { cycle } : {}),
     ...(categories.length ? { categories } : {}),
@@ -495,29 +491,42 @@ async function readWorkouts(
     let count7 = 0;
     let minutes7 = 0;
     let minutes30 = 0;
-    const recent = workouts.slice(0, 6).map((workout) => {
+    const totals = new Map<string, { count: number; minutes: number; minutes7: number }>();
+    const recent = workouts.slice(0, 16).map((workout) => {
       const minutes = quantityOf(workout.duration, 'minutes');
+      const activityName = workoutLabel(Number(workout.workoutActivityType));
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0, minutes7: 0 };
+      total.count += 1;
+      total.minutes += minutes ?? 0;
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
         minutes7 += minutes ?? 0;
+        total.minutes7 += minutes ?? 0;
       }
+      totals.set(activityName, total);
       minutes30 += minutes ?? 0;
       return {
-        activity: workoutLabel(Number(workout.workoutActivityType)),
+        activity: activityName,
         minutes,
         energy_kcal: quantityOf(workout.totalEnergyBurned, 'kcal'),
         distance_m: quantityOf(workout.totalDistance, 'meters'),
         date: isoDay(workout.startDate) ?? '',
       };
     });
-    for (const workout of workouts.slice(6)) {
+    for (const workout of workouts.slice(16)) {
       const minutes = quantityOf(workout.duration, 'minutes');
+      const activityName = workoutLabel(Number(workout.workoutActivityType));
+      const total = totals.get(activityName) ?? { count: 0, minutes: 0, minutes7: 0 };
+      total.count += 1;
+      total.minutes += minutes ?? 0;
       const start = new Date(workout.startDate).getTime();
       if (start >= cutoff7) {
         count7 += 1;
         minutes7 += minutes ?? 0;
+        total.minutes7 += minutes ?? 0;
       }
+      totals.set(activityName, total);
       minutes30 += minutes ?? 0;
     }
     return {
@@ -526,6 +535,12 @@ async function readWorkouts(
       minutes_7d: roundMetric(minutes7),
       minutes_30d: roundMetric(minutes30),
       recent: recent.filter((item) => item.date),
+      activities: [...totals.entries()].map(([activity, total]) => ({
+        activity,
+        count: total.count,
+        minutes: roundMetric(total.minutes) ?? 0,
+        minutes_7d: roundMetric(total.minutes7) ?? 0,
+      })),
     };
   } catch {
     return undefined;
@@ -602,7 +617,7 @@ async function readClinical(
     const group = CLINICAL_GROUPS[id as keyof typeof CLINICAL_GROUPS];
     if (!group) return;
     try {
-      const samples = await records.queryClinicalRecords(id, { limit: 8, ascending: false });
+      const samples = await records.queryClinicalRecords(id, { limit: 16, ascending: false });
       const items: ClinicalItem[] = [];
       for (const sample of samples) {
         const name = (sample.displayName || '').trim().slice(0, 80);
@@ -614,7 +629,7 @@ async function readClinical(
           ...(isoDay(sample.startDate) ? { date: isoDay(sample.startDate) } : {}),
         });
       }
-      if (items.length) groups[group as ClinicalGroup] = items.slice(0, 8);
+      if (items.length) groups[group as ClinicalGroup] = items.slice(0, 16);
     } catch {
       // This record type was not shared.
     }
@@ -703,7 +718,7 @@ async function readTodaySteps(hk: typeof HealthKit, now: Date): Promise<number |
     const stats = await hk.queryStatisticsForQuantity(
       'HKQuantityTypeIdentifierStepCount',
       ['cumulativeSum'],
-      { filter: { date: { startDate: start, endDate: now } }, unit: 'count' },
+      { filter: { date: { startDate: start, endDate: now } } },
     );
     const steps = finite(stats.sumQuantity?.quantity);
     return steps == null ? null : Math.round(steps);
@@ -734,10 +749,11 @@ export async function buildHealthContext(
   const wantsWorkouts = requestedIds.includes('HKWorkoutTypeIdentifier');
   const wantsRings = requestedIds.includes('HKActivitySummaryTypeIdentifier');
 
-  const [characteristics, metrics, sleep, mindful, categorySummary, workouts, rings, clinical, ecg, mood, medications, todaySteps] =
+  const characteristics = await readCharacteristics(hk, now);
+  const metrics = await readQuantities(hk, quantityIds, now);
+  const todaySteps = await readTodaySteps(hk, now);
+  const [sleep, mindful, categorySummary, workouts, rings, clinical, ecg, mood, medications] =
     await Promise.all([
-      readCharacteristics(hk, now),
-      readQuantities(hk, quantityIds, now),
       wantsSleep ? readSleep(hk, now) : Promise.resolve(undefined),
       wantsMindful ? readMindful(hk, now) : Promise.resolve(undefined),
       readCategories(hk, categoryIds, now),
@@ -747,11 +763,14 @@ export async function buildHealthContext(
       wantsEcg ? readEcg(hk) : Promise.resolve(undefined),
       wantsMood ? readStateOfMind(hk) : Promise.resolve(undefined),
       includeMedications ? readMedications(hk, now) : Promise.resolve(undefined),
-      readTodaySteps(hk, now),
     ]);
 
   const heart = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierHeartRate');
   const resting = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierRestingHeartRate');
+  const weight = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyMass');
+  const bodyFat = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyFatPercentage');
+  const lean = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierLeanBodyMass');
+  const bmiMetric = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyMassIndex');
   const context: HealthContextPayload = {
     generated_at: now.toISOString(),
     types_requested: requestedIds.length,
@@ -776,5 +795,9 @@ export async function buildHealthContext(
     heartRateAvg: heart?.avg_7d ?? null,
     restingHeartRate: resting?.latest ?? resting?.avg_7d ?? null,
     sleepHours: sleep?.last_hours ?? null,
+    weightKg: weight?.latest ?? weight?.avg_7d ?? null,
+    bodyFatPercent: bodyFat?.latest ?? bodyFat?.avg_7d ?? null,
+    leanBodyMassKg: lean?.latest ?? lean?.avg_7d ?? null,
+    bmi: bmiMetric?.latest ?? bmiMetric?.avg_7d ?? null,
   };
 }

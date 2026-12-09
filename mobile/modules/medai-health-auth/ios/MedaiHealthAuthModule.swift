@@ -24,26 +24,72 @@ public class MedaiHealthAuthModule: Module {
       ]
     }
 
-    var resolved = resolve(identifiers)
-    do {
-      let granted = try await request(resolved.types)
+    let resolved = resolve(identifiers)
+    if resolved.types.isEmpty {
+      return result(
+        granted: false,
+        resolved: resolved,
+        error: "No HealthKit types are available on this iOS version."
+      )
+    }
+
+    if let granted = await requestOrNil(resolved.types) {
       return result(granted: granted, resolved: resolved, error: nil)
-    } catch {
-      let clinicalIds = Set(resolved.requested.filter { $0.hasPrefix("HKClinicalTypeIdentifier") })
-      if !clinicalIds.isEmpty {
-        for id in clinicalIds {
-          resolved.requested.removeAll { $0 == id }
-          resolved.skipped.append(["id": id, "reason": "clinical_records_rejected_by_healthkit"])
-        }
-        resolved.types = Set(resolved.types.filter { !$0.identifier.hasPrefix("HKClinicalTypeIdentifier") })
-        do {
-          let granted = try await request(resolved.types)
-          return result(granted: granted, resolved: resolved, error: nil)
-        } catch {
-          return result(granted: false, resolved: resolved, error: shortError(error))
-        }
-      }
-      return result(granted: false, resolved: resolved, error: shortError(error))
+    }
+
+    let withoutClinical = without(
+      resolved,
+      matching: { $0.hasPrefix("HKClinicalTypeIdentifier") },
+      reason: "clinical_records_rejected_by_healthkit"
+    )
+    if withoutClinical.requested != resolved.requested, let granted = await requestOrNil(withoutClinical.types) {
+      return result(granted: granted, resolved: withoutClinical, error: nil)
+    }
+
+    let core = without(
+      withoutClinical,
+      matching: { id in
+        id == "HKWorkoutRouteTypeIdentifier"
+          || id == "HKDataTypeIdentifierHeartbeatSeries"
+          || id == "HKAudiogramSampleType"
+      },
+      reason: "authorization_exception"
+    )
+    if core.requested != withoutClinical.requested, let granted = await requestOrNil(core.types) {
+      return result(granted: granted, resolved: core, error: nil)
+    }
+
+    let failed = core.types.isEmpty ? withoutClinical : core
+    return result(
+      granted: false,
+      resolved: failed,
+      error: "HealthKit could not open the access sheet. Try again from the Health app."
+    )
+  }
+
+  /// HealthKit can raise and still invoke the completion. Resume at most once.
+  private final class ResumeOnce<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Error>?
+
+    init(_ continuation: CheckedContinuation<T, Error>) {
+      self.continuation = continuation
+    }
+
+    private func take() -> CheckedContinuation<T, Error>? {
+      lock.lock()
+      defer { lock.unlock() }
+      let taken = continuation
+      continuation = nil
+      return taken
+    }
+
+    func resume(returning value: T) {
+      take()?.resume(returning: value)
+    }
+
+    func resume(throwing error: Error) {
+      take()?.resume(throwing: error)
     }
   }
 
@@ -56,14 +102,48 @@ public class MedaiHealthAuthModule: Module {
       )
     }
     return try await withCheckedThrowingContinuation { continuation in
-      healthStore.requestAuthorization(toShare: nil, read: types) { success, error in
+      let once = ResumeOnce(continuation)
+      var caught: NSError?
+      // Declared in MedaiHealthAuthExceptionCatcher.h, imported by this pod's umbrella.
+      let started = MedaiHealthAuthRequestReadAuthorization(self.healthStore, types, { success, error in
         if let error {
-          continuation.resume(throwing: error)
+          once.resume(throwing: error)
         } else {
-          continuation.resume(returning: success)
+          once.resume(returning: success)
         }
+      }, &caught)
+      if !started {
+        once.resume(
+          throwing: caught
+            ?? NSError(
+              domain: "MedaiHealthAuth",
+              code: 2,
+              userInfo: [NSLocalizedDescriptionKey: "HealthKit raised an exception while requesting access."]
+            )
+        )
       }
     }
+  }
+
+  private func requestOrNil(_ types: Set<HKObjectType>) async -> Bool? {
+    if types.isEmpty { return nil }
+    do {
+      return try await request(types)
+    } catch {
+      return nil
+    }
+  }
+
+  private func without(_ resolved: Resolved, matching: (String) -> Bool, reason: String) -> Resolved {
+    let dropped = resolved.requested.filter(matching)
+    guard !dropped.isEmpty else { return resolved }
+    let kept = resolved.requested.filter { !matching($0) }
+    var next = resolve(kept)
+    for id in dropped {
+      next.skipped.append(["id": id, "reason": reason])
+    }
+    next.skipped.append(contentsOf: resolved.skipped)
+    return next
   }
 
   private func result(granted: Bool, resolved: Resolved, error: String?) -> [String: Any] {
@@ -76,12 +156,6 @@ public class MedaiHealthAuthModule: Module {
       payload["error"] = error
     }
     return payload
-  }
-
-  private func shortError(_ error: Error) -> String {
-    let message = error.localizedDescription
-    if message.count <= 180 { return message }
-    return String(message.prefix(180))
   }
 
   private func resolve(_ identifiers: [String]) -> Resolved {

@@ -310,6 +310,7 @@ export async function startConnectionApi(provider: string): Promise<{
   authorize_url?: string;
   link_url?: string;
   state?: string;
+  opens?: string;
 }> {
   return request(`/api/connections/${encodeURIComponent(provider)}/start`, { method: 'POST' });
 }
