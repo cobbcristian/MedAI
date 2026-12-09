@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
-from records_router import router as records_router
+from records_router import revoke_stored_smart_grants, router as records_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -678,6 +678,12 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             status_code=500,
             detail="Medication records could not be deleted. The account was kept so you can retry.",
         )
+    # Revoke while the sealed tokens still exist. A down health system must not
+    # block deleting the local account.
+    try:
+        revoke_stored_smart_grants(uid)
+    except Exception:
+        pass
     consumer_counts = delete_all_consumer_data(uid)
     consumer_counts.update(meds_counts)
     chat_deleted = delete_user_messages(uid)

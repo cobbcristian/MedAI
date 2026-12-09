@@ -85,7 +85,7 @@ def refresh_access_token(refresh_token: str, provider_id: str = "epic") -> Dict[
     }
 
 
-def revoke_token(token: str, provider_id: str = "epic") -> bool:
+def revoke_token(token: str, provider_id: str = "epic", token_type_hint: str = "refresh_token") -> bool:
     """Best-effort RFC 7009 revocation. A network failure does not raise."""
     settings = smart_settings(provider_id)
     explicit = (settings.get("revoke_url") or "").strip()
@@ -93,7 +93,7 @@ def revoke_token(token: str, provider_id: str = "epic") -> bool:
     status, _payload = request_json(
         "POST",
         revoke_url,
-        form=_token_form(provider_id, {"token": token, "token_type_hint": "refresh_token"}),
+        form=_token_form(provider_id, {"token": token, "token_type_hint": token_type_hint}),
     )
     return status in (200, 204)
 
