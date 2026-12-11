@@ -143,8 +143,15 @@ export const AuthProvider = ({ children }) => {
         if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
           originalRequest._retry = true;
 
+          const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
+          if (!storedRefresh) {
+            dispatch({ type: 'LOGOUT' });
+            clearStoredSession();
+            navigate('/login');
+            return Promise.reject(error);
+          }
+
           try {
-            const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
             const response = await api.post('/api/auth/refresh', {
               refreshToken: storedRefresh,
             });
@@ -163,7 +170,10 @@ export const AuthProvider = ({ children }) => {
 
             return api(originalRequest);
           } catch (refreshError) {
-            if (refreshError?.response?.status === 401) {
+            const refreshStatus = refreshError?.response?.status;
+            // 401 and 422 mean the refresh credential was rejected. Timeouts and
+            // 5xx leave the phone session in place so a blip does not sign the member out.
+            if (refreshStatus === 401 || refreshStatus === 422) {
               dispatch({ type: 'LOGOUT' });
               clearStoredSession();
               navigate('/login');
