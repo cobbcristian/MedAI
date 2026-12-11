@@ -42,7 +42,7 @@ If any real API key was pasted into a chat, a ticket, or a commit, **rotate it**
 
 ---
 
-## Advanced screening vendors (Prenuvo-style MRI · Function Health-style labs)
+## Advanced screening vendors (preventive MRI · annual lab memberships)
 
 There are **no required API keys** in this repo for Prenuvo, Function Health, or similar vendors. The product includes a **strategy playbook** at `/solutions/advanced-screening` and workflows that already support **uploaded imaging** and **uploaded lab PDFs/CSV** through your own backend.
 

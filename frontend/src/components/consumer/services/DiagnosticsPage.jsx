@@ -3,7 +3,7 @@ import ServicePage from '../ServicePage';
 
 const DiagnosticsPage = () => (
   <ServicePage
-    eyebrow="MedAI Diagnostics · Function Health model"
+    eyebrow="MedAI Diagnostics"
     title="Comprehensive bloodwork"
     lead="Cholesterol, thyroid, liver, kidney, hormones, vitamins, metabolic health, diabetes markers — tracked over time."
     image="https://images.unsplash.com/photo-1579154204601-01588f351e67?auto=format&fit=crop&w=2000&q=80"
@@ -37,7 +37,7 @@ const DiagnosticsPage = () => (
         body: 'MedAI helps you understand markers and draft questions for your clinician — never a replacement for licensed care.',
       },
     ]}
-    primaryCta={{ label: 'See Plus membership', path: '/memberships' }}
+    primaryCta={{ label: 'Choose bloodwork', path: '/shop?kind=panel' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Laboratory services require CLIA/CAP partner labs and physician relationships for abnormal-result follow-up. MedAI does not operate clinical laboratories."
   />

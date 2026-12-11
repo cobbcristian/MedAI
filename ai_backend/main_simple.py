@@ -18,9 +18,12 @@ import json
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
 
+from catalog_router import router as catalog_router
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
+from consumer_store import list_lab_results
+from services.health_context import render_entered_labs
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -223,6 +226,7 @@ app.add_middleware(
 app.include_router(copilot_router)
 app.include_router(meds_router)
 app.include_router(records_router)
+app.include_router(catalog_router)
 
 # Security headers
 @app.middleware("http")
@@ -1085,7 +1089,7 @@ MEMBERSHIP_PLANS = [
     {
         "id": "complete",
         "name": "MedAI Complete",
-        "price": 79900,
+        "price": 119900,
         "interval": "year",
         "duration": "annual",
         "features": ["Everything in Plus", "Expanded diagnostics", "Scheduled consultations", "Preventive management"],
@@ -2007,6 +2011,9 @@ async def query_medical_knowledge(
     uid = str(current_user.get("id") or "")
     context = _assistant_context(current_user, payload.context)
     brief = _store_health_context(uid, payload.health_context)
+    lab_text = render_entered_labs(list_lab_results(uid, limit=6))
+    if lab_text:
+        brief = f"{brief}\n\n{lab_text}" if brief else lab_text
     response = await run_in_threadpool(
         svc.answer_with_citations,
         payload.question,

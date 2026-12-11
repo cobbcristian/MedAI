@@ -34,8 +34,8 @@ import {
 } from '@mui/icons-material';
 
 /**
- * Strategic + integration playbook: programs comparable to Prenuvo (preventive whole-body MRI)
- * and Function Health (broad lab membership / longevity-style panels). Educational only.
+ * Strategic + integration playbook for preventive whole-body MRI and annual lab memberships.
+ * Educational only.
  */
 const AdvancedScreeningPlaybookPage = () => {
   const navigate = useNavigate();
@@ -58,9 +58,8 @@ const AdvancedScreeningPlaybookPage = () => {
       </Typography>
 
       <Alert severity="warning" icon={<WarningAmber />} sx={{ mb: 2 }}>
-        <strong>Not affiliated.</strong> MedAI is not sponsored by, endorsed by, or partnered with Prenuvo Inc. or
-        Function Health, Inc. Trademarks belong to their owners. This page describes program archetypes and how
-        software can support <em>your</em> licensed clinical model—after counsel and contracts define scope.
+        <strong>Not a clinical service.</strong> This page describes screening and lab-membership program archetypes
+        and how software can support <em>your</em> licensed clinical model—after counsel and contracts define scope.
       </Alert>
 
       <Typography variant="h6" gutterBottom sx={{ mt: 2 }}>
@@ -90,7 +89,7 @@ const AdvancedScreeningPlaybookPage = () => {
       </Paper>
 
       <Typography variant="h6" gutterBottom>
-        Function Health-style: deep lab panels &amp; membership
+        Annual lab membership: deep panels &amp; tracking
       </Typography>
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Typography variant="body2" paragraph>
@@ -239,8 +238,8 @@ const AdvancedScreeningPlaybookPage = () => {
       </Box>
 
       <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 4 }}>
-        “Prenuvo” and “Function Health” are used descriptively for well-known program archetypes. MedAI is an
-        independent software project.
+        MedAI is an independent software project. Screening and lab programs described here are archetypes, not
+        affiliations.
       </Typography>
     </Container>
   );

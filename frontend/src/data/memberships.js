@@ -1,4 +1,4 @@
-/** MedAI consumer membership tiers — Function / Hims / Prenuvo-style packaging */
+/** MedAI consumer membership tiers. */
 
 export const MEMBERSHIP_TIERS = [
   {
@@ -42,11 +42,11 @@ export const MEMBERSHIP_TIERS = [
   {
     id: 'complete',
     name: 'MedAI Complete',
-    price: 799,
+    price: 1199,
     interval: 'year',
-    priceLabel: '$799',
+    priceLabel: '$1,199',
     periodLabel: '/ year',
-    priceCents: 79900,
+    priceCents: 119900,
     description: 'Expanded diagnostics and scheduled clinician consultations.',
     features: [
       'Everything in Plus',
@@ -84,7 +84,7 @@ export const SERVICES = [
     id: 'diagnostics',
     path: '/services/diagnostics',
     title: 'MedAI Diagnostics',
-    tagline: 'Function Health model',
+    tagline: 'Preventive bloodwork',
     summary: 'Cholesterol, thyroid, liver, kidney, hormones, vitamins, metabolic health, and longitudinal bloodwork tracking.',
     cta: 'Explore bloodwork',
   },

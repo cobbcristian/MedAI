@@ -48,7 +48,7 @@ Best,
     subject: 'Operations layer for advanced screening at {{clinic}}',
     body: `Hi {{name}},
 
-Many systems are evaluating programs in the same category as Prenuvo (preventive whole-body MRI) and Function Health (broad annual lab memberships with longitudinal tracking). The bottleneck is rarely “more images or more labs”—it’s intake, consent, abnormal-result SLAs, radiologist/lab medicine review, and defensible patient communication.
+Many systems are evaluating preventive whole-body MRI and broad annual lab memberships with longitudinal tracking. The bottleneck is rarely “more images or more labs”—it’s intake, consent, abnormal-result SLAs, radiologist/lab medicine review, and defensible patient communication.
 
 MedAI is assistive software: structured intake, draft documentation your clinicians approve, PDF lab ingestion, pilot metrics, and growth ops—not a replacement for licensed imaging partners or CLIA labs.
 

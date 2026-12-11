@@ -19,6 +19,7 @@ import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { BRAND, SERVICES } from '../../data/memberships';
 
 const NAV = [
+  { label: 'Labs & scans', path: '/shop' },
   { label: 'Diagnostics', path: '/services/diagnostics' },
   { label: 'Imaging', path: '/services/imaging' },
   { label: 'Men', path: '/services/men' },

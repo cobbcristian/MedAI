@@ -14,9 +14,16 @@ const api = axios.create({
 
 // Route /medical-records/*, /api/auth/*, /api/chat/* to backend when URLs differ
 api.interceptors.request.use((config) => {
-  const useBackend = config.url?.startsWith('/medical-records') || config.url?.startsWith('/analyze') || config.url?.startsWith('/copilot') || config.url?.startsWith('/api/auth') || config.url?.startsWith('/api/chat') || config.url?.startsWith('/api/video') || config.url?.startsWith('/api/security') || config.url?.startsWith('/api/insurance') || config.url?.startsWith('/api/medications') || config.url?.startsWith('/api/ai') || config.url?.startsWith('/api/appointments') || config.url?.startsWith('/api/crisis') || config.url?.startsWith('/api/pilot-metrics') || config.url?.startsWith('/api/leads') || config.url?.startsWith('/api/outreach') || config.url?.startsWith('/api/knowledge') || config.url?.startsWith('/api/wearables') || config.url?.startsWith('/payments');
+  const useBackend = config.url?.startsWith('/medical-records') || config.url?.startsWith('/analyze') || config.url?.startsWith('/copilot') || config.url?.startsWith('/api/auth') || config.url?.startsWith('/api/chat') || config.url?.startsWith('/api/video') || config.url?.startsWith('/api/security') || config.url?.startsWith('/api/insurance') || config.url?.startsWith('/api/medications') || config.url?.startsWith('/api/ai') || config.url?.startsWith('/api/appointments') || config.url?.startsWith('/api/crisis') || config.url?.startsWith('/api/pilot-metrics') || config.url?.startsWith('/api/leads') || config.url?.startsWith('/api/outreach') || config.url?.startsWith('/api/knowledge') || config.url?.startsWith('/api/wearables') || config.url?.startsWith('/api/catalog') || config.url?.startsWith('/api/labs') || config.url?.startsWith('/payments');
   if (useBackend && AI_BACKEND_URL !== API_URL) {
     config.baseURL = AI_BACKEND_URL;
+  }
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
+    if (typeof config.headers.delete === 'function') {
+      config.headers.delete('Content-Type');
+    } else {
+      delete config.headers['Content-Type'];
+    }
   }
   return config;
 });
