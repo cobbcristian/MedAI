@@ -11,6 +11,7 @@ function clearStoredSession() {
   localStorage.removeItem('refreshToken');
   localStorage.removeItem('medaiNativeUser');
   localStorage.removeItem('medaiMembershipTier');
+  localStorage.removeItem('medaiApiUrl');
 }
 
 /** Premier is the member opened from the iOS app, not every website login. */

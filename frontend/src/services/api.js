@@ -1,9 +1,35 @@
 import axios from 'axios';
 
+const ALLOWED_API_ORIGINS = [
+  'https://medai-fl-api.azurewebsites.net',
+  'https://medai-production-45a2.up.railway.app',
+];
+
+function httpsOrigin(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return '';
+    return url.origin;
+  } catch (e) {
+    return '';
+  }
+}
+
+function allowedApiOrigins() {
+  const origins = new Set(ALLOWED_API_ORIGINS);
+  [process.env.REACT_APP_API_URL, process.env.REACT_APP_AI_BACKEND_URL].forEach((value) => {
+    const origin = httpsOrigin(value);
+    if (origin) origins.add(origin);
+  });
+  return origins;
+}
+
 function storedNativeApiUrl() {
   try {
-    const value = window.localStorage.getItem('medaiApiUrl');
-    if (value && /^https:\/\//.test(value)) return value.replace(/\/$/, '');
+    const stored = window.localStorage.getItem('medaiApiUrl');
+    const origin = httpsOrigin(stored);
+    if (origin && allowedApiOrigins().has(origin)) return origin;
+    if (stored) window.localStorage.removeItem('medaiApiUrl');
   } catch (e) {
     // localStorage can be blocked; fall through to the build-time URL.
   }
