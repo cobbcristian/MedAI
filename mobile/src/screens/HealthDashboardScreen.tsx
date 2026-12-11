@@ -12,12 +12,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { COLORS } from '../config/env';
-import { DashboardGroup, DashboardItem, getHealthDashboardApi } from '../services/api';
+import { DashboardGroup, DashboardItem, getHealthDashboardApi, isNotFoundError } from '../services/api';
 import {
   getCachedHealthKitSummary,
   refreshAuthorizedHealthKit,
   syncHealthKitIfStale,
+  syncHumeScale,
 } from '../services/healthkit';
+import { localDashboardGroups } from '../services/localDashboard';
 
 const TREND: Record<string, string> = {
   up: '↑',
@@ -60,6 +62,15 @@ export const HealthDashboardScreen: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [noteIsError, setNoteIsError] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const showPhoneReadings = useCallback(async (message: string) => {
+    const cached = await getCachedHealthKitSummary();
+    setGroups(localDashboardGroups(cached));
+    setNoteIsError(false);
+    setNote(message);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -67,11 +78,18 @@ export const HealthDashboardScreen: React.FC = () => {
       setGroups(res.dashboard?.groups || []);
       setNote(null);
     } catch (err) {
-      setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+      if (isNotFoundError(err)) {
+        await showPhoneReadings(
+          'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.',
+        );
+      } else {
+        setNoteIsError(true);
+        setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [showPhoneReadings]);
 
   useFocusEffect(
     useCallback(() => {
@@ -109,15 +127,32 @@ export const HealthDashboardScreen: React.FC = () => {
           Labcorp labs sync under Connect accounts. Trends compare the recent window with the 30-day window.
         </Text>
         <View style={styles.actions}>
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>
-            <Ionicons name="heart-outline" size={16} color="#FFFFFF" />
-            <Text style={styles.primaryText}>Sync Apple Health</Text>
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            disabled={syncing}
+            onPress={async () => {
+              setSyncing(true);
+              try {
+                await syncHumeScale();
+                await load();
+              } finally {
+                setSyncing(false);
+              }
+            }}
+          >
+            <Ionicons name="body-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.primaryText}>{syncing ? 'Syncing…' : 'Sync Hume scale'}</Text>
           </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>
+            <Text style={styles.secondaryText}>Sync Apple Health</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.actions}>
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Connect')}>
             <Text style={styles.secondaryText}>Connect accounts</Text>
           </TouchableOpacity>
         </View>
-        {note ? <Text style={styles.note}>{note}</Text> : null}
+        {note ? <Text style={noteIsError ? styles.note : styles.noteInfo}>{note}</Text> : null}
         {loading ? (
           <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />
         ) : (
@@ -162,7 +197,8 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   secondaryText: { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
-  note: { color: COLORS.danger, fontSize: 13 },
+  note: { color: COLORS.danger, fontSize: 13, lineHeight: 18 },
+  noteInfo: { color: COLORS.primaryDark, fontSize: 13, lineHeight: 18 },
   card: {
     backgroundColor: COLORS.card,
     borderRadius: 18,

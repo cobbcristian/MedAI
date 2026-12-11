@@ -17,6 +17,7 @@ import {
 import { Menu as MenuIcon, Close } from '@mui/icons-material';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { BRAND, SERVICES } from '../../data/memberships';
+import { useAuth } from '../../context/AuthContext';
 
 const NAV = [
   { label: 'Diagnostics', path: '/services/diagnostics' },
@@ -33,7 +34,16 @@ const ConsumerLayout = ({ children }) => {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const { isAuthenticated, user, loading } = useAuth();
   const isHome = location.pathname === '/';
+  const nativeSession =
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('native') === '1' ||
+      Boolean(window.localStorage.getItem('medaiNativeUser')));
+  const signedIn = isAuthenticated || nativeSession;
+  const memberLabel = signedIn
+    ? `${user?.name ? user.name.split(' ')[0] : 'Member'} · Premier`
+    : '';
 
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
@@ -88,10 +98,17 @@ const ConsumerLayout = ({ children }) => {
           )}
 
           {!isMobile && (
-            <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button color="inherit" onClick={() => navigate('/login')}>
-                Sign in
-              </Button>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              {signedIn ? (
+                <Button color="inherit" onClick={() => navigate('/memberships')}>
+                  {loading && !memberLabel ? 'Member' : memberLabel}
+                </Button>
+              ) : (
+                <Button color="inherit" onClick={() => navigate('/login')}>
+                  Sign in
+                </Button>
+              )}
+              {!signedIn && (
               <Button
                 variant="contained"
                 onClick={() => navigate('/memberships')}
@@ -105,6 +122,7 @@ const ConsumerLayout = ({ children }) => {
               >
                 Get started
               </Button>
+              )}
             </Box>
           )}
 
@@ -139,18 +157,31 @@ const ConsumerLayout = ({ children }) => {
                 <ListItemText primary={item.label} />
               </ListItemButton>
             ))}
-            <ListItemButton
-              onClick={() => {
-                setOpen(false);
-                navigate('/login');
-              }}
-            >
-              <ListItemText primary="Sign in" />
-            </ListItemButton>
+            {signedIn ? (
+              <ListItemButton
+                onClick={() => {
+                  setOpen(false);
+                  navigate('/memberships');
+                }}
+              >
+                <ListItemText primary={memberLabel || 'MedAI Premier'} secondary="Your plan" />
+              </ListItemButton>
+            ) : (
+              <ListItemButton
+                onClick={() => {
+                  setOpen(false);
+                  navigate('/login');
+                }}
+              >
+                <ListItemText primary="Sign in" />
+              </ListItemButton>
+            )}
           </List>
+          {!signedIn && (
           <Button fullWidth variant="contained" sx={{ mt: 2 }} onClick={() => { setOpen(false); navigate('/memberships'); }}>
             Get started
           </Button>
+          )}
         </Box>
       </Drawer>
 
@@ -190,9 +221,11 @@ const ConsumerLayout = ({ children }) => {
             <Button component={RouterLink} to="/terms" sx={{ color: '#A8C5BF' }}>
               Terms
             </Button>
+            {!signedIn && (
             <Button component={RouterLink} to="/login" sx={{ color: '#A8C5BF' }}>
               Member sign in
             </Button>
+            )}
           </Box>
           <Typography variant="caption" sx={{ opacity: 0.65, display: 'block', maxWidth: 680 }}>
             MedAI is a preventive-health technology platform launching first in Florida. Clinical services are provided by independent licensed healthcare professionals.

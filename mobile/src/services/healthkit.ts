@@ -223,6 +223,24 @@ async function authorize(
 const STALE_AFTER_MS = 15 * 60 * 1000;
 let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
 
+/**
+ * Re-read weight, body fat, and lean mass. Hume writes those into Apple Health.
+ * Opening the Health permission sheet again after access was granted can kill the
+ * process on current iOS, so a connected phone only re-reads.
+ */
+export async function syncHumeScale(): Promise<HealthKitSummary> {
+  const cached = await getCachedHealthKitSummary();
+  if (!cached?.authorized) {
+    return connectAndSyncHealthKit(true, { skipAuthorization: false });
+  }
+  const next = await connectAndSyncHealthKit(true, { skipAuthorization: true });
+  if (next.authorized) return next;
+  return {
+    ...cached,
+    note: next.note || cached.note,
+  };
+}
+
 export function connectAndSyncHealthKit(
   syncToBackend = true,
   options: { skipAuthorization?: boolean } = {},

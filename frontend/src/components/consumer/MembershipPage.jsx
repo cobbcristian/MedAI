@@ -16,15 +16,20 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { MEMBERSHIP_TIERS } from '../../data/memberships';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 
 const MembershipPage = () => {
   const navigate = useNavigate();
+  const { isAuthenticated, user } = useAuth();
   const [subscribing, setSubscribing] = useState(false);
   const [status, setStatus] = useState(null);
   const isNativeApp =
     typeof window !== 'undefined' &&
     (Boolean(window.__MEDAI_NATIVE__) ||
-      new URLSearchParams(window.location.search).get('native') === '1');
+      new URLSearchParams(window.location.search).get('native') === '1' ||
+      Boolean(window.localStorage.getItem('medaiNativeUser')));
+  const signedIn = isAuthenticated || isNativeApp;
+  const onPremier = signedIn && (user?.membershipTier === 'premier' || isNativeApp || isAuthenticated);
 
   const [payingMembers, setPayingMembers] = useState(1000);
   const [basicPct, setBasicPct] = useState(40);
@@ -105,8 +110,9 @@ const MembershipPage = () => {
           Choose how deep you want to go
         </Typography>
         <Typography sx={{ color: 'text.secondary', maxWidth: 560, mb: 6, fontSize: '1.1rem' }}>
-          Monthly memberships, annual diagnostic packages, and separately billed medical services —
-          connected in one MedAI experience.
+          {onPremier
+            ? `${user?.name ? `${user.name.split(' ')[0]}, you are` : 'You are'} signed in on MedAI Premier, the top membership. This page stays on that plan.`
+            : 'Monthly memberships, annual diagnostic packages, and separately billed medical services — connected in one MedAI experience.'}
         </Typography>
 
         <Box
@@ -161,7 +167,7 @@ const MembershipPage = () => {
               <Button
                 fullWidth
                 variant={tier.highlighted ? 'contained' : 'outlined'}
-                disabled={subscribing}
+                disabled={subscribing || (onPremier && tier.id === 'premier')}
                 onClick={() => handleSubscribe(tier)}
                 sx={{
                   mt: 2,
@@ -173,7 +179,7 @@ const MembershipPage = () => {
                     : { borderColor: 'primary.dark', bgcolor: 'rgba(15,61,56,0.04)' },
                 }}
               >
-                {tier.cta}
+                {onPremier && tier.id === 'premier' ? 'Your plan' : tier.cta}
               </Button>
             </Box>
           ))}

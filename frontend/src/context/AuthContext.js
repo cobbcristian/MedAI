@@ -6,13 +6,47 @@ const AuthContext = createContext();
 
 export { AuthContext };
 
-const initialState = {
-  user: null,
-  token: localStorage.getItem('token'),
-  refreshToken: localStorage.getItem('refreshToken'),
-  isAuthenticated: false,
-  loading: true,
-};
+function withPremier(user) {
+  if (!user || typeof user !== 'object') return user;
+  const role = String(user.role || 'patient').toLowerCase();
+  if (role === 'doctor' || role === 'admin') return user;
+  return { ...user, membershipTier: 'premier', membershipName: 'MedAI Premier' };
+}
+
+function readNativeSession() {
+  try {
+    const token = localStorage.getItem('token');
+    const raw = localStorage.getItem('medaiNativeUser');
+    if (!token || !raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      user: withPremier(parsed),
+      token,
+      refreshToken: localStorage.getItem('refreshToken'),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+const nativeSession = typeof window !== 'undefined' ? readNativeSession() : null;
+
+const initialState = nativeSession
+  ? {
+      user: nativeSession.user,
+      token: nativeSession.token,
+      refreshToken: nativeSession.refreshToken,
+      isAuthenticated: true,
+      loading: false,
+    }
+  : {
+      user: null,
+      token: localStorage.getItem('token'),
+      refreshToken: localStorage.getItem('refreshToken'),
+      isAuthenticated: false,
+      loading: true,
+    };
 
 const authReducer = (state, action) => {
   switch (action.type) {
@@ -105,6 +139,12 @@ export const AuthProvider = ({ children }) => {
 
             return api(originalRequest);
           } catch (refreshError) {
+            const openedFromApp =
+              typeof window !== 'undefined' &&
+              (window.__MEDAI_NATIVE__ || localStorage.getItem('medaiNativeUser'));
+            if (openedFromApp) {
+              return Promise.reject(refreshError);
+            }
             dispatch({ type: 'LOGOUT' });
             localStorage.removeItem('token');
             localStorage.removeItem('refreshToken');
@@ -133,10 +173,11 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
+          const member = withPremier(response.data.user || {});
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
-              user: response.data.user,
+              user: member,
               accessToken: storedToken,
               refreshToken: storedRefresh,
             },
@@ -145,6 +186,18 @@ export const AuthProvider = ({ children }) => {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
+        const kept = readNativeSession();
+        if (kept) {
+          dispatch({
+            type: 'LOGIN_SUCCESS',
+            payload: {
+              user: kept.user,
+              accessToken: kept.token,
+              refreshToken: kept.refreshToken,
+            },
+          });
+          return;
+        }
         console.error('Auth check failed:', error);
         dispatch({ type: 'SET_LOADING', payload: false });
       }
@@ -174,7 +227,8 @@ export const AuthProvider = ({ children }) => {
       dispatch({ type: 'SET_LOADING', payload: true });
       
       const response = await api.post('/api/auth/login', credentials);
-      const { user, accessToken, refreshToken } = response.data;
+      const { accessToken, refreshToken } = response.data;
+      const user = withPremier(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -198,7 +252,8 @@ export const AuthProvider = ({ children }) => {
       dispatch({ type: 'SET_LOADING', payload: true });
       
       const response = await api.post('/api/auth/register', userData);
-      const { user, accessToken, refreshToken } = response.data;
+      const { accessToken, refreshToken } = response.data;
+      const user = withPremier(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -221,6 +276,8 @@ export const AuthProvider = ({ children }) => {
     dispatch({ type: 'LOGOUT' });
     localStorage.removeItem('token');
     localStorage.removeItem('refreshToken');
+    localStorage.removeItem('medaiNativeUser');
+    localStorage.removeItem('medaiMembershipTier');
     postToNative({ type: 'LOGOUT' });
     navigate('/');
   };

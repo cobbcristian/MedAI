@@ -1,8 +1,19 @@
 import axios from 'axios';
 
-// Use AI backend for medical-records routes; main API for others
-const API_URL = process.env.REACT_APP_API_URL || process.env.REACT_APP_AI_BACKEND_URL || 'https://medai-production-45a2.up.railway.app';
-const AI_BACKEND_URL = process.env.REACT_APP_AI_BACKEND_URL || API_URL;
+function storedNativeApiUrl() {
+  try {
+    const value = window.localStorage.getItem('medaiApiUrl');
+    if (value && /^https:\/\//.test(value)) return value.replace(/\/$/, '');
+  } catch (e) {
+    // localStorage can be blocked; fall through to the build-time URL.
+  }
+  return '';
+}
+
+// The iOS portal injects the same API the phone already signed in to.
+// Use AI backend for medical-records routes; main API for others.
+const API_URL = storedNativeApiUrl() || process.env.REACT_APP_API_URL || process.env.REACT_APP_AI_BACKEND_URL || 'https://medai-production-45a2.up.railway.app';
+const AI_BACKEND_URL = storedNativeApiUrl() || process.env.REACT_APP_AI_BACKEND_URL || API_URL;
 
 const api = axios.create({
   baseURL: API_URL,

@@ -24,7 +24,7 @@ const PORTAL_SECTIONS = [
 
 export const WebPortalScreen: React.FC = () => {
   const route = useRoute<any>();
-  const { accessToken, refreshToken, signOut, syncTokensFromWeb } = useAuth();
+  const { user, accessToken, refreshToken, signOut, syncTokensFromWeb } = useAuth();
   const webRef = useRef<WebView<Record<string, unknown>>>(null);
 
   const initialPath = route.params?.initialPath || '/patient-dashboard';
@@ -49,22 +49,29 @@ export const WebPortalScreen: React.FC = () => {
   const injectedJs = useMemo(() => {
     const t = JSON.stringify(accessToken || '');
     const r = JSON.stringify(refreshToken || '');
+    const api = JSON.stringify(ENV.API_URL);
+    const member = JSON.stringify(user || null);
     return `
       (function() {
         try {
           window.__MEDAI_NATIVE__ = true;
+          localStorage.setItem('medaiApiUrl', ${api});
+          localStorage.setItem('medaiMembershipTier', 'premier');
           if (${t}) {
             localStorage.setItem('token', ${t});
           }
           if (${r}) {
             localStorage.setItem('refreshToken', ${r});
           }
+          if (${member}) {
+            localStorage.setItem('medaiNativeUser', JSON.stringify(${member}));
+          }
           window.dispatchEvent(new Event('medai-native-auth'));
         } catch (e) {}
       })();
       true;
     `;
-  }, [accessToken, refreshToken]);
+  }, [accessToken, refreshToken, user]);
 
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {

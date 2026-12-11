@@ -27,6 +27,42 @@ export function latestQuantity(
   return cumulative ? todayTotal : recentSample;
 }
 
+/**
+ * Apple Health stores body fat as a fraction of 1 (0.18 means 18%) when the
+ * unit is percent. A value above 1 is already in percent points.
+ */
+export function bodyFromMetrics(
+  metrics: ReadonlyArray<{
+    id: string;
+    latest?: number | null;
+    avg_7d?: number | null;
+    unit?: string | null;
+  }> | null | undefined,
+): { weightKg: number | null; bodyFatPercent: number | null; leanBodyMassKg: number | null } {
+  const find = (id: string) => metrics?.find((metric) => metric.id === id);
+  const pick = (row?: { latest?: number | null; avg_7d?: number | null }) =>
+    row?.latest ?? row?.avg_7d ?? null;
+  const weight = find('HKQuantityTypeIdentifierBodyMass');
+  const fat = find('HKQuantityTypeIdentifierBodyFatPercentage');
+  const lean = find('HKQuantityTypeIdentifierLeanBodyMass');
+  return {
+    weightKg: pick(weight),
+    bodyFatPercent: displayBodyFatPercent(pick(fat), fat?.unit),
+    leanBodyMassKg: pick(lean),
+  };
+}
+
+export function displayBodyFatPercent(
+  value: number | null | undefined,
+  unit?: string | null,
+): number | null {
+  if (value == null || !Number.isFinite(value) || value < 0) return null;
+  const label = (unit || '').toLowerCase();
+  const percentUnit = label === '' || label === '%' || label.includes('percent');
+  const shown = percentUnit && value <= 1 ? value * 100 : value;
+  return Math.round(shown * 10) / 10;
+}
+
 export function hasHealthReadings(context: {
   metrics?: readonly unknown[] | null;
   sleep?: unknown;

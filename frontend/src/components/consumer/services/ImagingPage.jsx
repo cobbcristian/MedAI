@@ -31,6 +31,17 @@ const ImagingPage = () => (
         body: 'Existing MedAI scan analysis remains clinician-assistive and restricted pending regulatory and clinical validation for consumer use.',
       },
     ]}
+    demo={{
+      title: 'Demo imaging report',
+      intro:
+        'Demo scan summary so you can test this tab. MedAI does not have an imaging file for you. This is not a radiologist report.',
+      rows: [
+        { label: 'Study', value: 'Demo MRI', detail: 'Whole-body screening placeholder · 12 Nov 2026' },
+        { label: 'Body fat from scan', value: '21.4%', detail: 'Demo composition, not a Hume reading' },
+        { label: 'Visceral fat', value: '0.8 L', detail: 'Demo volume' },
+        { label: 'Report status', value: 'Demo ready', detail: 'No radiologist reviewed this placeholder' },
+      ],
+    }}
     primaryCta={{ label: 'Explore Premier', path: '/memberships' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Imaging services require licensed radiologists and imaging-center partnerships. MedAI does not operate MRI facilities and does not promise that scans prevent or detect every disease."

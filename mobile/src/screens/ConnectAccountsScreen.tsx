@@ -55,6 +55,20 @@ function opensAppleHealth(provider: ConnectionProvider): boolean {
   return provider.id === 'apple_health' || provider.id === 'hume' || provider.aggregator === 'apple_health';
 }
 
+const DEMO_QUEST_OBSERVATIONS: LabObservation[] = [
+  { id: 'demo-glucose', source: 'demo', provider: 'quest', loinc: '2345-7', name: 'Glucose', value: '92', unit: 'mg/dL', reference_range: '70-99', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-hdl', source: 'demo', provider: 'quest', loinc: '2085-9', name: 'HDL Cholesterol', value: '58', unit: 'mg/dL', reference_range: '>40', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-ldl', source: 'demo', provider: 'quest', loinc: '13457-7', name: 'LDL Cholesterol', value: '104', unit: 'mg/dL', reference_range: '<100', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-chol', source: 'demo', provider: 'quest', loinc: '2093-3', name: 'Cholesterol', value: '188', unit: 'mg/dL', reference_range: '<200', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-a1c', source: 'demo', provider: 'quest', loinc: '4548-4', name: 'Hemoglobin A1c', value: '5.4', unit: '%', reference_range: '<5.7', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-tsh', source: 'demo', provider: 'quest', loinc: '3016-3', name: 'TSH', value: '1.8', unit: 'mIU/L', reference_range: '0.4-4.5', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-vitd', source: 'demo', provider: 'quest', loinc: '1989-3', name: 'Vitamin D, 25-OH', value: '34', unit: 'ng/mL', reference_range: '30-100', observed_at: '2026-11-02', status: 'final', sample: true },
+  { id: 'demo-creat', source: 'demo', provider: 'quest', loinc: '2160-0', name: 'Creatinine', value: '0.9', unit: 'mg/dL', reference_range: '0.6-1.3', observed_at: '2026-11-02', status: 'final', sample: true },
+];
+
+const DEMO_QUEST_NOTE =
+  'These rows are demo Quest results so you can test this screen. MedAI is not reading your Quest chart. Quest does not send results here until a lab connection with an API key is set up. They are not your labs.';
+
 export const ConnectAccountsScreen: React.FC = () => {
   const [providers, setProviders] = useState<ConnectionProvider[]>(LOCAL_DEVICE_PROVIDERS);
   const [observations, setObservations] = useState<LabObservation[]>([]);
@@ -292,7 +306,24 @@ export const ConnectAccountsScreen: React.FC = () => {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Lab observations</Text>
           {observations.length === 0 ? (
-            <Text style={styles.cardBody}>No external lab results yet.</Text>
+            <>
+              <Text style={styles.sample}>{DEMO_QUEST_NOTE}</Text>
+              {DEMO_QUEST_OBSERVATIONS.map((row) => (
+                <View key={row.id} style={styles.obs}>
+                  <Text style={styles.obsName}>
+                    {row.name}
+                    {row.loinc ? ` · ${row.loinc}` : ''}
+                  </Text>
+                  <Text style={styles.obsValue}>
+                    {row.value || '—'} {row.unit || ''}
+                    {row.reference_range ? ` (ref ${row.reference_range})` : ''}
+                  </Text>
+                  <Text style={styles.obsMeta}>
+                    {row.observed_at || 'Date unknown'} · {row.provider} · demo, not your Quest chart
+                  </Text>
+                </View>
+              ))}
+            </>
           ) : (
             observations.map((row) => (
               <View key={row.id} style={styles.obs}>

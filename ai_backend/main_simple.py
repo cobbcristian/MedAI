@@ -781,12 +781,12 @@ async def trigger_lab_ready_notification(
             status="ready",
             collected_at=datetime.now().date().isoformat(),
             reviewed_at=datetime.now().isoformat(),
-            clinician_name="MedAI Florida Clinical Review Team",
-            summary_note="Sample biomarker summary.",
+            clinician_name="Demo sample — not a clinician",
+            summary_note="Demo sample. Not pulled from Quest, Labcorp, Hume, or any laboratory. The lab-alert preview created this panel so the Labs tab has something to show.",
             biomarkers=[
-                {"name": "Fasting Glucose", "value": "88", "unit": "mg/dL", "reference_range": "70–99", "status": "in_range", "educational_note": "Within standard fasting reference range."},
-                {"name": "Vitamin D (25-OH)", "value": "34", "unit": "ng/mL", "reference_range": "30–100", "status": "in_range", "educational_note": "Within reference range; review seasonal trends with your clinician."},
-                {"name": "Apolipoprotein B", "value": "84", "unit": "mg/dL", "reference_range": "< 90", "status": "in_range", "educational_note": "Informational lipid marker for preventive discussion."},
+                {"name": "Fasting Glucose", "value": "88", "unit": "mg/dL", "reference_range": "70–99", "status": "in_range", "educational_note": "Demo value, not a laboratory result."},
+                {"name": "Vitamin D (25-OH)", "value": "34", "unit": "ng/mL", "reference_range": "30–100", "status": "in_range", "educational_note": "Demo value, not a laboratory result."},
+                {"name": "Apolipoprotein B", "value": "84", "unit": "mg/dL", "reference_range": "< 90", "status": "in_range", "educational_note": "Demo value, not a laboratory result."},
             ],
         )
         panel_id = created["id"]
