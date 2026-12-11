@@ -41,7 +41,7 @@ const MembershipPage = () => {
       payingMembers *
       (basicShare * 19 * 12 +
         plusShare * 399 +
-        completeShare * 799 +
+        completeShare * 1199 +
         premierShare * 1999);
 
     return {
