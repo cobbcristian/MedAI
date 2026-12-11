@@ -113,8 +113,11 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const requestInterceptor = api.interceptors.request.use(
       (config) => {
-        if (state.token) {
-          config.headers.Authorization = `Bearer ${state.token}`;
+        // localStorage is updated before a refreshed request is replayed.
+        // state.token is still the rejected token until React renders again.
+        const storedToken = localStorage.getItem('token');
+        if (storedToken) {
+          config.headers.Authorization = `Bearer ${storedToken}`;
         }
         return config;
       },
@@ -141,8 +144,9 @@ export const AuthProvider = ({ children }) => {
           originalRequest._retry = true;
 
           try {
+            const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
             const response = await api.post('/api/auth/refresh', {
-              refreshToken: state.refreshToken,
+              refreshToken: storedRefresh,
             });
 
             const { accessToken, refreshToken } = response.data;
@@ -154,12 +158,16 @@ export const AuthProvider = ({ children }) => {
 
             localStorage.setItem('token', accessToken);
             localStorage.setItem('refreshToken', refreshToken);
+            originalRequest.headers = originalRequest.headers || {};
+            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
 
             return api(originalRequest);
           } catch (refreshError) {
-            dispatch({ type: 'LOGOUT' });
-            clearStoredSession();
-            navigate('/login');
+            if (refreshError?.response?.status === 401) {
+              dispatch({ type: 'LOGOUT' });
+              clearStoredSession();
+              navigate('/login');
+            }
             return Promise.reject(refreshError);
           }
         }
@@ -189,8 +197,8 @@ export const AuthProvider = ({ children }) => {
             type: 'LOGIN_SUCCESS',
             payload: {
               user: member,
-              accessToken: storedToken,
-              refreshToken: storedRefresh,
+              accessToken: localStorage.getItem('token') || storedToken,
+              refreshToken: localStorage.getItem('refreshToken') || storedRefresh,
             },
           });
         } else {
