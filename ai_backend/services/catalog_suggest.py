@@ -39,6 +39,9 @@ def suggest_catalog(
         picks.append(("hormones-female", "Hormone panel uses female reference context."))
     elif sex_value == "male":
         picks.append(("hormones-male", "Hormone panel uses male reference context."))
+    elif _has(goal_text, "hormone"):
+        picks.append(("hormones-female", "A hormone goal was selected and sex was not set, so both hormone panels are listed."))
+        picks.append(("hormones-male", "A hormone goal was selected and sex was not set, so both hormone panels are listed."))
     if (years is not None and years >= 40) or _has(goal_text, "heart", "cholesterol", "metabolic"):
         picks.append(("heart-metabolic", "Heart and metabolic bloodwork matches this age or goal."))
         picks.append(("advanced-lipids", "ApoB and Lp(a) add lipid detail beyond a basic cholesterol test."))
@@ -58,7 +61,7 @@ def suggest_catalog(
         picks.append(("sti-screen", "STI bloodwork matches that goal."))
     if (years is not None and years >= 45) or _has(goal_text, "heart", "imaging", "scan"):
         picks.append(("coronary-calcium-ct", "Coronary calcium CT is a common heart-imaging choice from midlife."))
-    if _has(goal_text, "body", "composition", "dexa", "muscle"):
+    if _has(goal_text, "body composition", "composition", "dexa", "muscle"):
         picks.append(("dexa-body-composition", "DEXA matches a body-composition goal."))
     if _has(goal_text, "brain", "head", "migraine"):
         picks.append(("head-brain-mri", "Head MRI matches a brain or headache goal."))

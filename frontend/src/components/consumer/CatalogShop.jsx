@@ -40,7 +40,7 @@ const STATUS_LABEL = {
 };
 
 function money(cents) {
-  return `$${((Number(cents) || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
+  return `$${((Number(cents) || 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function readCart() {

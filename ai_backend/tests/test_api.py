@@ -951,3 +951,79 @@ def test_catalog_stripe_checkout_requires_payment(tmp_path, monkeypatch):
     assert paid_cancel.json()["cancelled"] is False
     assert paid_cancel.json()["order"]["status"] == "ordered"
     assert "cs_test_catalog_3" not in expired
+
+
+def test_catalog_suggestion_goals_and_checkout_limits(tmp_path, monkeypatch):
+    import sqlite3
+    import uuid
+
+    import stripe
+
+    consumer_db = str(tmp_path / "catalog-limits.db")
+    monkeypatch.setenv("CONSUMER_DB_PATH", consumer_db)
+    monkeypatch.setenv("CATALOG_STRIPE_CHECKOUT", "0")
+    monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
+
+    email = f"limits-{uuid.uuid4().hex[:8]}@example.com"
+    reg = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": "strongpassword123", "name": "Limit Member"},
+    )
+    assert reg.status_code == 200, reg.text
+    user_id = reg.json()["user"]["id"]
+    headers = {"Authorization": f"Bearer {reg.json()['accessToken']}"}
+
+    hormones = client.post(
+        "/api/catalog/suggest",
+        json={"goals": ["Hormones"], "use_health_context": False},
+        headers=headers,
+    )
+    assert hormones.status_code == 200, hormones.text
+    hormone_slugs = {item["slug"] for item in hormones.json()["items"]}
+    assert "hormones-female" in hormone_slugs
+    assert "hormones-male" in hormone_slugs
+
+    full_body = client.post(
+        "/api/catalog/suggest",
+        json={"goals": ["Full body"], "use_health_context": False},
+        headers=headers,
+    )
+    assert full_body.status_code == 200, full_body.text
+    full_slugs = {item["slug"] for item in full_body.json()["items"]}
+    assert "full-body-mri" in full_slugs
+    assert "dexa-body-composition" not in full_slugs
+
+    composition = client.post(
+        "/api/catalog/suggest",
+        json={"goals": ["Body composition"], "use_health_context": False},
+        headers=headers,
+    )
+    assert "dexa-body-composition" in {item["slug"] for item in composition.json()["items"]}
+
+    listed = client.get("/api/catalog/items", headers=headers)
+    assert listed.status_code == 200, listed.text
+    ids = [item["id"] for item in listed.json()["items"]]
+    assert len(ids) > 20
+    too_many = client.post("/api/catalog/checkout", json={"item_ids": ids}, headers=headers)
+    assert too_many.status_code == 400, too_many.text
+    assert client.get("/api/catalog/orders", headers=headers).json()["orders"] == []
+
+    auth_conn = sqlite3.connect(os.environ["AUTH_DB_PATH"])
+    try:
+        auth_conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (user_id,))
+        auth_conn.commit()
+    finally:
+        auth_conn.close()
+    priced = client.patch("/api/catalog/items/marker-apob", json={"price_cents": 0}, headers=headers)
+    assert priced.status_code == 200, priced.text
+
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_example")
+    monkeypatch.setenv("WEB_URL", "https://shop.example.com")
+    monkeypatch.delenv("CATALOG_STRIPE_CHECKOUT", raising=False)
+    called = []
+    monkeypatch.setattr(stripe.checkout.Session, "create", staticmethod(lambda **kwargs: called.append(kwargs)))
+    tiny = client.post("/api/catalog/checkout", json={"item_ids": ["apob"]}, headers=headers)
+    assert tiny.status_code == 400, tiny.text
+    assert "$0.50" in tiny.json()["detail"]
+    assert called == []
+    assert client.get("/api/catalog/orders", headers=headers).json()["orders"] == []

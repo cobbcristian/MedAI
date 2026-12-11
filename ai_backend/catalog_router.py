@@ -32,6 +32,10 @@ from services.catalog_suggest import suggest_catalog
 
 router = APIRouter(tags=["catalog"])
 
+# Stripe rejects a USD Checkout charge under $0.50.
+_STRIPE_MIN_CENTS = 50
+_MAX_CHECKOUT_ITEMS = 20
+
 
 def _user(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
     if not authorization or not authorization.startswith("Bearer "):
@@ -223,9 +227,11 @@ async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
     if not req.item_ids:
         raise HTTPException(status_code=400, detail="Choose at least one lab or scan")
     seen = []
-    for item_id in req.item_ids[:20]:
+    for item_id in req.item_ids:
         if item_id not in seen:
             seen.append(item_id)
+    if len(seen) > _MAX_CHECKOUT_ITEMS:
+        raise HTTPException(status_code=400, detail="Choose at most 20 labs or scans in one order.")
     chosen = []
     for item_id in seen:
         item = get_item(item_id)
@@ -233,7 +239,16 @@ async def catalog_checkout(req: CheckoutRequest, user: Dict = Depends(_user)):
             raise HTTPException(status_code=400, detail="One of the selected items is not available")
         chosen.append(item)
     note = (req.suggestion_note or "").strip()[:500] or None
-    if not _stripe_enabled():
+    stripe_on = _stripe_enabled()
+    if stripe_on:
+        under_minimum = [item["name"] for item in chosen if int(item["price_cents"]) < _STRIPE_MIN_CENTS]
+        if under_minimum:
+            names = ", ".join(under_minimum[:5])
+            raise HTTPException(
+                status_code=400,
+                detail=f"Stripe checkout needs each item to be at least $0.50. Update the placeholder price for {names}.",
+            )
+    if not stripe_on:
         order = create_order(str(user["id"]), chosen, suggestion_note=note, status="ordered")
         return {
             "success": True,
