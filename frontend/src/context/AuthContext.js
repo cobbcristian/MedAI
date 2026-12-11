@@ -133,6 +133,10 @@ export const AuthProvider = ({ children }) => {
 
         const requestPath = String(originalRequest?.url || '');
         const refreshing = requestPath.includes('/api/auth/refresh');
+        const signingIn = requestPath.includes('/api/auth/login') || requestPath.includes('/api/auth/register');
+        if (signingIn) {
+          return Promise.reject(error);
+        }
         if (error.response?.status === 401 && refreshing) {
           dispatch({ type: 'LOGOUT' });
           clearStoredSession();
@@ -151,35 +155,40 @@ export const AuthProvider = ({ children }) => {
             return Promise.reject(error);
           }
 
+          let accessToken;
+          let refreshToken;
           try {
             const response = await api.post('/api/auth/refresh', {
               refreshToken: storedRefresh,
             });
-
-            const { accessToken, refreshToken } = response.data;
-            
-            dispatch({
-              type: 'REFRESH_TOKEN',
-              payload: { accessToken, refreshToken },
-            });
-
-            localStorage.setItem('token', accessToken);
-            localStorage.setItem('refreshToken', refreshToken);
-            originalRequest.headers = originalRequest.headers || {};
-            originalRequest.headers.Authorization = `Bearer ${accessToken}`;
-
-            return api(originalRequest);
+            accessToken = response.data?.accessToken;
+            refreshToken = response.data?.refreshToken;
           } catch (refreshError) {
-            const refreshStatus = refreshError?.response?.status;
-            // 401 and 422 mean the refresh credential was rejected. Timeouts and
-            // 5xx leave the phone session in place so a blip does not sign the member out.
-            if (refreshStatus === 401 || refreshStatus === 422) {
+            // Only a rejected refresh credential signs the member out.
+            // A 422 from the replayed call, or a timeout or 5xx, leaves the session.
+            if (refreshError?.response?.status === 401) {
               dispatch({ type: 'LOGOUT' });
               clearStoredSession();
               navigate('/login');
             }
             return Promise.reject(refreshError);
           }
+
+          if (!accessToken) {
+            return Promise.reject(error);
+          }
+
+          dispatch({
+            type: 'REFRESH_TOKEN',
+            payload: { accessToken, refreshToken },
+          });
+
+          localStorage.setItem('token', accessToken);
+          if (refreshToken) localStorage.setItem('refreshToken', refreshToken);
+          originalRequest.headers = originalRequest.headers || {};
+          originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+
+          return api(originalRequest);
         }
 
         return Promise.reject(error);
