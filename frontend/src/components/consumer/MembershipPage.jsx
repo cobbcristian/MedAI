@@ -28,8 +28,7 @@ const MembershipPage = () => {
     (Boolean(window.__MEDAI_NATIVE__) ||
       new URLSearchParams(window.location.search).get('native') === '1' ||
       Boolean(window.localStorage.getItem('medaiNativeUser')));
-  const signedIn = isAuthenticated || isNativeApp;
-  const onPremier = signedIn && (user?.membershipTier === 'premier' || isNativeApp || isAuthenticated);
+  const onPremier = isAuthenticated && user?.membershipTier === 'premier';
 
   const [payingMembers, setPayingMembers] = useState(1000);
   const [basicPct, setBasicPct] = useState(40);

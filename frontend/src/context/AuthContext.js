@@ -6,10 +6,19 @@ const AuthContext = createContext();
 
 export { AuthContext };
 
+function clearStoredSession() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('refreshToken');
+  localStorage.removeItem('medaiNativeUser');
+  localStorage.removeItem('medaiMembershipTier');
+}
+
+/** Premier is the member opened from the iOS app, not every website login. */
 function withPremier(user) {
   if (!user || typeof user !== 'object') return user;
   const role = String(user.role || 'patient').toLowerCase();
   if (role === 'doctor' || role === 'admin') return user;
+  if (!localStorage.getItem('medaiNativeUser')) return user;
   return { ...user, membershipTier: 'premier', membershipName: 'MedAI Premier' };
 }
 
@@ -119,7 +128,16 @@ export const AuthProvider = ({ children }) => {
       async (error) => {
         const originalRequest = error.config;
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        const requestPath = String(originalRequest?.url || '');
+        const refreshing = requestPath.includes('/api/auth/refresh');
+        if (error.response?.status === 401 && refreshing) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          navigate('/login');
+          return Promise.reject(error);
+        }
+
+        if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
           originalRequest._retry = true;
 
           try {
@@ -139,15 +157,8 @@ export const AuthProvider = ({ children }) => {
 
             return api(originalRequest);
           } catch (refreshError) {
-            const openedFromApp =
-              typeof window !== 'undefined' &&
-              (window.__MEDAI_NATIVE__ || localStorage.getItem('medaiNativeUser'));
-            if (openedFromApp) {
-              return Promise.reject(refreshError);
-            }
             dispatch({ type: 'LOGOUT' });
-            localStorage.removeItem('token');
-            localStorage.removeItem('refreshToken');
+            clearStoredSession();
             navigate('/login');
             return Promise.reject(refreshError);
           }
@@ -186,6 +197,11 @@ export const AuthProvider = ({ children }) => {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
+        if (error?.response?.status === 401) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          return;
+        }
         const kept = readNativeSession();
         if (kept) {
           dispatch({
@@ -274,10 +290,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     dispatch({ type: 'LOGOUT' });
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('medaiNativeUser');
-    localStorage.removeItem('medaiMembershipTier');
+    clearStoredSession();
     postToNative({ type: 'LOGOUT' });
     navigate('/');
   };
@@ -288,8 +301,7 @@ export const AuthProvider = ({ children }) => {
       if (password) payload.password = password;
       await api.delete('/api/auth/account', { data: payload });
       dispatch({ type: 'LOGOUT' });
-      localStorage.removeItem('token');
-      localStorage.removeItem('refreshToken');
+      clearStoredSession();
       postToNative({ type: 'ACCOUNT_DELETED' });
       navigate('/');
       return { success: true };
