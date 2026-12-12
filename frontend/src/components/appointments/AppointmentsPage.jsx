@@ -431,7 +431,9 @@ const AppointmentsPage = () => {
                     icon={appointment.location === 'Virtual' ? <VideoCall /> : <LocationOn />}
                   />
                   <Typography variant="caption" sx={{ ml: 1 }}>
-                    ${appointment.cost}
+                    {Number(appointment.cost) > 0
+                      ? `$${appointment.cost} (not charged here)`
+                      : 'Included — no charge'}
                   </Typography>
                 </Box>
               </CardContent>
@@ -592,12 +594,13 @@ const AppointmentsPage = () => {
               title: 'New Appointment',
               type: 'consultation',
               doctor: 'Dr. Sarah Johnson',
-              date: '2024-01-30',
-              time: '14:00',
+              date: selectedDate?.toISOString?.()?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+              time: selectedTime || '14:00',
               duration: 30,
               notes: 'General consultation',
               location: 'Virtual',
-              cost: 150
+              // Display-only; booking does not create a Stripe charge.
+              cost: 0
             })}
             disabled={booking}
           >
@@ -665,7 +668,11 @@ const AppointmentsPage = () => {
                       </ListItemIcon>
                       <ListItemText 
                         primary="Cost" 
-                        secondary={`$${selectedAppointment.cost}`} 
+                        secondary={
+                          Number(selectedAppointment.cost) > 0
+                            ? `$${selectedAppointment.cost} (display only — not charged on book)`
+                            : 'Included with Premier — no charge collected'
+                        } 
                       />
                     </ListItem>
                   </List>
