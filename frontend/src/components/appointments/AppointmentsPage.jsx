@@ -57,22 +57,95 @@ import {
   Notifications,
   ConfirmationNumber,
   Payment,
-  Receipt
+  Receipt,
+  Chat,
 } from '@mui/icons-material';
-import api from '../../services/api';
+import { useNavigate } from 'react-router-dom';
+import api, { getApiErrorMessage } from '../../services/api';
+
+function isNativePortal() {
+  try {
+    return Boolean(window.__MEDAI_NATIVE__ || localStorage.getItem('medaiNativeUser'));
+  } catch (e) {
+    return false;
+  }
+}
+
+function formatLocalDate(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return formatLocalDate(now);
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(value) {
+  if (!value || typeof value !== 'string') return new Date();
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
+
+function demoAppointments() {
+  const day = new Date();
+  day.setDate(day.getDate() + 3);
+  const follow = new Date();
+  follow.setDate(follow.getDate() + 14);
+  const stamp = (d) => formatLocalDate(d);
+  return [
+    {
+      id: 'demo-appt-1',
+      type: 'consultation',
+      title: 'Preventive consult',
+      doctor: 'Dr. Avery Chen',
+      date: stamp(day),
+      time: '10:30',
+      location: 'Virtual',
+      status: 'scheduled',
+      duration: 30,
+      cost: 0,
+      demo: true,
+      notes: 'Demo visit for membership walkthrough — not a booked clinical appointment.',
+    },
+    {
+      id: 'demo-appt-2',
+      type: 'checkup',
+      title: 'Lab results review',
+      doctor: 'Dr. Maya Patel',
+      date: stamp(follow),
+      time: '14:00',
+      location: 'In-Person',
+      status: 'scheduled',
+      duration: 45,
+      cost: 0,
+      demo: true,
+      notes: 'Demo follow-up slot so Premier screens are not empty.',
+    },
+  ];
+}
 
 const AppointmentsPage = () => {
+  const navigate = useNavigate();
   const [appointments, setAppointments] = useState([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(true);
   const [appointmentsError, setAppointmentsError] = useState(null);
-
+  const [usingDemo, setUsingDemo] = useState(false);
   const [selectedTab, setSelectedTab] = useState(0);
   const [bookingDialog, setBookingDialog] = useState(false);
   const [viewDialog, setViewDialog] = useState(false);
   const [selectedAppointment, setSelectedAppointment] = useState(null);
   const [booking, setBooking] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [selectedTime, setSelectedTime] = useState('');
+  const [selectedTime, setSelectedTime] = useState('10:30');
+
+  const openChat = () => {
+    setBookingDialog(false);
+    setViewDialog(false);
+    navigate('/chat');
+  };
 
   const appointmentTypes = [
     { value: 'consultation', label: 'Consultation', icon: <Person /> },
@@ -101,15 +174,26 @@ const AppointmentsPage = () => {
       try {
         setAppointmentsLoading(true);
         setAppointmentsError(null);
+        setUsingDemo(false);
         const { data } = await api.get('/api/appointments/upcoming');
-        if (!cancelled) {
-          setAppointments(Array.isArray(data.appointments) ? data.appointments : []);
+        if (cancelled) return;
+        const rows = Array.isArray(data.appointments) ? data.appointments : [];
+        if (rows.length === 0 && isNativePortal()) {
+          setAppointments(demoAppointments());
+          setUsingDemo(true);
+          return;
         }
+        setAppointments(rows);
       } catch (e) {
-        if (!cancelled) {
-          setAppointmentsError(e.response?.data?.detail || e.message || 'Failed to load appointments');
-          setAppointments([]);
+        if (cancelled) return;
+        if (isNativePortal()) {
+          setAppointments(demoAppointments());
+          setUsingDemo(true);
+          setAppointmentsError(null);
+          return;
         }
+        setAppointmentsError(getApiErrorMessage(e));
+        setAppointments([]);
       } finally {
         if (!cancelled) setAppointmentsLoading(false);
       }
@@ -202,20 +286,30 @@ const AppointmentsPage = () => {
 
   return (
     <Container maxWidth="lg">
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, gap: 1, flexWrap: 'wrap' }}>
         <Typography variant="h4" component="h1">
           Appointments
         </Typography>
-        <Button
-          variant="contained"
-          startIcon={<Add />}
-          onClick={() => setBookingDialog(true)}
-        >
-          Book Appointment
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="outlined" startIcon={<Chat />} onClick={openChat}>
+            Message care team
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<Add />}
+            onClick={() => setBookingDialog(true)}
+          >
+            Book Appointment
+          </Button>
+        </Box>
       </Box>
 
       {appointmentsLoading && <LinearProgress sx={{ mb: 2 }} />}
+      {usingDemo && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Demo appointments for the Premier portal walkthrough. They are not booked visits on your chart.
+        </Alert>
+      )}
       {appointmentsError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {appointmentsError}
@@ -355,7 +449,9 @@ const AppointmentsPage = () => {
                     icon={appointment.location === 'Virtual' ? <VideoCall /> : <LocationOn />}
                   />
                   <Typography variant="caption" sx={{ ml: 1 }}>
-                    ${appointment.cost}
+                    {Number(appointment.cost) > 0
+                      ? `$${appointment.cost} (not charged here)`
+                      : 'Included — no charge'}
                   </Typography>
                 </Box>
               </CardContent>
@@ -397,6 +493,9 @@ const AppointmentsPage = () => {
                     Join
                   </Button>
                 )}
+                <Button size="small" startIcon={<Chat />} onClick={openChat}>
+                  Chat
+                </Button>
               </CardActions>
             </Card>
           </Grid>
@@ -457,13 +556,19 @@ const AppointmentsPage = () => {
                 fullWidth
                 type="date"
                 label="Date"
+                value={formatLocalDate(selectedDate)}
+                onChange={(e) => setSelectedDate(parseLocalDate(e.target.value))}
                 InputLabelProps={{ shrink: true }}
                 sx={{ mb: 2 }}
               />
 
               <FormControl fullWidth sx={{ mb: 2 }}>
                 <InputLabel>Time Slot</InputLabel>
-                <Select label="Time Slot">
+                <Select
+                  label="Time Slot"
+                  value={selectedTime || ''}
+                  onChange={(e) => setSelectedTime(e.target.value)}
+                >
                   {timeSlots.map((time) => (
                     <MenuItem key={time} value={time}>
                       {time}
@@ -501,7 +606,11 @@ const AppointmentsPage = () => {
             </Grid>
           </Grid>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2, gap: 1, flexWrap: 'wrap' }}>
+          <Button startIcon={<Chat />} onClick={openChat}>
+            Message care team instead
+          </Button>
+          <Box sx={{ flexGrow: 1 }} />
           <Button onClick={() => setBookingDialog(false)}>Cancel</Button>
           <Button 
             variant="contained" 
@@ -509,14 +618,15 @@ const AppointmentsPage = () => {
               title: 'New Appointment',
               type: 'consultation',
               doctor: 'Dr. Sarah Johnson',
-              date: '2024-01-30',
-              time: '14:00',
+              date: formatLocalDate(selectedDate),
+              time: selectedTime || timeSlots[0],
               duration: 30,
               notes: 'General consultation',
               location: 'Virtual',
-              cost: 150
+              // Display-only; booking does not create a Stripe charge.
+              cost: 0
             })}
-            disabled={booking}
+            disabled={booking || !selectedTime}
           >
             Book Appointment
           </Button>
@@ -582,7 +692,11 @@ const AppointmentsPage = () => {
                       </ListItemIcon>
                       <ListItemText 
                         primary="Cost" 
-                        secondary={`$${selectedAppointment.cost}`} 
+                        secondary={
+                          Number(selectedAppointment.cost) > 0
+                            ? `$${selectedAppointment.cost} (display only — not charged on book)`
+                            : 'Included with Premier — no charge collected'
+                        } 
                       />
                     </ListItem>
                   </List>
@@ -621,7 +735,11 @@ const AppointmentsPage = () => {
                 </Grid>
               </Grid>
             </DialogContent>
-            <DialogActions>
+            <DialogActions sx={{ gap: 1, flexWrap: 'wrap' }}>
+              <Button startIcon={<Chat />} onClick={openChat}>
+                Message care team
+              </Button>
+              <Box sx={{ flexGrow: 1 }} />
               <Button onClick={() => setViewDialog(false)}>Close</Button>
               {selectedAppointment.status === 'scheduled' && (
                 <Button variant="outlined" startIcon={<Edit />}>

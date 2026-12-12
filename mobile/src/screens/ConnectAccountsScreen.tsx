@@ -27,6 +27,7 @@ import { AppleHealthScreen } from './AppleHealthScreen';
 import { getCachedHealthKitSummary, HealthKitSummary } from '../services/healthkit';
 import { claimCallback, rememberSmartOAuthState, takeSmartOAuthProvider } from '../services/oauthCallback';
 
+/** Always shown when Azure has not deployed /api/connections yet. */
 const LOCAL_DEVICE_PROVIDERS: ConnectionProvider[] = [
   {
     id: 'apple_health',
@@ -49,7 +50,64 @@ const LOCAL_DEVICE_PROVIDERS: ConnectionProvider[] = [
     configured: true,
     credentials_present: true,
   },
+  {
+    id: 'quest',
+    name: 'Quest Diagnostics',
+    kind: 'lab',
+    aggregator: 'junction',
+    description: 'Quest patient results through Junction. Needs a Junction API key on the server, or use the labeled demo rows below.',
+    mode: 'sandbox',
+    configured: false,
+    credentials_present: false,
+  },
+  {
+    id: 'labcorp',
+    name: 'Labcorp',
+    kind: 'lab',
+    aggregator: 'junction',
+    description: 'Labcorp patient results through Junction. Needs a Junction API key on the server.',
+    mode: 'sandbox',
+    configured: false,
+    credentials_present: false,
+  },
+  {
+    id: 'epic',
+    name: 'Epic MyChart',
+    kind: 'health_system',
+    aggregator: 'smart',
+    description: 'MyChart records via SMART on FHIR. Needs EPIC_CLIENT_ID on the server.',
+    mode: 'sandbox',
+    configured: false,
+    credentials_present: false,
+  },
+  {
+    id: 'greenway',
+    name: 'Greenway Health',
+    kind: 'health_system',
+    aggregator: 'smart',
+    description: 'Greenway patient records via SMART on FHIR. Needs Greenway SMART credentials on the server.',
+    mode: 'sandbox',
+    configured: false,
+    credentials_present: false,
+  },
 ];
+
+function mergeProviders(remote: ConnectionProvider[] | undefined): ConnectionProvider[] {
+  if (!remote?.length) return LOCAL_DEVICE_PROVIDERS;
+  const byId = new Map(remote.map((row) => [row.id, row]));
+  const merged = LOCAL_DEVICE_PROVIDERS.map((local) => byId.get(local.id) || local);
+  for (const row of remote) {
+    if (!merged.some((item) => item.id === row.id)) merged.push(row);
+  }
+  return merged;
+}
+
+function friendlyConnectNote(message: string): string {
+  if (/404|not\s*found/i.test(message)) {
+    return 'Lab and MyChart APIs are not on the live server yet. Tap Connect on Apple Health or Hume — those work on this iPhone. Demo Quest rows are below.';
+  }
+  return message;
+}
 
 function opensAppleHealth(provider: ConnectionProvider): boolean {
   return provider.id === 'apple_health' || provider.id === 'hume' || provider.aggregator === 'apple_health';
@@ -86,18 +144,20 @@ export const ConnectAccountsScreen: React.FC = () => {
       getCachedHealthKitSummary(),
     ]);
     if (connections.status === 'fulfilled') {
-      setProviders(connections.value.providers || LOCAL_DEVICE_PROVIDERS);
+      setProviders(mergeProviders(connections.value.providers));
+      setNote(null);
     } else {
       const message =
         connections.reason instanceof Error ? connections.reason.message : 'Could not load accounts.';
       setProviders(LOCAL_DEVICE_PROVIDERS);
-      setNote(
-        /404|not found/i.test(message)
-          ? 'Connect Accounts API is not on the live server yet. Quest, Labcorp, Greenway, and Epic need that deploy. Hume and Apple Health still work on this phone.'
-          : message,
-      );
+      setNote(friendlyConnectNote(message));
     }
-    if (labs.status === 'fulfilled') setObservations(labs.value.observations || []);
+    if (labs.status === 'fulfilled') {
+      setObservations(labs.value.observations || []);
+    } else if (labs.status === 'rejected') {
+      // Keep the labeled demo Quest panel; do not surface raw Not Found.
+      setObservations([]);
+    }
     if (cached.status === 'fulfilled') setHealthkit(cached.value);
     setLoading(false);
   }, []);
@@ -190,7 +250,8 @@ export const ConnectAccountsScreen: React.FC = () => {
       }
       setNote(started.message || 'This account is not ready to connect.');
     } catch (err) {
-      setNote(err instanceof Error ? err.message : 'Could not start this connection.');
+      const message = err instanceof Error ? err.message : 'Could not start this connection.';
+      setNote(friendlyConnectNote(message));
     } finally {
       setBusy(null);
     }

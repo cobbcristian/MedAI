@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AppBar,
   Box,
@@ -36,9 +36,31 @@ const ConsumerLayout = ({ children }) => {
   const navigate = useNavigate();
   const { isAuthenticated, user, loading } = useAuth();
   const isHome = location.pathname === '/';
-  const signedIn = isAuthenticated;
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    try {
+      if (window.ReactNativeWebView?.postMessage) {
+        window.ReactNativeWebView.postMessage(
+          JSON.stringify({ type: 'NAVIGATE', path: location.pathname || '/' }),
+        );
+      }
+    } catch (e) {
+      // ignore outside native WebView
+    }
+  }, [location.pathname]);
+
+  const nativePremier =
+    typeof window !== 'undefined' &&
+    (Boolean(window.__MEDAI_NATIVE__) ||
+      new URLSearchParams(window.location.search).get('native') === '1' ||
+      Boolean(window.localStorage.getItem('medaiNativeUser')) ||
+      window.localStorage.getItem('medaiMembershipTier') === 'premier');
+  const signedIn = isAuthenticated || nativePremier;
+  const onPremier =
+    nativePremier || String(user?.membershipTier || '').toLowerCase() === 'premier';
   const memberLabel = signedIn
-    ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${user?.membershipTier === 'premier' ? ' · Premier' : ''}`
+    ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${onPremier ? ' · Premier' : ''}`
     : '';
 
   return (
@@ -204,23 +226,54 @@ const ConsumerLayout = ({ children }) => {
           </Typography>
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, mb: 3 }}>
             {SERVICES.map((s) => (
-              <Button key={s.id} component={RouterLink} to={s.path} sx={{ color: '#A8C5BF' }}>
+              <Button
+                key={s.id}
+                onClick={() => {
+                  navigate(s.path);
+                  window.scrollTo(0, 0);
+                }}
+                sx={{ color: '#A8C5BF' }}
+              >
                 {s.title.replace('MedAI ', '')}
               </Button>
             ))}
-            <Button component={RouterLink} to="/memberships" sx={{ color: '#A8C5BF' }}>
+            <Button
+              onClick={() => {
+                navigate('/memberships');
+                window.scrollTo(0, 0);
+              }}
+              sx={{ color: '#A8C5BF' }}
+            >
               Memberships
             </Button>
-            <Button component={RouterLink} to="/privacy" sx={{ color: '#A8C5BF' }}>
+            <Button
+              onClick={() => {
+                navigate('/privacy');
+                window.scrollTo(0, 0);
+              }}
+              sx={{ color: '#A8C5BF' }}
+            >
               Privacy notice
             </Button>
-            <Button component={RouterLink} to="/terms" sx={{ color: '#A8C5BF' }}>
+            <Button
+              onClick={() => {
+                navigate('/terms');
+                window.scrollTo(0, 0);
+              }}
+              sx={{ color: '#A8C5BF' }}
+            >
               Terms
             </Button>
             {!signedIn && (
-            <Button component={RouterLink} to="/login" sx={{ color: '#A8C5BF' }}>
-              Member sign in
-            </Button>
+              <Button
+                onClick={() => {
+                  navigate('/login');
+                  window.scrollTo(0, 0);
+                }}
+                sx={{ color: '#A8C5BF' }}
+              >
+                Member sign in
+              </Button>
             )}
           </Box>
           <Typography variant="caption" sx={{ opacity: 0.65, display: 'block', maxWidth: 680 }}>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,31 +20,54 @@ const PORTAL_SECTIONS = [
   { label: 'Diagnostics', path: '/services/diagnostics' },
   { label: 'Imaging', path: '/services/imaging' },
   { label: 'Longevity', path: '/services/longevity' },
+  { label: 'Appointments', path: '/appointments' },
+  { label: 'Chat', path: '/chat' },
   { label: 'Memberships', path: '/memberships' },
 ];
 
 export const WebPortalScreen: React.FC = () => {
   const route = useRoute<any>();
-  const { user, accessToken, refreshToken, signOut, syncTokensFromWeb } = useAuth();
+  const { user, accessToken, refreshToken, loading: authLoading, signOut, syncTokensFromWeb } = useAuth();
   const webRef = useRef<WebView<Record<string, unknown>>>(null);
+  const lastUrlRef = useRef<string>('');
 
   const initialPath = route.params?.initialPath || '/patient-dashboard';
-  const [activePath, setActivePath] = useState<string>(initialPath);
+  // highlightPath tracks chips; sourcePath drives WebView URI/key only on intentional loads.
+  const [highlightPath, setHighlightPath] = useState<string>(initialPath);
+  const [sourcePath, setSourcePath] = useState<string>(initialPath);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+
+  const portalOrigin = useMemo(() => {
+    try {
+      return new URL(ENV.WEB_URL).origin;
+    } catch {
+      return ENV.WEB_URL;
+    }
+  }, []);
+
+  const isPortalUrl = (url?: string) => {
+    if (!url) return false;
+    try {
+      return new URL(url).origin === portalOrigin;
+    } catch {
+      return false;
+    }
+  };
 
   useEffect(() => {
     if (route.params?.initialPath) {
       setLoadError(false);
-      setActivePath(route.params.initialPath);
+      setHighlightPath(route.params.initialPath);
+      setSourcePath(route.params.initialPath);
     }
   }, [route.params?.initialPath]);
 
   const targetUri = useMemo(() => {
-    const cleanPath = activePath.startsWith('/') ? activePath : `/${activePath}`;
+    const cleanPath = sourcePath.startsWith('/') ? sourcePath : `/${sourcePath}`;
     const sep = cleanPath.includes('?') ? '&' : '?';
     return `${ENV.WEB_URL}${cleanPath}${sep}native=1`;
-  }, [activePath]);
+  }, [sourcePath]);
 
   // Inject native session tokens into the wrapped MedAI web app before content loads
   const injectedJs = useMemo(() => {
@@ -73,6 +97,55 @@ export const WebPortalScreen: React.FC = () => {
     `;
   }, [accessToken, refreshToken, user]);
 
+  const pushSessionIntoWeb = (url?: string) => {
+    if (!webRef.current || !accessToken) return;
+    // Never write bearer tokens into a non-portal origin's localStorage.
+    if (!isPortalUrl(url || lastUrlRef.current || targetUri)) return;
+    webRef.current.injectJavaScript(injectedJs);
+  };
+
+  const handleShouldStartLoad = (req: {
+    url?: string;
+    isTopFrame?: boolean;
+    navigationType?: string;
+  }) => {
+    const url = req?.url || '';
+    if (!url || url.startsWith('about:') || url.startsWith('blob:')) return true;
+    if (isPortalUrl(url)) return true;
+    // Block iframe/subresource off-origin loads without opening the system browser.
+    if (req?.isTopFrame === false) return false;
+    Linking.openURL(url).catch(() => {});
+    return false;
+  };
+
+  const syncHighlightFromUrl = (url: string) => {
+    try {
+      const parsed = new URL(url);
+      const next = parsed.pathname || '/patient-dashboard';
+      // Chip highlight only — do not change sourcePath or the WebView remounts SPA navigations.
+      if (next !== highlightPath) setHighlightPath(next);
+    } catch {
+      // ignore malformed urls
+    }
+  };
+
+  const loadPortalPath = (path: string) => {
+    const next = path.startsWith('/') ? path : `/${path}`;
+    setLoadError(false);
+    setHighlightPath(next);
+    if (next === sourcePath) {
+      // sourcePath unchanged → WebView key/URI would not update. SPA may have left
+      // that page; assign inside the WebView so return chips (e.g. Health Hub) work.
+      const sep = next.includes('?') ? '&' : '?';
+      const url = `${ENV.WEB_URL}${next}${sep}native=1`;
+      webRef.current?.injectJavaScript(
+        `(function(){try{window.location.assign(${JSON.stringify(url)});}catch(e){}})();true;`
+      );
+      return;
+    }
+    setSourcePath(next);
+  };
+
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
@@ -85,26 +158,38 @@ export const WebPortalScreen: React.FC = () => {
         data?.user
       ) {
         await syncTokensFromWeb(data.accessToken, data.refreshToken, data.user);
+      } else if (data?.type === 'NAVIGATE' && typeof data?.path === 'string') {
+        // Web already navigated client-side; sync chips without remounting.
+        const next = data.path.startsWith('/') ? data.path : `/${data.path}`;
+        setHighlightPath(next);
       }
     } catch {
       // ignore non-JSON messages
     }
   };
 
+  if (authLoading) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.bootState}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+          <Text style={styles.bootText}>Restoring your MedAI session…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.safe}>
       <View style={styles.topBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {PORTAL_SECTIONS.map((sec) => {
-            const active = activePath === sec.path;
+            const active = highlightPath === sec.path;
             return (
               <TouchableOpacity
                 key={sec.path}
                 style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  setLoadError(false);
-                  setActivePath(sec.path);
-                }}
+                onPress={() => loadPortalPath(sec.path)}
               >
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>{sec.label}</Text>
               </TouchableOpacity>
@@ -143,12 +228,30 @@ export const WebPortalScreen: React.FC = () => {
       ) : (
         <View style={{ flex: 1 }}>
           <WebView<Record<string, unknown>>
+            // Remount on auth or intentional chip/source loads — not on in-page SPA route sync.
+            key={`portal-${accessToken || 'guest'}-${sourcePath}`}
             ref={webRef}
             source={{ uri: targetUri }}
             injectedJavaScriptBeforeContentLoaded={injectedJs}
             onMessage={handleMessage}
-            onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
+            onLoadStart={(e) => {
+              setLoading(true);
+              const url = e?.nativeEvent?.url;
+              if (url && isPortalUrl(url)) lastUrlRef.current = url;
+            }}
+            onLoadEnd={(e) => {
+              setLoading(false);
+              const url = e?.nativeEvent?.url || lastUrlRef.current;
+              if (url && isPortalUrl(url)) lastUrlRef.current = url;
+              pushSessionIntoWeb(url);
+            }}
+            onNavigationStateChange={(nav) => {
+              if (nav?.url && isPortalUrl(nav.url)) {
+                lastUrlRef.current = nav.url;
+                syncHighlightFromUrl(nav.url);
+              }
+            }}
+            onShouldStartLoadWithRequest={handleShouldStartLoad}
             onError={() => {
               setLoading(false);
               setLoadError(true);
@@ -157,6 +260,7 @@ export const WebPortalScreen: React.FC = () => {
             javaScriptEnabled
             domStorageEnabled
             allowsBackForwardNavigationGestures
+            setSupportMultipleWindows={false}
           />
           {loading ? (
             <View style={styles.loaderOverlay} pointerEvents="none">
@@ -171,6 +275,14 @@ export const WebPortalScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.card },
+  bootState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.bg,
+    gap: 12,
+  },
+  bootText: { fontSize: 14, color: COLORS.muted, fontWeight: '600' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

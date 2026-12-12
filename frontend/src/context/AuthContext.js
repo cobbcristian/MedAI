@@ -14,6 +14,49 @@ function clearStoredSession() {
   localStorage.removeItem('medaiApiUrl');
 }
 
+function postToNativeBridge(payload) {
+  try {
+    if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+      window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+    }
+  } catch (e) {
+    // ignore outside native WebView
+  }
+}
+
+/** Bumped on login/register/logout/401 so in-flight /me results cannot bind to a newer session. */
+let authEpoch = 0;
+
+function bumpAuthEpoch() {
+  authEpoch += 1;
+  return authEpoch;
+}
+
+function markSessionInvalid() {
+  bumpAuthEpoch();
+  try {
+    sessionStorage.setItem('medaiSessionInvalid', '1');
+  } catch (e) {
+    // ignore
+  }
+}
+
+function clearSessionInvalid() {
+  try {
+    sessionStorage.removeItem('medaiSessionInvalid');
+  } catch (e) {
+    // ignore
+  }
+}
+
+function isSessionInvalid() {
+  try {
+    return sessionStorage.getItem('medaiSessionInvalid') === '1';
+  } catch (e) {
+    return false;
+  }
+}
+
 /** Premier is the member opened from the iOS app, not every website login. */
 function withPremier(user) {
   if (!user || typeof user !== 'object') return user;
@@ -139,19 +182,24 @@ export const AuthProvider = ({ children }) => {
           return Promise.reject(error);
         }
         if (error.response?.status === 401 && refreshing) {
+          markSessionInvalid();
           dispatch({ type: 'LOGOUT' });
           clearStoredSession();
+          postToNativeBridge({ type: 'LOGOUT' });
           navigate('/login');
           return Promise.reject(error);
         }
 
         if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
           originalRequest._retry = true;
+          const refreshEpoch = authEpoch;
 
           const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
           if (!storedRefresh) {
+            markSessionInvalid();
             dispatch({ type: 'LOGOUT' });
             clearStoredSession();
+            postToNativeBridge({ type: 'LOGOUT' });
             navigate('/login');
             return Promise.reject(error);
           }
@@ -167,12 +215,19 @@ export const AuthProvider = ({ children }) => {
           } catch (refreshError) {
             // Only a rejected refresh credential signs the member out.
             // A 422 from the replayed call, or a timeout or 5xx, leaves the session.
-            if (refreshError?.response?.status === 401) {
+            if (refreshError?.response?.status === 401 && refreshEpoch === authEpoch) {
+              markSessionInvalid();
               dispatch({ type: 'LOGOUT' });
               clearStoredSession();
+              postToNativeBridge({ type: 'LOGOUT' });
               navigate('/login');
             }
             return Promise.reject(refreshError);
+          }
+
+          // Login/logout may have bumped authEpoch while refresh was in flight.
+          if (refreshEpoch !== authEpoch || isSessionInvalid()) {
+            return Promise.reject(error);
           }
 
           if (!accessToken) {
@@ -205,19 +260,39 @@ export const AuthProvider = ({ children }) => {
   // Check authentication status on mount & sync with native WebView token injection
   useEffect(() => {
     const syncNativeOrStoredAuth = async () => {
+      const epoch = authEpoch;
       try {
+        // After a rejected /me, ignore reinjected native tokens until a fresh login.
+        if (isSessionInvalid()) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          dispatch({ type: 'SET_LOADING', payload: false });
+          return;
+        }
         const storedToken = localStorage.getItem('token');
         const storedRefresh = localStorage.getItem('refreshToken');
         if (storedToken) {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
+          // Discard if login/register/logout/401 superseded this sync. Token refresh alone
+          // does not bump authEpoch, so a rotated access token is still the same session.
+          const tokenNow = localStorage.getItem('token');
+          if (epoch !== authEpoch || isSessionInvalid() || !tokenNow) {
+            if (isSessionInvalid() || !tokenNow) {
+              dispatch({ type: 'LOGOUT' });
+              clearStoredSession();
+            }
+            dispatch({ type: 'SET_LOADING', payload: false });
+            return;
+          }
+          clearSessionInvalid();
           const member = withPremier(response.data.user || {});
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
               user: member,
-              accessToken: localStorage.getItem('token') || storedToken,
+              accessToken: tokenNow,
               refreshToken: localStorage.getItem('refreshToken') || storedRefresh,
             },
           });
@@ -225,13 +300,23 @@ export const AuthProvider = ({ children }) => {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
-        if (error?.response?.status === 401) {
-          dispatch({ type: 'LOGOUT' });
-          clearStoredSession();
+        if (epoch !== authEpoch) {
+          dispatch({ type: 'SET_LOADING', payload: false });
           return;
         }
+        // Rejected credentials must clear the session — do not trust client storage after 401.
+        if (error?.response?.status === 401) {
+          markSessionInvalid();
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          // Tell the iOS shell to drop the same rejected token so it is not reinjected.
+          postToNativeBridge({ type: 'LOGOUT' });
+          return;
+        }
+        // Network / non-auth failures: keep the native Premier injection so the portal
+        // is not bounced to login when /me is temporarily unreachable.
         const kept = readNativeSession();
-        if (kept) {
+        if (kept && epoch === authEpoch && !isSessionInvalid()) {
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
@@ -257,13 +342,7 @@ export const AuthProvider = ({ children }) => {
   }, []);
 
   const postToNative = (payload) => {
-    try {
-      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
-        window.ReactNativeWebView.postMessage(JSON.stringify(payload));
-      }
-    } catch (e) {
-      // ignore outside native WebView
-    }
+    postToNativeBridge(payload);
   };
 
   const login = async (credentials) => {
@@ -273,6 +352,8 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/api/auth/login', credentials);
       const { accessToken, refreshToken } = response.data;
       const user = withPremier(response.data.user);
+      bumpAuthEpoch();
+      clearSessionInvalid();
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -298,6 +379,8 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/api/auth/register', userData);
       const { accessToken, refreshToken } = response.data;
       const user = withPremier(response.data.user);
+      bumpAuthEpoch();
+      clearSessionInvalid();
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -317,6 +400,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    bumpAuthEpoch();
     dispatch({ type: 'LOGOUT' });
     clearStoredSession();
     postToNative({ type: 'LOGOUT' });
@@ -328,6 +412,7 @@ export const AuthProvider = ({ children }) => {
       const payload = { confirm: true };
       if (password) payload.password = password;
       await api.delete('/api/auth/account', { data: payload });
+      bumpAuthEpoch();
       dispatch({ type: 'LOGOUT' });
       clearStoredSession();
       postToNative({ type: 'ACCOUNT_DELETED' });

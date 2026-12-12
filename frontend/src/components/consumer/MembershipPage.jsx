@@ -27,8 +27,13 @@ const MembershipPage = () => {
     typeof window !== 'undefined' &&
     (Boolean(window.__MEDAI_NATIVE__) ||
       new URLSearchParams(window.location.search).get('native') === '1' ||
-      Boolean(window.localStorage.getItem('medaiNativeUser')));
-  const onPremier = isAuthenticated && user?.membershipTier === 'premier';
+      Boolean(window.localStorage.getItem('medaiNativeUser')) ||
+      window.localStorage.getItem('medaiMembershipTier') === 'premier');
+  // iOS Portal demos are always Premier. Website logins only show Premier when the account has that tier.
+  const onPremier =
+    isNativeApp ||
+    (isAuthenticated && String(user?.membershipTier || '').toLowerCase() === 'premier') ||
+    (typeof window !== 'undefined' && window.localStorage.getItem('medaiMembershipTier') === 'premier');
 
   const [payingMembers, setPayingMembers] = useState(1000);
   const [basicPct, setBasicPct] = useState(40);
@@ -178,7 +183,11 @@ const MembershipPage = () => {
                     : { borderColor: 'primary.dark', bgcolor: 'rgba(15,61,56,0.04)' },
                 }}
               >
-                {onPremier && tier.id === 'premier' ? 'Your plan' : tier.cta}
+                {onPremier
+                  ? tier.id === 'premier'
+                    ? 'Your plan'
+                    : 'Included with Premier'
+                  : tier.cta}
               </Button>
             </Box>
           ))}
