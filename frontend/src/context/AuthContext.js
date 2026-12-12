@@ -259,13 +259,21 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
+          // A concurrent 401 may have invalidated the session while this /me was in flight.
+          const tokenNow = localStorage.getItem('token');
+          if (isSessionInvalid() || !tokenNow || tokenNow !== storedToken) {
+            dispatch({ type: 'LOGOUT' });
+            clearStoredSession();
+            dispatch({ type: 'SET_LOADING', payload: false });
+            return;
+          }
           clearSessionInvalid();
           const member = withPremier(response.data.user || {});
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
               user: member,
-              accessToken: localStorage.getItem('token') || storedToken,
+              accessToken: tokenNow,
               refreshToken: localStorage.getItem('refreshToken') || storedRefresh,
             },
           });
