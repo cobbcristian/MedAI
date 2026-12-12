@@ -192,6 +192,7 @@ export const AuthProvider = ({ children }) => {
 
         if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
           originalRequest._retry = true;
+          const refreshEpoch = authEpoch;
 
           const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
           if (!storedRefresh) {
@@ -214,7 +215,7 @@ export const AuthProvider = ({ children }) => {
           } catch (refreshError) {
             // Only a rejected refresh credential signs the member out.
             // A 422 from the replayed call, or a timeout or 5xx, leaves the session.
-            if (refreshError?.response?.status === 401) {
+            if (refreshError?.response?.status === 401 && refreshEpoch === authEpoch) {
               markSessionInvalid();
               dispatch({ type: 'LOGOUT' });
               clearStoredSession();
@@ -222,6 +223,11 @@ export const AuthProvider = ({ children }) => {
               navigate('/login');
             }
             return Promise.reject(refreshError);
+          }
+
+          // Login/logout may have bumped authEpoch while refresh was in flight.
+          if (refreshEpoch !== authEpoch || isSessionInvalid()) {
+            return Promise.reject(error);
           }
 
           if (!accessToken) {
