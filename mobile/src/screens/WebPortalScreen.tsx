@@ -30,22 +30,25 @@ export const WebPortalScreen: React.FC = () => {
   const webRef = useRef<WebView<Record<string, unknown>>>(null);
 
   const initialPath = route.params?.initialPath || '/patient-dashboard';
-  const [activePath, setActivePath] = useState<string>(initialPath);
+  // highlightPath tracks chips; sourcePath drives WebView URI/key only on intentional loads.
+  const [highlightPath, setHighlightPath] = useState<string>(initialPath);
+  const [sourcePath, setSourcePath] = useState<string>(initialPath);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
     if (route.params?.initialPath) {
       setLoadError(false);
-      setActivePath(route.params.initialPath);
+      setHighlightPath(route.params.initialPath);
+      setSourcePath(route.params.initialPath);
     }
   }, [route.params?.initialPath]);
 
   const targetUri = useMemo(() => {
-    const cleanPath = activePath.startsWith('/') ? activePath : `/${activePath}`;
+    const cleanPath = sourcePath.startsWith('/') ? sourcePath : `/${sourcePath}`;
     const sep = cleanPath.includes('?') ? '&' : '?';
     return `${ENV.WEB_URL}${cleanPath}${sep}native=1`;
-  }, [activePath]);
+  }, [sourcePath]);
 
   // Inject native session tokens into the wrapped MedAI web app before content loads
   const injectedJs = useMemo(() => {
@@ -80,14 +83,22 @@ export const WebPortalScreen: React.FC = () => {
     webRef.current.injectJavaScript(injectedJs);
   };
 
-  const syncPathFromUrl = (url: string) => {
+  const syncHighlightFromUrl = (url: string) => {
     try {
       const parsed = new URL(url);
       const next = parsed.pathname || '/patient-dashboard';
-      if (next !== activePath) setActivePath(next);
+      // Chip highlight only — do not change sourcePath or the WebView remounts SPA navigations.
+      if (next !== highlightPath) setHighlightPath(next);
     } catch {
       // ignore malformed urls
     }
+  };
+
+  const loadPortalPath = (path: string) => {
+    const next = path.startsWith('/') ? path : `/${path}`;
+    setLoadError(false);
+    setHighlightPath(next);
+    setSourcePath(next);
   };
 
   const handleMessage = async (event: WebViewMessageEvent) => {
@@ -103,7 +114,9 @@ export const WebPortalScreen: React.FC = () => {
       ) {
         await syncTokensFromWeb(data.accessToken, data.refreshToken, data.user);
       } else if (data?.type === 'NAVIGATE' && typeof data?.path === 'string') {
-        setActivePath(data.path.startsWith('/') ? data.path : `/${data.path}`);
+        // Web already navigated client-side; sync chips without remounting.
+        const next = data.path.startsWith('/') ? data.path : `/${data.path}`;
+        setHighlightPath(next);
       }
     } catch {
       // ignore non-JSON messages
@@ -126,15 +139,12 @@ export const WebPortalScreen: React.FC = () => {
       <View style={styles.topBar}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
           {PORTAL_SECTIONS.map((sec) => {
-            const active = activePath === sec.path;
+            const active = highlightPath === sec.path;
             return (
               <TouchableOpacity
                 key={sec.path}
                 style={[styles.chip, active && styles.chipActive]}
-                onPress={() => {
-                  setLoadError(false);
-                  setActivePath(sec.path);
-                }}
+                onPress={() => loadPortalPath(sec.path)}
               >
                 <Text style={[styles.chipText, active && styles.chipTextActive]}>{sec.label}</Text>
               </TouchableOpacity>
@@ -173,8 +183,8 @@ export const WebPortalScreen: React.FC = () => {
       ) : (
         <View style={{ flex: 1 }}>
           <WebView<Record<string, unknown>>
-            // Remount when the native token arrives so injection is not empty.
-            key={`portal-${accessToken || 'guest'}-${activePath}`}
+            // Remount on auth or intentional chip/source loads — not on in-page SPA route sync.
+            key={`portal-${accessToken || 'guest'}-${sourcePath}`}
             ref={webRef}
             source={{ uri: targetUri }}
             injectedJavaScriptBeforeContentLoaded={injectedJs}
@@ -185,7 +195,7 @@ export const WebPortalScreen: React.FC = () => {
               pushSessionIntoWeb();
             }}
             onNavigationStateChange={(nav) => {
-              if (nav?.url) syncPathFromUrl(nav.url);
+              if (nav?.url) syncHighlightFromUrl(nav.url);
             }}
             onError={() => {
               setLoading(false);

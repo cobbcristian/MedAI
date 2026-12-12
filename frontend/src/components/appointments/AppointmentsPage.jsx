@@ -71,12 +71,30 @@ function isNativePortal() {
   }
 }
 
+function formatLocalDate(d) {
+  if (!(d instanceof Date) || Number.isNaN(d.getTime())) {
+    const now = new Date();
+    return formatLocalDate(now);
+  }
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseLocalDate(value) {
+  if (!value || typeof value !== 'string') return new Date();
+  const [y, m, d] = value.split('-').map(Number);
+  if (!y || !m || !d) return new Date();
+  return new Date(y, m - 1, d);
+}
+
 function demoAppointments() {
   const day = new Date();
   day.setDate(day.getDate() + 3);
   const follow = new Date();
   follow.setDate(follow.getDate() + 14);
-  const stamp = (d) => d.toISOString().slice(0, 10);
+  const stamp = (d) => formatLocalDate(d);
   return [
     {
       id: 'demo-appt-1',
@@ -121,7 +139,7 @@ const AppointmentsPage = () => {
   const [selectedAppointment, setSelectedAppointment] = useState(null);
   const [booking, setBooking] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
-  const [selectedTime, setSelectedTime] = useState('');
+  const [selectedTime, setSelectedTime] = useState('10:30');
 
   const openChat = () => {
     setBookingDialog(false);
@@ -538,13 +556,19 @@ const AppointmentsPage = () => {
                 fullWidth
                 type="date"
                 label="Date"
+                value={formatLocalDate(selectedDate)}
+                onChange={(e) => setSelectedDate(parseLocalDate(e.target.value))}
                 InputLabelProps={{ shrink: true }}
                 sx={{ mb: 2 }}
               />
 
               <FormControl fullWidth sx={{ mb: 2 }}>
                 <InputLabel>Time Slot</InputLabel>
-                <Select label="Time Slot">
+                <Select
+                  label="Time Slot"
+                  value={selectedTime || ''}
+                  onChange={(e) => setSelectedTime(e.target.value)}
+                >
                   {timeSlots.map((time) => (
                     <MenuItem key={time} value={time}>
                       {time}
@@ -594,15 +618,15 @@ const AppointmentsPage = () => {
               title: 'New Appointment',
               type: 'consultation',
               doctor: 'Dr. Sarah Johnson',
-              date: selectedDate?.toISOString?.()?.slice(0, 10) || new Date().toISOString().slice(0, 10),
-              time: selectedTime || '14:00',
+              date: formatLocalDate(selectedDate),
+              time: selectedTime || timeSlots[0],
               duration: 30,
               notes: 'General consultation',
               location: 'Virtual',
               // Display-only; booking does not create a Stripe charge.
               cost: 0
             })}
-            disabled={booking}
+            disabled={booking || !selectedTime}
           >
             Book Appointment
           </Button>
