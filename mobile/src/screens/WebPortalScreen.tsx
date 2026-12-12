@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { useRoute } from '@react-navigation/native';
@@ -28,6 +30,7 @@ export const WebPortalScreen: React.FC = () => {
   const route = useRoute<any>();
   const { user, accessToken, refreshToken, loading: authLoading, signOut, syncTokensFromWeb } = useAuth();
   const webRef = useRef<WebView<Record<string, unknown>>>(null);
+  const lastUrlRef = useRef<string>('');
 
   const initialPath = route.params?.initialPath || '/patient-dashboard';
   // highlightPath tracks chips; sourcePath drives WebView URI/key only on intentional loads.
@@ -35,6 +38,23 @@ export const WebPortalScreen: React.FC = () => {
   const [sourcePath, setSourcePath] = useState<string>(initialPath);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+
+  const portalOrigin = useMemo(() => {
+    try {
+      return new URL(ENV.WEB_URL).origin;
+    } catch {
+      return ENV.WEB_URL;
+    }
+  }, []);
+
+  const isPortalUrl = (url?: string) => {
+    if (!url) return false;
+    try {
+      return new URL(url).origin === portalOrigin;
+    } catch {
+      return false;
+    }
+  };
 
   useEffect(() => {
     if (route.params?.initialPath) {
@@ -78,9 +98,19 @@ export const WebPortalScreen: React.FC = () => {
     `;
   }, [accessToken, refreshToken, user]);
 
-  const pushSessionIntoWeb = () => {
+  const pushSessionIntoWeb = (url?: string) => {
     if (!webRef.current) return;
+    // Never write bearer tokens into a non-portal origin's localStorage.
+    if (!isPortalUrl(url || lastUrlRef.current || targetUri)) return;
     webRef.current.injectJavaScript(injectedJs);
+  };
+
+  const handleShouldStartLoad = (req: { url?: string }) => {
+    const url = req?.url || '';
+    if (!url || url.startsWith('about:') || url.startsWith('blob:')) return true;
+    if (isPortalUrl(url)) return true;
+    Linking.openURL(url).catch(() => {});
+    return false;
   };
 
   const syncHighlightFromUrl = (url: string) => {
@@ -199,14 +229,24 @@ export const WebPortalScreen: React.FC = () => {
             source={{ uri: targetUri }}
             injectedJavaScriptBeforeContentLoaded={injectedJs}
             onMessage={handleMessage}
-            onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => {
+            onLoadStart={(e) => {
+              setLoading(true);
+              const url = e?.nativeEvent?.url;
+              if (url) lastUrlRef.current = url;
+            }}
+            onLoadEnd={(e) => {
               setLoading(false);
-              pushSessionIntoWeb();
+              const url = e?.nativeEvent?.url || lastUrlRef.current;
+              if (url) lastUrlRef.current = url;
+              pushSessionIntoWeb(url);
             }}
             onNavigationStateChange={(nav) => {
-              if (nav?.url) syncHighlightFromUrl(nav.url);
+              if (nav?.url) {
+                lastUrlRef.current = nav.url;
+                syncHighlightFromUrl(nav.url);
+              }
             }}
+            onShouldStartLoadWithRequest={handleShouldStartLoad}
             onError={() => {
               setLoading(false);
               setLoadError(true);

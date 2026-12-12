@@ -225,8 +225,14 @@ export const AuthProvider = ({ children }) => {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
-        // Native WebView may inject the member before /me is reachable.
-        // Keep that Premier session instead of bouncing the portal to login.
+        // Rejected credentials must clear the session — do not trust client storage after 401.
+        if (error?.response?.status === 401) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          return;
+        }
+        // Network / non-auth failures: keep the native Premier injection so the portal
+        // is not bounced to login when /me is temporarily unreachable.
         const kept = readNativeSession();
         if (kept) {
           dispatch({
@@ -237,11 +243,6 @@ export const AuthProvider = ({ children }) => {
               refreshToken: kept.refreshToken,
             },
           });
-          return;
-        }
-        if (error?.response?.status === 401) {
-          dispatch({ type: 'LOGOUT' });
-          clearStoredSession();
           return;
         }
         console.error('Auth check failed:', error);
