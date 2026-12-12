@@ -98,6 +98,16 @@ export const WebPortalScreen: React.FC = () => {
     const next = path.startsWith('/') ? path : `/${path}`;
     setLoadError(false);
     setHighlightPath(next);
+    if (next === sourcePath) {
+      // sourcePath unchanged → WebView key/URI would not update. SPA may have left
+      // that page; assign inside the WebView so return chips (e.g. Health Hub) work.
+      const sep = next.includes('?') ? '&' : '?';
+      const url = `${ENV.WEB_URL}${next}${sep}native=1`;
+      webRef.current?.injectJavaScript(
+        `(function(){try{window.location.assign(${JSON.stringify(url)});}catch(e){}})();true;`
+      );
+      return;
+    }
     setSourcePath(next);
   };
 
