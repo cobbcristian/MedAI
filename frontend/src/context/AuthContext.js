@@ -24,7 +24,16 @@ function postToNativeBridge(payload) {
   }
 }
 
+/** Bumped on login/register/logout/401 so in-flight /me results cannot bind to a newer session. */
+let authEpoch = 0;
+
+function bumpAuthEpoch() {
+  authEpoch += 1;
+  return authEpoch;
+}
+
 function markSessionInvalid() {
+  bumpAuthEpoch();
   try {
     sessionStorage.setItem('medaiSessionInvalid', '1');
   } catch (e) {
@@ -245,6 +254,7 @@ export const AuthProvider = ({ children }) => {
   // Check authentication status on mount & sync with native WebView token injection
   useEffect(() => {
     const syncNativeOrStoredAuth = async () => {
+      const epoch = authEpoch;
       try {
         // After a rejected /me, ignore reinjected native tokens until a fresh login.
         if (isSessionInvalid()) {
@@ -259,13 +269,14 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
-          // A concurrent 401 may have invalidated/cleared the session while /me was in flight.
-          // Do not treat a refreshed access token as rejection — only an explicit invalidation
-          // or wiped storage means the late success must be discarded.
+          // Discard if login/register/logout/401 superseded this sync. Token refresh alone
+          // does not bump authEpoch, so a rotated access token is still the same session.
           const tokenNow = localStorage.getItem('token');
-          if (isSessionInvalid() || !tokenNow) {
-            dispatch({ type: 'LOGOUT' });
-            clearStoredSession();
+          if (epoch !== authEpoch || isSessionInvalid() || !tokenNow) {
+            if (isSessionInvalid() || !tokenNow) {
+              dispatch({ type: 'LOGOUT' });
+              clearStoredSession();
+            }
             dispatch({ type: 'SET_LOADING', payload: false });
             return;
           }
@@ -283,6 +294,10 @@ export const AuthProvider = ({ children }) => {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
+        if (epoch !== authEpoch) {
+          dispatch({ type: 'SET_LOADING', payload: false });
+          return;
+        }
         // Rejected credentials must clear the session — do not trust client storage after 401.
         if (error?.response?.status === 401) {
           markSessionInvalid();
@@ -295,7 +310,7 @@ export const AuthProvider = ({ children }) => {
         // Network / non-auth failures: keep the native Premier injection so the portal
         // is not bounced to login when /me is temporarily unreachable.
         const kept = readNativeSession();
-        if (kept) {
+        if (kept && epoch === authEpoch && !isSessionInvalid()) {
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
@@ -331,6 +346,7 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/api/auth/login', credentials);
       const { accessToken, refreshToken } = response.data;
       const user = withPremier(response.data.user);
+      bumpAuthEpoch();
       clearSessionInvalid();
 
       dispatch({
@@ -357,6 +373,7 @@ export const AuthProvider = ({ children }) => {
       const response = await api.post('/api/auth/register', userData);
       const { accessToken, refreshToken } = response.data;
       const user = withPremier(response.data.user);
+      bumpAuthEpoch();
       clearSessionInvalid();
 
       dispatch({
@@ -377,6 +394,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   const logout = () => {
+    bumpAuthEpoch();
     dispatch({ type: 'LOGOUT' });
     clearStoredSession();
     postToNative({ type: 'LOGOUT' });
@@ -388,6 +406,7 @@ export const AuthProvider = ({ children }) => {
       const payload = { confirm: true };
       if (password) payload.password = password;
       await api.delete('/api/auth/account', { data: payload });
+      bumpAuthEpoch();
       dispatch({ type: 'LOGOUT' });
       clearStoredSession();
       postToNative({ type: 'ACCOUNT_DELETED' });
