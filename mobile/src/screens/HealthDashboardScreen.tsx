@@ -27,6 +27,9 @@ const TREND: Record<string, string> = {
   flat: '→',
 };
 
+const PHONE_NOTE =
+  'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.';
+
 function formatNumber(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return '—';
   const abs = Math.abs(value);
@@ -56,6 +59,10 @@ function MetricRow({ item }: { item: DashboardItem }) {
   );
 }
 
+function hasPresentMetrics(groups: DashboardGroup[]): boolean {
+  return groups.some((group) => group.items.some((item) => item.present));
+}
+
 export const HealthDashboardScreen: React.FC = () => {
   const navigation = useNavigation<any>();
   const [groups, setGroups] = useState<DashboardGroup[]>([]);
@@ -65,31 +72,41 @@ export const HealthDashboardScreen: React.FC = () => {
   const [noteIsError, setNoteIsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
-  const showPhoneReadings = useCallback(async (message: string) => {
+  const paintPhoneReadings = useCallback(async (message: string, asError = false) => {
     const cached = await getCachedHealthKitSummary();
     setGroups(localDashboardGroups(cached));
-    setNoteIsError(false);
+    setNoteIsError(asError);
     setNote(message);
   }, []);
 
   const load = useCallback(async () => {
+    // Never leave the tab blank or stuck on a raw API string like "Not Found".
+    const cached = await getCachedHealthKitSummary();
+    setGroups(localDashboardGroups(cached));
+
     try {
       const res = await getHealthDashboardApi();
-      setGroups(res.dashboard?.groups || []);
-      setNote(null);
-    } catch (err) {
-      if (isNotFoundError(err)) {
-        await showPhoneReadings(
-          'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.',
-        );
+      const remote = res.dashboard?.groups || [];
+      if (hasPresentMetrics(remote)) {
+        setGroups(remote);
+        setNote(null);
+        setNoteIsError(false);
       } else {
-        setNoteIsError(true);
-        setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+        setNoteIsError(false);
+        setNote(PHONE_NOTE);
       }
+    } catch (err) {
+      const message =
+        isNotFoundError(err) || (err instanceof Error && /not\s*found/i.test(err.message))
+          ? PHONE_NOTE
+          : err instanceof Error && err.message
+            ? `Could not reach the health chart. ${PHONE_NOTE}`
+            : PHONE_NOTE;
+      await paintPhoneReadings(message, false);
     } finally {
       setLoading(false);
     }
-  }, [showPhoneReadings]);
+  }, [paintPhoneReadings]);
 
   useFocusEffect(
     useCallback(() => {
@@ -143,7 +160,10 @@ export const HealthDashboardScreen: React.FC = () => {
             <Ionicons name="body-outline" size={16} color="#FFFFFF" />
             <Text style={styles.primaryText}>{syncing ? 'Syncing…' : 'Sync Hume scale'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>
+          <TouchableOpacity
+            style={styles.secondaryBtn}
+            onPress={() => navigation.navigate('Overview', { openHealth: true })}
+          >
             <Text style={styles.secondaryText}>Sync Apple Health</Text>
           </TouchableOpacity>
         </View>

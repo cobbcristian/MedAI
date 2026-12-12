@@ -58,7 +58,9 @@ class ApiError extends Error {
 }
 
 export function isNotFoundError(err: unknown): boolean {
-  return err instanceof ApiError && err.status === 404;
+  if (err instanceof ApiError && err.status === 404) return true;
+  if (err instanceof Error && /not\s*found/i.test(err.message)) return true;
+  return false;
 }
 
 async function request<T>(
@@ -301,11 +303,77 @@ export interface LabObservation {
   sample: boolean;
 }
 
+function dashboardFromHealthContext(context: HealthContextPayload | null): {
+  success: boolean;
+  dashboard: { groups: DashboardGroup[] };
+} {
+  const metrics = Array.isArray(context?.metrics) ? context!.metrics! : [];
+  const byId = new Map(metrics.filter((row) => row?.id).map((row) => [row.id, row]));
+
+  const pick = (
+    id: string,
+    label: string,
+    unit: string,
+  ): DashboardItem => {
+    const row = byId.get(id);
+    const latest = typeof row?.latest === 'number' ? row.latest : null;
+    const avg7 = typeof row?.avg_7d === 'number' ? row.avg_7d : null;
+    const avg30 = typeof row?.avg_30d === 'number' ? row.avg_30d : null;
+    const present = latest != null || avg7 != null || avg30 != null;
+    return {
+      id,
+      label,
+      unit: row?.unit || unit,
+      latest,
+      avg_7d: avg7,
+      avg_30d: avg30,
+      trend: row?.trend || 'unknown',
+      present,
+      detail: present ? null : 'No reading synced yet',
+    };
+  };
+
+  return {
+    success: true,
+    dashboard: {
+      groups: [
+        {
+          id: 'body',
+          title: 'Body · Hume scale',
+          items: [
+            pick('HKQuantityTypeIdentifierBodyMass', 'Weight', 'kg'),
+            pick('HKQuantityTypeIdentifierBodyFatPercentage', 'Body fat', '%'),
+            pick('HKQuantityTypeIdentifierLeanBodyMass', 'Lean mass', 'kg'),
+            pick('HKQuantityTypeIdentifierBodyMassIndex', 'BMI', ''),
+          ],
+        },
+        {
+          id: 'activity',
+          title: 'Activity and vitals',
+          items: [
+            pick('HKQuantityTypeIdentifierStepCount', 'Steps', 'count'),
+            pick('HKQuantityTypeIdentifierHeartRate', 'Heart rate', 'bpm'),
+            pick('HKQuantityTypeIdentifierRestingHeartRate', 'Resting heart rate', 'bpm'),
+            pick('HKQuantityTypeIdentifierActiveEnergyBurned', 'Active energy', 'kcal'),
+          ],
+        },
+      ],
+    },
+  };
+}
+
 export async function getHealthDashboardApi(): Promise<{
   success: boolean;
   dashboard: { groups: DashboardGroup[] };
 }> {
-  return request('/api/wearables/health-dashboard', { method: 'GET' });
+  try {
+    return await request('/api/wearables/health-dashboard', { method: 'GET' });
+  } catch (err) {
+    // Live Azure still serves health-context but not health-dashboard yet.
+    if (!isNotFoundError(err)) throw err;
+    const fallback = await getHealthContextApi();
+    return dashboardFromHealthContext(fallback.context);
+  }
 }
 
 export async function getConnectionsApi(): Promise<{ success: boolean; providers: ConnectionProvider[] }> {
