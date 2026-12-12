@@ -19,6 +19,7 @@ import {
   triggerLabReadyNotificationApi,
   updateNotificationPrefsApi,
 } from '../services/api';
+import { DEMO_LAB_EXPLANATION, isDemoLabPanel } from '../services/labPanels';
 import {
   registerForLabNotificationsAsync,
   scheduleLocalLabPreviewNotificationAsync,
@@ -170,7 +171,10 @@ export const LabsScreen: React.FC = () => {
               {panel.collected_at ? (
                 <Text style={styles.metaText}>Date: {panel.collected_at}</Text>
               ) : null}
-              {panel.summary_note ? (
+              {isDemoLabPanel(panel) ? (
+                <Text style={styles.demoBanner}>{DEMO_LAB_EXPLANATION}</Text>
+              ) : null}
+              {panel.summary_note && !isDemoLabPanel(panel) ? (
                 <Text style={styles.summaryNote}>{panel.summary_note}</Text>
               ) : null}
 
@@ -249,6 +253,15 @@ const styles = StyleSheet.create({
   },
   metaText: { fontSize: 12, color: COLORS.muted, marginTop: 4 },
   summaryNote: { fontSize: 13, color: COLORS.ink, marginTop: 10, lineHeight: 19 },
+  demoBanner: {
+    fontSize: 13,
+    color: COLORS.primaryDark,
+    marginTop: 10,
+    lineHeight: 19,
+    backgroundColor: COLORS.mint,
+    padding: 10,
+    borderRadius: 10,
+  },
   markerRow: {
     marginTop: 12,
     paddingTop: 12,

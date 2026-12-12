@@ -15,6 +15,7 @@ const ServicePage = ({
   primaryCta = { label: 'View memberships', path: '/memberships' },
   secondaryCta = { label: 'Open health hub', path: '/patient-dashboard' },
   disclaimer,
+  demo = null,
 }) => {
   const navigate = useNavigate();
 
@@ -135,6 +136,38 @@ const ServicePage = ({
             </Box>
           ))}
         </Box>
+
+        {demo?.rows?.length ? (
+          <Box sx={{ mt: 6, p: 3, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}>
+            <Typography variant="h4" sx={{ mb: 1, fontSize: '1.6rem' }}>
+              {demo.title}
+            </Typography>
+            <Typography sx={{ color: 'text.secondary', mb: 2 }}>{demo.intro}</Typography>
+            {demo.rows.map((row) => (
+              <Box
+                key={row.label}
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 2,
+                  py: 1.2,
+                  borderTop: '1px solid',
+                  borderColor: 'divider',
+                }}
+              >
+                <Box>
+                  <Typography sx={{ fontWeight: 700 }}>{row.label}</Typography>
+                  {row.detail ? (
+                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                      {row.detail}
+                    </Typography>
+                  ) : null}
+                </Box>
+                <Typography sx={{ fontWeight: 700, color: 'primary.main' }}>{row.value}</Typography>
+              </Box>
+            ))}
+          </Box>
+        ) : null}
 
         {disclaimer && (
           <Typography sx={{ mt: 6, color: 'text.secondary', fontSize: '0.9rem', maxWidth: 720 }}>

@@ -1,0 +1,230 @@
+import React, { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { COLORS } from '../config/env';
+import { DashboardGroup, DashboardItem, getHealthDashboardApi, isNotFoundError } from '../services/api';
+import {
+  getCachedHealthKitSummary,
+  refreshAuthorizedHealthKit,
+  syncHealthKitIfStale,
+  syncHumeScale,
+} from '../services/healthkit';
+import { localDashboardGroups } from '../services/localDashboard';
+
+const TREND: Record<string, string> = {
+  up: '↑',
+  down: '↓',
+  flat: '→',
+};
+
+function formatNumber(value: number | null | undefined): string {
+  if (value == null || Number.isNaN(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 100) return Math.round(value).toLocaleString();
+  if (abs >= 10) return value.toFixed(1);
+  return value.toFixed(2);
+}
+
+function MetricRow({ item }: { item: DashboardItem }) {
+  const trend = TREND[item.trend] || '';
+  return (
+    <View style={styles.row}>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.rowLabel}>{item.label}</Text>
+        <Text style={styles.rowMeta}>
+          7-day {formatNumber(item.avg_7d)}
+          {item.unit ? ` ${item.unit}` : ''} · 30-day {formatNumber(item.avg_30d)}
+          {item.unit ? ` ${item.unit}` : ''}
+          {trend ? ` ${trend}` : ''}
+        </Text>
+        {item.detail ? <Text style={styles.rowDetail}>{item.detail}</Text> : null}
+      </View>
+      <Text style={[styles.rowValue, !item.present && styles.rowEmpty]}>
+        {item.present ? formatNumber(item.latest ?? item.avg_7d ?? item.avg_30d) : '—'}
+      </Text>
+    </View>
+  );
+}
+
+export const HealthDashboardScreen: React.FC = () => {
+  const navigation = useNavigation<any>();
+  const [groups, setGroups] = useState<DashboardGroup[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [noteIsError, setNoteIsError] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const showPhoneReadings = useCallback(async (message: string) => {
+    const cached = await getCachedHealthKitSummary();
+    setGroups(localDashboardGroups(cached));
+    setNoteIsError(false);
+    setNote(message);
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await getHealthDashboardApi();
+      setGroups(res.dashboard?.groups || []);
+      setNote(null);
+    } catch (err) {
+      if (isNotFoundError(err)) {
+        await showPhoneReadings(
+          'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.',
+        );
+      } else {
+        setNoteIsError(true);
+        setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [showPhoneReadings]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      (async () => {
+        await syncHealthKitIfStale();
+        if (!cancelled) await load();
+      })();
+      return () => {
+        cancelled = true;
+      };
+    }, [load]),
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const cached = await getCachedHealthKitSummary();
+      if (cached?.authorized) await refreshAuthorizedHealthKit(cached);
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      >
+        <Text style={styles.title}>Health</Text>
+        <Text style={styles.subtitle}>
+          Apple Health readings from scales like Hume, vitals, nutrition, symptoms, and clinical records. Quest and
+          Labcorp labs sync under Connect accounts. Trends compare the recent window with the 30-day window.
+        </Text>
+        <View style={styles.actions}>
+          <TouchableOpacity
+            style={styles.primaryBtn}
+            disabled={syncing}
+            onPress={async () => {
+              setSyncing(true);
+              try {
+                await syncHumeScale();
+                await load();
+              } finally {
+                setSyncing(false);
+              }
+            }}
+          >
+            <Ionicons name="body-outline" size={16} color="#FFFFFF" />
+            <Text style={styles.primaryText}>{syncing ? 'Syncing…' : 'Sync Hume scale'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>
+            <Text style={styles.secondaryText}>Sync Apple Health</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.actions}>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Connect')}>
+            <Text style={styles.secondaryText}>Connect accounts</Text>
+          </TouchableOpacity>
+        </View>
+        {note ? <Text style={noteIsError ? styles.note : styles.noteInfo}>{note}</Text> : null}
+        {loading ? (
+          <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />
+        ) : (
+          groups.map((group) => (
+            <View key={group.id} style={styles.card}>
+              <Text style={styles.groupTitle}>{group.title}</Text>
+              {group.items.map((item) => (
+                <MetricRow key={item.id} item={item} />
+              ))}
+            </View>
+          ))
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+};
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: COLORS.bg },
+  scroll: { padding: 18, paddingBottom: 36, gap: 12 },
+  title: { fontSize: 28, fontWeight: '700', color: COLORS.ink },
+  subtitle: { fontSize: 14, lineHeight: 20, color: COLORS.muted },
+  actions: { flexDirection: 'row', gap: 10 },
+  primaryBtn: {
+    flex: 1,
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  primaryText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  secondaryBtn: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+  },
+  secondaryText: { color: COLORS.primary, fontWeight: '700', fontSize: 14 },
+  note: { color: COLORS.danger, fontSize: 13, lineHeight: 18 },
+  noteInfo: { color: COLORS.primaryDark, fontSize: 13, lineHeight: 18 },
+  card: {
+    backgroundColor: COLORS.card,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  groupTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+    color: COLORS.primary,
+    marginBottom: 8,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  rowLabel: { fontSize: 15, fontWeight: '700', color: COLORS.ink },
+  rowMeta: { fontSize: 12, color: COLORS.muted, marginTop: 2 },
+  rowDetail: { fontSize: 12, color: COLORS.primaryDark, marginTop: 2 },
+  rowValue: { fontSize: 18, fontWeight: '700', color: COLORS.primaryDark },
+  rowEmpty: { color: COLORS.muted },
+});

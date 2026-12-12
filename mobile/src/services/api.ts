@@ -1,4 +1,5 @@
 import { ENV } from '../config/env';
+import type { HealthContextPayload } from './healthTypes';
 import {
   getSessionTokens,
   saveSessionTokens,
@@ -54,6 +55,10 @@ class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+export function isNotFoundError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
 }
 
 async function request<T>(
@@ -231,10 +236,134 @@ export async function syncHealthKitApi(payload: {
   });
 }
 
+export async function getHealthContextApi(): Promise<{
+  success: boolean;
+  context: HealthContextPayload | null;
+}> {
+  return request('/api/wearables/health-context', { method: 'GET' });
+}
+
 export async function getHealthKitHistoryApi(): Promise<{
   success: boolean;
   summaries: HealthKitBackendSummary[];
   latest: HealthKitBackendSummary | null;
 }> {
   return request('/api/wearables/healthkit?limit=14', { method: 'GET' });
+}
+
+export interface DashboardItem {
+  id: string;
+  label: string;
+  unit: string;
+  latest: number | null;
+  avg_7d: number | null;
+  avg_30d: number | null;
+  trend: string;
+  present: boolean;
+  detail?: string | null;
+}
+
+export interface DashboardGroup {
+  id: string;
+  title: string;
+  items: DashboardItem[];
+}
+
+export interface ConnectionProvider {
+  id: string;
+  name: string;
+  kind: string;
+  description: string;
+  aggregator?: string | null;
+  mode: string;
+  configured: boolean;
+  credentials_present: boolean;
+  connection?: {
+    provider: string;
+    status: string;
+    mode: string;
+    updated_at?: string;
+    detail?: { sample?: boolean; clinical_summary?: Record<string, string[]> };
+  } | null;
+}
+
+export interface LabObservation {
+  id: string;
+  source: string;
+  provider: string;
+  loinc?: string | null;
+  name: string;
+  value?: string | null;
+  unit?: string | null;
+  reference_range?: string | null;
+  observed_at?: string | null;
+  status?: string | null;
+  sample: boolean;
+}
+
+export async function getHealthDashboardApi(): Promise<{
+  success: boolean;
+  dashboard: { groups: DashboardGroup[] };
+}> {
+  return request('/api/wearables/health-dashboard', { method: 'GET' });
+}
+
+export async function getConnectionsApi(): Promise<{ success: boolean; providers: ConnectionProvider[] }> {
+  return request('/api/connections', { method: 'GET' });
+}
+
+export async function startConnectionApi(provider: string): Promise<{
+  success: boolean;
+  provider: string;
+  status: string;
+  configured?: boolean;
+  message?: string;
+  authorize_url?: string;
+  link_url?: string;
+  state?: string;
+  opens?: string;
+}> {
+  return request(`/api/connections/${encodeURIComponent(provider)}/start`, { method: 'POST' });
+}
+
+export async function completeConnectionApi(
+  provider: string,
+  code: string,
+  state: string,
+): Promise<{ success: boolean; status: string; message?: string; observation_count?: number }> {
+  return request(`/api/connections/${encodeURIComponent(provider)}/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ code, state }),
+  });
+}
+
+export async function syncConnectionApi(provider: string): Promise<{
+  success: boolean;
+  status: string;
+  message?: string;
+  sample?: boolean;
+  observations?: LabObservation[];
+}> {
+  return request(`/api/connections/${encodeURIComponent(provider)}/sync`, { method: 'POST' });
+}
+
+export async function disconnectConnectionApi(provider: string): Promise<{ success: boolean; status: string }> {
+  return request(`/api/connections/${encodeURIComponent(provider)}`, { method: 'DELETE' });
+}
+
+export async function getLabObservationsApi(): Promise<{
+  success: boolean;
+  observations: LabObservation[];
+  disclaimer: string;
+}> {
+  return request('/api/labs/observations', { method: 'GET' });
+}
+
+export async function syncHealthContextApi(
+  context: HealthContextPayload,
+): Promise<{ success: boolean; stored: boolean }> {
+  return request('/api/wearables/health-context', {
+    method: 'POST',
+    body: JSON.stringify(context),
+  });
 }

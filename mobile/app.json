@@ -10,10 +10,20 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.cristiancobb.medai",
+      "buildNumber": "7",
+      "entitlements": {
+        "com.apple.developer.healthkit": true,
+        "com.apple.developer.healthkit.access": ["health-records"]
+      },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
-        "NSFaceIDUsageDescription": "MedAI uses Face ID to quickly and securely unlock your personal health membership account.",
-        "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising."
+        "NSFaceIDUsageDescription": "MedAI Health uses Face ID to quickly and securely unlock your health membership account.",
+        "NSHealthShareUsageDescription": "MedAI reads the Apple Health data you allow — activity, heart, blood, body measurements, sleep, audio exposure, mobility, workouts, and mindfulness — for your Health dashboard and educational answers. Data is not sold or used for advertising.",
+        "NSHealthUpdateUsageDescription": "MedAI does not write to Apple Health. iOS requires this message because the HealthKit capability is enabled.",
+        "NSHealthClinicalHealthRecordsShareUsageDescription": "MedAI reads Apple Health Records you allow, including labs, conditions, medications, immunizations, allergies, and vitals, so your dashboard and educational answers can include them. Records stay in your MedAI account.",
+        "NSCameraUsageDescription": "MedAI Health uses the camera so you can take photos of documents you choose to upload, such as your insurance card or receipts.",
+        "NSPhotoLibraryUsageDescription": "MedAI Health lets you choose photos from your library to upload, such as your insurance card or receipts.",
+        "NSMicrophoneUsageDescription": "MedAI Health uses the microphone only if you choose to record a video or audio file to upload."
       }
     },
     "android": {
@@ -38,15 +48,23 @@
       [
         "expo-local-authentication",
         {
-          "faceIDPermission": "MedAI uses Face ID to quickly and securely unlock your personal health membership account."
+          "faceIDPermission": "MedAI Health uses Face ID to quickly and securely unlock your health membership account."
         }
       ],
       "expo-notifications",
       [
         "@kingstinct/react-native-healthkit",
         {
-          "NSHealthShareUsageDescription": "MedAI reads your Apple Health steps, heart rate, and sleep duration to display personal wellness trends in your dashboard. This data is never sold or used for advertising.",
-          "NSHealthUpdateUsageDescription": false,
+          "NSHealthShareUsageDescription": "MedAI reads the Apple Health data you allow — activity, heart, blood, body measurements, sleep, audio exposure, mobility, workouts, and mindfulness — for your Health dashboard and educational answers. Data is not sold or used for advertising.",
+          "NSHealthUpdateUsageDescription": "MedAI does not write to Apple Health. iOS requires this message because the HealthKit capability is enabled.",
+          "background": false
+        }
+      ],
+      [
+        "@react-native-healthkit/health-records",
+        {
+          "NSHealthShareUsageDescription": "MedAI reads the Apple Health data you allow — activity, heart, blood, body measurements, sleep, audio exposure, mobility, workouts, and mindfulness — for your Health dashboard and educational answers. Data is not sold or used for advertising.",
+          "NSHealthClinicalHealthRecordsShareUsageDescription": "MedAI reads Apple Health Records you allow, including labs, conditions, medications, immunizations, allergies, and vitals, so your dashboard and educational answers can include them. Records stay in your MedAI account.",
           "background": false
         }
       ],

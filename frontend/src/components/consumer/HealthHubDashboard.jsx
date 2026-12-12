@@ -26,7 +26,7 @@ const JOURNEY = [
   },
   {
     title: 'Longevity & Apple Health',
-    subtitle: 'Steps, heart rate, and sleep trends',
+    subtitle: 'Apple Health activity, vitals, sleep, workouts, and records',
     path: '/services/longevity',
     action: 'Explore longevity →',
   },
@@ -44,19 +44,35 @@ const HealthHubDashboard = () => {
   const [answer, setAnswer] = useState('');
   const [loading, setLoading] = useState(false);
   const [healthkit, setHealthkit] = useState(null);
+  const [body, setBody] = useState(null);
   const [labs, setLabs] = useState([]);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
-        const [hkRes, labRes] = await Promise.allSettled([
+        const [hkRes, labRes, contextRes] = await Promise.allSettled([
           api.get('/api/wearables/healthkit?limit=1'),
           api.get('/api/labs/results'),
+          api.get('/api/wearables/health-context'),
         ]);
         if (!active) return;
         if (hkRes.status === 'fulfilled' && hkRes.value?.data?.latest) {
           setHealthkit(hkRes.value.data.latest);
+        }
+        if (contextRes.status === 'fulfilled') {
+          const metrics = contextRes.value?.data?.context?.metrics || [];
+          const find = (id) => metrics.find((metric) => metric.id === id);
+          const pick = (row) => (row ? row.latest ?? row.avg_7d ?? null : null);
+          const fat = find('HKQuantityTypeIdentifierBodyFatPercentage');
+          const fatRaw = pick(fat);
+          const fatShown =
+            typeof fatRaw === 'number' && fatRaw <= 1 ? Math.round(fatRaw * 1000) / 10 : fatRaw;
+          setBody({
+            weightKg: pick(find('HKQuantityTypeIdentifierBodyMass')),
+            bodyFatPercent: fatShown,
+            leanKg: pick(find('HKQuantityTypeIdentifierLeanBodyMass')),
+          });
         }
         if (labRes.status === 'fulfilled' && Array.isArray(labRes.value?.data?.results)) {
           setLabs(labRes.value.data.results);
@@ -72,7 +88,26 @@ const HealthHubDashboard = () => {
   }, []);
 
   const latestPanel = labs[0] || null;
+  const pounds = (kg) => (typeof kg === 'number' ? (kg * 2.20462).toFixed(1) : null);
   const overviewCards = [
+    {
+      label: 'Weight (Hume / Apple Health)',
+      value: pounds(body?.weightKg) || '—',
+      unit: pounds(body?.weightKg) ? 'lb' : '',
+      note: body?.weightKg != null ? 'Last synced body mass' : 'Tap Sync Hume scale in the app',
+    },
+    {
+      label: 'Body fat',
+      value: typeof body?.bodyFatPercent === 'number' ? String(body.bodyFatPercent) : '—',
+      unit: typeof body?.bodyFatPercent === 'number' ? '%' : '',
+      note: body?.bodyFatPercent != null ? 'From Apple Health' : 'Allow Body Fat Percentage, then sync',
+    },
+    {
+      label: 'Lean mass',
+      value: pounds(body?.leanKg) || '—',
+      unit: pounds(body?.leanKg) ? 'lb' : '',
+      note: body?.leanKg != null ? 'From Apple Health' : 'Allow Lean Body Mass, then sync',
+    },
     {
       label: 'Daily steps (Apple Health)',
       value: healthkit?.steps != null ? Number(healthkit.steps).toLocaleString() : '—',
@@ -104,9 +139,17 @@ const HealthHubDashboard = () => {
     setLoading(true);
     setAnswer('');
     try {
+      let healthContext;
+      try {
+        const stored = await api.get('/api/wearables/health-context');
+        healthContext = stored.data?.context || undefined;
+      } catch {
+        healthContext = undefined;
+      }
       const { data } = await api.post('/api/knowledge/query', {
         question: question.trim(),
         top_k: 4,
+        ...(healthContext ? { health_context: healthContext } : {}),
       });
       setAnswer(data?.answer || 'I could not get an answer just now. Please try again in a moment.');
     } catch (e) {
@@ -148,7 +191,7 @@ const HealthHubDashboard = () => {
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' },
+            gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' },
             gap: 2,
             mb: 6,
           }}

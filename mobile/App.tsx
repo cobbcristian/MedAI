@@ -10,7 +10,9 @@ import { COLORS } from './src/config/env';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
 import { AuthScreen } from './src/screens/AuthScreen';
 import { OverviewScreen } from './src/screens/OverviewScreen';
+import { HealthDashboardScreen } from './src/screens/HealthDashboardScreen';
 import { LabsScreen } from './src/screens/LabsScreen';
+import { ConnectAccountsScreen } from './src/screens/ConnectAccountsScreen';
 import { WebPortalScreen } from './src/screens/WebPortalScreen';
 import { AccountScreen } from './src/screens/AccountScreen';
 
@@ -56,15 +58,19 @@ function RootNavigator() {
           tabBarIcon: ({ color, size }) => {
             let iconName: keyof typeof Ionicons.glyphMap = 'heart-outline';
             if (route.name === 'Overview') iconName = 'heart-outline';
+            if (route.name === 'Health') iconName = 'pulse-outline';
             if (route.name === 'Labs') iconName = 'flask-outline';
+            if (route.name === 'Connect') iconName = 'link-outline';
             if (route.name === 'Portal') iconName = 'globe-outline';
             if (route.name === 'Account') iconName = 'person-outline';
             return <Ionicons name={iconName} size={size} color={color} />;
           },
         })}
       >
-        <Tab.Screen name="Overview" component={OverviewScreen} options={{ title: 'Health Hub' }} />
+        <Tab.Screen name="Overview" component={OverviewScreen} options={{ title: 'Hub' }} />
+        <Tab.Screen name="Health" component={HealthDashboardScreen} options={{ title: 'Health' }} />
         <Tab.Screen name="Labs" component={LabsScreen} options={{ title: 'Labs' }} />
+        <Tab.Screen name="Connect" component={ConnectAccountsScreen} options={{ title: 'Connect' }} />
         <Tab.Screen name="Portal" component={WebPortalScreen} options={{ title: 'Portal' }} />
         <Tab.Screen name="Account" component={AccountScreen} options={{ title: 'Account' }} />
       </Tab.Navigator>
