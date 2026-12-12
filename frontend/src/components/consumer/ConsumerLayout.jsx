@@ -36,9 +36,17 @@ const ConsumerLayout = ({ children }) => {
   const navigate = useNavigate();
   const { isAuthenticated, user, loading } = useAuth();
   const isHome = location.pathname === '/';
-  const signedIn = isAuthenticated;
+  const nativePremier =
+    typeof window !== 'undefined' &&
+    (Boolean(window.__MEDAI_NATIVE__) ||
+      new URLSearchParams(window.location.search).get('native') === '1' ||
+      Boolean(window.localStorage.getItem('medaiNativeUser')) ||
+      window.localStorage.getItem('medaiMembershipTier') === 'premier');
+  const signedIn = isAuthenticated || nativePremier;
+  const onPremier =
+    nativePremier || String(user?.membershipTier || '').toLowerCase() === 'premier';
   const memberLabel = signedIn
-    ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${user?.membershipTier === 'premier' ? ' · Premier' : ''}`
+    ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${onPremier ? ' · Premier' : ''}`
     : '';
 
   return (
