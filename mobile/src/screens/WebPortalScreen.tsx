@@ -98,16 +98,22 @@ export const WebPortalScreen: React.FC = () => {
   }, [accessToken, refreshToken, user]);
 
   const pushSessionIntoWeb = (url?: string) => {
-    if (!webRef.current) return;
+    if (!webRef.current || !accessToken) return;
     // Never write bearer tokens into a non-portal origin's localStorage.
     if (!isPortalUrl(url || lastUrlRef.current || targetUri)) return;
     webRef.current.injectJavaScript(injectedJs);
   };
 
-  const handleShouldStartLoad = (req: { url?: string }) => {
+  const handleShouldStartLoad = (req: {
+    url?: string;
+    isTopFrame?: boolean;
+    navigationType?: string;
+  }) => {
     const url = req?.url || '';
     if (!url || url.startsWith('about:') || url.startsWith('blob:')) return true;
     if (isPortalUrl(url)) return true;
+    // Block iframe/subresource off-origin loads without opening the system browser.
+    if (req?.isTopFrame === false) return false;
     Linking.openURL(url).catch(() => {});
     return false;
   };
@@ -231,16 +237,16 @@ export const WebPortalScreen: React.FC = () => {
             onLoadStart={(e) => {
               setLoading(true);
               const url = e?.nativeEvent?.url;
-              if (url) lastUrlRef.current = url;
+              if (url && isPortalUrl(url)) lastUrlRef.current = url;
             }}
             onLoadEnd={(e) => {
               setLoading(false);
               const url = e?.nativeEvent?.url || lastUrlRef.current;
-              if (url) lastUrlRef.current = url;
+              if (url && isPortalUrl(url)) lastUrlRef.current = url;
               pushSessionIntoWeb(url);
             }}
             onNavigationStateChange={(nav) => {
-              if (nav?.url) {
+              if (nav?.url && isPortalUrl(nav.url)) {
                 lastUrlRef.current = nav.url;
                 syncHighlightFromUrl(nav.url);
               }
