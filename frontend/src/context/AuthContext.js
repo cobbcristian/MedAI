@@ -259,9 +259,11 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
-          // A concurrent 401 may have invalidated the session while this /me was in flight.
+          // A concurrent 401 may have invalidated/cleared the session while /me was in flight.
+          // Do not treat a refreshed access token as rejection — only an explicit invalidation
+          // or wiped storage means the late success must be discarded.
           const tokenNow = localStorage.getItem('token');
-          if (isSessionInvalid() || !tokenNow || tokenNow !== storedToken) {
+          if (isSessionInvalid() || !tokenNow) {
             dispatch({ type: 'LOGOUT' });
             clearStoredSession();
             dispatch({ type: 'SET_LOADING', payload: false });
