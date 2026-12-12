@@ -79,6 +79,16 @@ export const WebPortalScreen: React.FC = () => {
     webRef.current.injectJavaScript(injectedJs);
   };
 
+  const syncPathFromUrl = (url: string) => {
+    try {
+      const parsed = new URL(url);
+      const next = parsed.pathname || '/patient-dashboard';
+      if (next !== activePath) setActivePath(next);
+    } catch {
+      // ignore malformed urls
+    }
+  };
+
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
@@ -91,6 +101,8 @@ export const WebPortalScreen: React.FC = () => {
         data?.user
       ) {
         await syncTokensFromWeb(data.accessToken, data.refreshToken, data.user);
+      } else if (data?.type === 'NAVIGATE' && typeof data?.path === 'string') {
+        setActivePath(data.path.startsWith('/') ? data.path : `/${data.path}`);
       }
     } catch {
       // ignore non-JSON messages
@@ -171,6 +183,9 @@ export const WebPortalScreen: React.FC = () => {
               setLoading(false);
               pushSessionIntoWeb();
             }}
+            onNavigationStateChange={(nav) => {
+              if (nav?.url) syncPathFromUrl(nav.url);
+            }}
             onError={() => {
               setLoading(false);
               setLoadError(true);
@@ -179,6 +194,7 @@ export const WebPortalScreen: React.FC = () => {
             javaScriptEnabled
             domStorageEnabled
             allowsBackForwardNavigationGestures
+            setSupportMultipleWindows={false}
           />
           {loading ? (
             <View style={styles.loaderOverlay} pointerEvents="none">

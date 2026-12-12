@@ -380,8 +380,18 @@ const Dashboard = () => {
   );
 };
 
-const routerBasename =
-  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
+// CRA sets PUBLIC_URL to "." when package.json homepage is ".".
+// React Router treats that as a real basename and breaks absolute links
+// like /services/diagnostics inside the iOS Portal WebView.
+function resolveRouterBasename() {
+  const raw = String(process.env.PUBLIC_URL || '')
+    .trim()
+    .replace(/\/$/, '');
+  if (!raw || raw === '.' || raw === './') return undefined;
+  return raw;
+}
+
+const routerBasename = resolveRouterBasename();
 
 function App() {
   return (
