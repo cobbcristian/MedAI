@@ -22,7 +22,7 @@ import {
   isQuantityIdentifier,
   unitForQuantity,
 } from './healthkitCatalog';
-import { latestQuantity, overlapMinutes } from './healthWindows';
+import { displayBodyFatPercent, latestQuantity, overlapMinutes } from './healthWindows';
 import type {
   ClinicalItem,
   HealthContextPayload,
@@ -318,6 +318,38 @@ async function readCharacteristics(
   return Object.keys(characteristics).length ? characteristics : undefined;
 }
 
+async function readLatestSample(
+  hk: typeof HealthKit,
+  id: string,
+): Promise<{ quantity: number; unit: string } | null> {
+  const reader = hk as typeof hk & {
+    queryQuantitySamples?: (
+      identifier: QuantityTypeIdentifier,
+      options: { limit: number; ascending: boolean; unit?: string },
+    ) => Promise<ReadonlyArray<{ quantity?: number; unit?: string }>>;
+  };
+  if (!reader.queryQuantitySamples) return null;
+  try {
+    const preferredUnit = unitForQuantity(id);
+    const samples = await reader.queryQuantitySamples(id as QuantityTypeIdentifier, {
+      limit: 5,
+      ascending: false,
+      ...(preferredUnit ? { unit: preferredUnit } : {}),
+    } as Parameters<NonNullable<typeof reader.queryQuantitySamples>>[1]);
+    const sample = samples.find((row) => finite(row.quantity) != null);
+    const quantity = finite(sample?.quantity);
+    if (quantity == null) return null;
+    return { quantity, unit: sample?.unit || unitForQuantity(id) || '' };
+  } catch {
+    return null;
+  }
+}
+
+function scaleBodyFat(id: string, value: number | null, unit: string): { value: number | null; unit: string } {
+  if (id !== 'HKQuantityTypeIdentifierBodyFatPercentage') return { value, unit };
+  return { value: displayBodyFatPercent(value, unit), unit: '%' };
+}
+
 async function readQuantities(
   hk: typeof HealthKit,
   ids: readonly string[],
@@ -331,10 +363,12 @@ async function readQuantities(
       ? (['cumulativeSum', 'mostRecent'] as const)
       : (['discreteAverage', 'mostRecent'] as const);
     const identifier = id as QuantityTypeIdentifier;
+    const preferredUnit = unitForQuantity(id);
     const load = (startDate: Date) =>
       hk.queryStatisticsForQuantity(identifier, [...stats], {
         filter: { date: { startDate, endDate: now } },
-      });
+        ...(preferredUnit ? { unit: preferredUnit } : {}),
+      } as Parameters<typeof hk.queryStatisticsForQuantity>[2]);
     try {
       const week = await load(start7);
       const month = await load(start30);
@@ -344,33 +378,53 @@ async function readQuantities(
       const monthAvg = finite(month.averageQuantity?.quantity);
       const weekValue = cumulative ? (weekSum ?? weekAvg) : (weekAvg ?? weekSum);
       const monthValue = cumulative ? (monthSum ?? monthAvg) : (monthAvg ?? monthSum);
-      const recent = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      let recent = finite(week.mostRecentQuantity?.quantity ?? month.mostRecentQuantity?.quantity);
+      let sampleUnit = '';
+      if (recent == null) {
+        const sample = await readLatestSample(hk, id);
+        recent = sample?.quantity ?? null;
+        sampleUnit = sample?.unit || '';
+      }
       let todayTotal: number | null = null;
       if (cumulative) {
         const day = await load(daysAgo(1, now));
         todayTotal = finite(day.sumQuantity?.quantity) ?? finite(day.averageQuantity?.quantity);
       }
-      const latest = latestQuantity(cumulative, todayTotal, recent);
+      const latestRaw = latestQuantity(cumulative, todayTotal, recent);
       const avg7 = cumulative && weekSum != null && weekValue != null ? roundMetric(weekValue / 7) : weekValue;
       const avg30 = cumulative && monthSum != null && monthValue != null ? roundMetric(monthValue / 30) : monthValue;
-      if (latest == null && avg7 == null && avg30 == null) return null;
+      if (latestRaw == null && avg7 == null && avg30 == null) return null;
       const unit =
+        sampleUnit ||
         week.mostRecentQuantity?.unit ||
         week.sumQuantity?.unit ||
         week.averageQuantity?.unit ||
         month.mostRecentQuantity?.unit ||
         unitForQuantity(id) ||
         '';
+      const latest = scaleBodyFat(id, latestRaw, unit);
+      const weekScaled = scaleBodyFat(id, avg7, unit);
+      const monthScaled = scaleBodyFat(id, avg30, unit);
       return {
         id,
-        unit,
-        latest,
-        avg_7d: avg7,
-        avg_30d: avg30,
-        trend: trendOf(avg7, avg30),
+        unit: latest.unit || weekScaled.unit,
+        latest: latest.value,
+        avg_7d: weekScaled.value,
+        avg_30d: monthScaled.value,
+        trend: trendOf(weekScaled.value, monthScaled.value),
       };
     } catch {
-      return null;
+      const sample = await readLatestSample(hk, id);
+      if (!sample) return null;
+      const scaled = scaleBodyFat(id, sample.quantity, sample.unit);
+      return {
+        id,
+        unit: scaled.unit || sample.unit,
+        latest: scaled.value,
+        avg_7d: scaled.value,
+        avg_30d: null,
+        trend: 'unknown',
+      };
     }
   });
   const present = rows.filter((row): row is QuantitySummary => row != null);

@@ -6,13 +6,57 @@ const AuthContext = createContext();
 
 export { AuthContext };
 
-const initialState = {
-  user: null,
-  token: localStorage.getItem('token'),
-  refreshToken: localStorage.getItem('refreshToken'),
-  isAuthenticated: false,
-  loading: true,
-};
+function clearStoredSession() {
+  localStorage.removeItem('token');
+  localStorage.removeItem('refreshToken');
+  localStorage.removeItem('medaiNativeUser');
+  localStorage.removeItem('medaiMembershipTier');
+  localStorage.removeItem('medaiApiUrl');
+}
+
+/** Premier is the member opened from the iOS app, not every website login. */
+function withPremier(user) {
+  if (!user || typeof user !== 'object') return user;
+  const role = String(user.role || 'patient').toLowerCase();
+  if (role === 'doctor' || role === 'admin') return user;
+  if (!localStorage.getItem('medaiNativeUser')) return user;
+  return { ...user, membershipTier: 'premier', membershipName: 'MedAI Premier' };
+}
+
+function readNativeSession() {
+  try {
+    const token = localStorage.getItem('token');
+    const raw = localStorage.getItem('medaiNativeUser');
+    if (!token || !raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      user: withPremier(parsed),
+      token,
+      refreshToken: localStorage.getItem('refreshToken'),
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+const nativeSession = typeof window !== 'undefined' ? readNativeSession() : null;
+
+const initialState = nativeSession
+  ? {
+      user: nativeSession.user,
+      token: nativeSession.token,
+      refreshToken: nativeSession.refreshToken,
+      isAuthenticated: true,
+      loading: false,
+    }
+  : {
+      user: null,
+      token: localStorage.getItem('token'),
+      refreshToken: localStorage.getItem('refreshToken'),
+      isAuthenticated: false,
+      loading: true,
+    };
 
 const authReducer = (state, action) => {
   switch (action.type) {
@@ -70,8 +114,11 @@ export const AuthProvider = ({ children }) => {
   useEffect(() => {
     const requestInterceptor = api.interceptors.request.use(
       (config) => {
-        if (state.token) {
-          config.headers.Authorization = `Bearer ${state.token}`;
+        // localStorage is updated before a refreshed request is replayed.
+        // state.token is still the rejected token until React renders again.
+        const storedToken = localStorage.getItem('token');
+        if (storedToken) {
+          config.headers.Authorization = `Bearer ${storedToken}`;
         }
         return config;
       },
@@ -85,32 +132,64 @@ export const AuthProvider = ({ children }) => {
       async (error) => {
         const originalRequest = error.config;
 
-        if (error.response?.status === 401 && !originalRequest._retry) {
+        const requestPath = String(originalRequest?.url || '');
+        const refreshing = requestPath.includes('/api/auth/refresh');
+        const signingIn = requestPath.includes('/api/auth/login') || requestPath.includes('/api/auth/register');
+        if (signingIn) {
+          return Promise.reject(error);
+        }
+        if (error.response?.status === 401 && refreshing) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          navigate('/login');
+          return Promise.reject(error);
+        }
+
+        if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
           originalRequest._retry = true;
 
+          const storedRefresh = localStorage.getItem('refreshToken') || state.refreshToken;
+          if (!storedRefresh) {
+            dispatch({ type: 'LOGOUT' });
+            clearStoredSession();
+            navigate('/login');
+            return Promise.reject(error);
+          }
+
+          let accessToken;
+          let refreshToken;
           try {
             const response = await api.post('/api/auth/refresh', {
-              refreshToken: state.refreshToken,
+              refreshToken: storedRefresh,
             });
-
-            const { accessToken, refreshToken } = response.data;
-            
-            dispatch({
-              type: 'REFRESH_TOKEN',
-              payload: { accessToken, refreshToken },
-            });
-
-            localStorage.setItem('token', accessToken);
-            localStorage.setItem('refreshToken', refreshToken);
-
-            return api(originalRequest);
+            accessToken = response.data?.accessToken;
+            refreshToken = response.data?.refreshToken;
           } catch (refreshError) {
-            dispatch({ type: 'LOGOUT' });
-            localStorage.removeItem('token');
-            localStorage.removeItem('refreshToken');
-            navigate('/login');
+            // Only a rejected refresh credential signs the member out.
+            // A 422 from the replayed call, or a timeout or 5xx, leaves the session.
+            if (refreshError?.response?.status === 401) {
+              dispatch({ type: 'LOGOUT' });
+              clearStoredSession();
+              navigate('/login');
+            }
             return Promise.reject(refreshError);
           }
+
+          if (!accessToken) {
+            return Promise.reject(error);
+          }
+
+          dispatch({
+            type: 'REFRESH_TOKEN',
+            payload: { accessToken, refreshToken },
+          });
+
+          localStorage.setItem('token', accessToken);
+          if (refreshToken) localStorage.setItem('refreshToken', refreshToken);
+          originalRequest.headers = originalRequest.headers || {};
+          originalRequest.headers.Authorization = `Bearer ${accessToken}`;
+
+          return api(originalRequest);
         }
 
         return Promise.reject(error);
@@ -133,18 +212,36 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
+          const member = withPremier(response.data.user || {});
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
-              user: response.data.user,
-              accessToken: storedToken,
-              refreshToken: storedRefresh,
+              user: member,
+              accessToken: localStorage.getItem('token') || storedToken,
+              refreshToken: localStorage.getItem('refreshToken') || storedRefresh,
             },
           });
         } else {
           dispatch({ type: 'SET_LOADING', payload: false });
         }
       } catch (error) {
+        if (error?.response?.status === 401) {
+          dispatch({ type: 'LOGOUT' });
+          clearStoredSession();
+          return;
+        }
+        const kept = readNativeSession();
+        if (kept) {
+          dispatch({
+            type: 'LOGIN_SUCCESS',
+            payload: {
+              user: kept.user,
+              accessToken: kept.token,
+              refreshToken: kept.refreshToken,
+            },
+          });
+          return;
+        }
         console.error('Auth check failed:', error);
         dispatch({ type: 'SET_LOADING', payload: false });
       }
@@ -174,7 +271,8 @@ export const AuthProvider = ({ children }) => {
       dispatch({ type: 'SET_LOADING', payload: true });
       
       const response = await api.post('/api/auth/login', credentials);
-      const { user, accessToken, refreshToken } = response.data;
+      const { accessToken, refreshToken } = response.data;
+      const user = withPremier(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -198,7 +296,8 @@ export const AuthProvider = ({ children }) => {
       dispatch({ type: 'SET_LOADING', payload: true });
       
       const response = await api.post('/api/auth/register', userData);
-      const { user, accessToken, refreshToken } = response.data;
+      const { accessToken, refreshToken } = response.data;
+      const user = withPremier(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -219,8 +318,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = () => {
     dispatch({ type: 'LOGOUT' });
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
+    clearStoredSession();
     postToNative({ type: 'LOGOUT' });
     navigate('/');
   };
@@ -231,8 +329,7 @@ export const AuthProvider = ({ children }) => {
       if (password) payload.password = password;
       await api.delete('/api/auth/account', { data: payload });
       dispatch({ type: 'LOGOUT' });
-      localStorage.removeItem('token');
-      localStorage.removeItem('refreshToken');
+      clearStoredSession();
       postToNative({ type: 'ACCOUNT_DELETED' });
       navigate('/');
       return { success: true };

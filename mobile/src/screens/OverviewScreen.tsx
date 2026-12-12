@@ -13,18 +13,48 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { COLORS, ENV, NON_MEDICAL_DISCLAIMER } from '../config/env';
 import { useAuth } from '../context/AuthContext';
-import { getHealthKitHistoryApi, getLabResultsApi, LabResultPanel } from '../services/api';
+import { getHealthContextApi, getHealthKitHistoryApi, getLabResultsApi, LabResultPanel } from '../services/api';
+import { DEMO_LAB_EXPLANATION, isDemoLabPanel } from '../services/labPanels';
 import { AppleHealthScreen } from './AppleHealthScreen';
 import {
   getCachedHealthKitSummary,
   HealthKitSummary,
   refreshAuthorizedHealthKit,
   syncHealthKitIfStale,
+  syncHumeScale,
 } from '../services/healthkit';
+import { bodyFromMetrics, displayBodyFatPercent } from '../services/healthWindows';
 
 function formatWeightLbs(kg: number | null | undefined): string {
   if (kg == null || Number.isNaN(kg)) return '—';
   return (kg * 2.20462).toFixed(1);
+}
+
+function formatBodyFat(value: number | null | undefined): string {
+  const shown = displayBodyFatPercent(value);
+  if (shown == null) return '—';
+  return shown.toFixed(1);
+}
+
+function fillBody(summary: HealthKitSummary, context: { metrics?: Parameters<typeof bodyFromMetrics>[0] } | null): HealthKitSummary {
+  const fromContext = bodyFromMetrics(context?.metrics);
+  return {
+    ...summary,
+    weightKg: summary.weightKg ?? fromContext.weightKg,
+    bodyFatPercent: summary.bodyFatPercent ?? fromContext.bodyFatPercent,
+    leanBodyMassKg: summary.leanBodyMassKg ?? fromContext.leanBodyMassKg,
+  };
+}
+
+function keepKnownBody(next: HealthKitSummary, previous: HealthKitSummary | null): HealthKitSummary {
+  if (!previous) return next;
+  return {
+    ...next,
+    weightKg: next.weightKg ?? previous.weightKg,
+    bodyFatPercent: next.bodyFatPercent ?? previous.bodyFatPercent,
+    leanBodyMassKg: next.leanBodyMassKg ?? previous.leanBodyMassKg,
+    bmi: next.bmi ?? previous.bmi,
+  };
 }
 
 export const OverviewScreen: React.FC = () => {
@@ -35,18 +65,22 @@ export const OverviewScreen: React.FC = () => {
   const [labs, setLabs] = useState<LabResultPanel[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
+  const [humeSyncing, setHumeSyncing] = useState(false);
 
   const loadData = useCallback(async () => {
-    const [cached, hkRemote, labRes] = await Promise.allSettled([
+    const [cached, hkRemote, labRes, contextRes] = await Promise.allSettled([
       getCachedHealthKitSummary(),
       getHealthKitHistoryApi(),
       getLabResultsApi(),
+      getHealthContextApi(),
     ]);
+    const context = contextRes.status === 'fulfilled' ? contextRes.value.context : null;
 
     if (cached.status === 'fulfilled' && cached.value) {
-      setHealthkit(cached.value);
+      setHealthkit(fillBody(cached.value, context));
     } else if (hkRemote.status === 'fulfilled' && hkRemote.value.latest) {
       const l = hkRemote.value.latest;
+      const body = bodyFromMetrics(context?.metrics);
       setHealthkit({
         available: true,
         authorized: true,
@@ -55,14 +89,32 @@ export const OverviewScreen: React.FC = () => {
         heartRateAvg: l.heart_rate_avg ?? null,
         restingHeartRate: l.heart_rate_resting ?? null,
         sleepHours: l.sleep_hours ?? null,
-        weightKg: null,
-        bodyFatPercent: null,
-        leanBodyMassKg: null,
+        weightKg: body.weightKg,
+        bodyFatPercent: body.bodyFatPercent,
+        leanBodyMassKg: body.leanBodyMassKg,
         bmi: null,
         recordedDate: l.recorded_date,
         lastSyncedAt: l.synced_at ?? null,
         note: 'Loaded from your MedAI wellness log.',
       });
+    } else if (context) {
+      const body = bodyFromMetrics(context.metrics);
+      if (body.weightKg != null || body.bodyFatPercent != null || body.leanBodyMassKg != null) {
+        setHealthkit({
+          available: true,
+          authorized: true,
+          steps: null,
+          heartRateLatest: null,
+          heartRateAvg: null,
+          restingHeartRate: null,
+          sleepHours: null,
+          bmi: null,
+          recordedDate: new Date().toISOString().slice(0, 10),
+          lastSyncedAt: null,
+          note: 'Body composition from the last Hume sync saved to your account.',
+          ...body,
+        });
+      }
     }
 
     if (labRes.status === 'fulfilled' && Array.isArray(labRes.value.results)) {
@@ -76,7 +128,7 @@ export const OverviewScreen: React.FC = () => {
       (async () => {
         await loadData();
         const next = await syncHealthKitIfStale();
-        if (!cancelled && next) setHealthkit(next);
+        if (!cancelled && next) setHealthkit((current) => keepKnownBody(next, current));
       })();
       return () => {
         cancelled = true;
@@ -88,7 +140,7 @@ export const OverviewScreen: React.FC = () => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       syncHealthKitIfStale().then((next) => {
-        if (next) setHealthkit(next);
+        if (next) setHealthkit((current) => keepKnownBody(next, current));
       });
     });
     return () => sub.remove();
@@ -101,13 +153,23 @@ export const OverviewScreen: React.FC = () => {
     }
   }, [navigation, route.params?.openHealth]);
 
+  const onSyncHume = async () => {
+    setHumeSyncing(true);
+    try {
+      const next = await syncHumeScale();
+      setHealthkit((current) => keepKnownBody(next, current));
+    } finally {
+      setHumeSyncing(false);
+    }
+  };
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       const cached = await getCachedHealthKitSummary();
       if (cached?.authorized) {
         const next = await refreshAuthorizedHealthKit(cached);
-        if (next) setHealthkit(next);
+        if (next) setHealthkit((current) => keepKnownBody(next, current));
         try {
           const labRes = await getLabResultsApi();
           if (Array.isArray(labRes.results)) setLabs(labRes.results);
@@ -166,9 +228,7 @@ export const OverviewScreen: React.FC = () => {
             </View>
             <View style={styles.metricTile}>
               <Text style={styles.metricLabel}>Body Fat</Text>
-              <Text style={styles.metricValue}>
-                {healthkit?.bodyFatPercent != null ? healthkit.bodyFatPercent.toFixed(1) : '—'}
-              </Text>
+              <Text style={styles.metricValue}>{formatBodyFat(healthkit?.bodyFatPercent)}</Text>
               <Text style={styles.metricUnit}>%</Text>
             </View>
             <View style={styles.metricTile}>
@@ -225,10 +285,21 @@ export const OverviewScreen: React.FC = () => {
             <Text style={styles.linkText}>Open Health dashboard →</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.primaryBtn} onPress={() => setHealthOpen(true)}>
-            <Ionicons name="heart-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>
-              {healthkit?.authorized ? 'Apple Health sync' : 'Connect Apple Health'}
+          {healthkit?.weightKg == null && healthkit?.bodyFatPercent == null && healthkit?.leanBodyMassKg == null ? (
+            <Text style={styles.noteText}>
+              Hume writes this morning’s weight, body fat, and lean mass into Apple Health. Tap Sync Hume scale.
+              If they stay blank, open the Health app, then Sharing, Apps, MedAI, and turn on Body Mass, Body Fat
+              Percentage, and Lean Body Mass.
+            </Text>
+          ) : null}
+
+          <TouchableOpacity style={styles.primaryBtn} onPress={onSyncHume} disabled={humeSyncing}>
+            <Ionicons name="body-outline" size={18} color="#FFFFFF" />
+            <Text style={styles.primaryBtnText}>{humeSyncing ? 'Syncing Hume…' : 'Sync Hume scale'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.secondaryBtn} onPress={() => setHealthOpen(true)}>
+            <Text style={styles.secondaryBtnText}>
+              {healthkit?.authorized ? 'Apple Health options' : 'Connect Apple Health'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -249,7 +320,9 @@ export const OverviewScreen: React.FC = () => {
               <Text style={styles.labMeta}>
                 Status: {latestPanel.status} · {latestPanel.biomarkers.length} markers
               </Text>
-              {latestPanel.summary_note ? (
+              {isDemoLabPanel(latestPanel) ? (
+                <Text style={styles.labNote}>{DEMO_LAB_EXPLANATION}</Text>
+              ) : latestPanel.summary_note ? (
                 <Text style={styles.labNote}>{latestPanel.summary_note}</Text>
               ) : null}
             </View>
@@ -368,6 +441,15 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   primaryBtnText: { color: '#FFFFFF', fontSize: 14, fontWeight: '700' },
+  secondaryBtn: {
+    marginTop: 10,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  secondaryBtnText: { color: COLORS.primary, fontSize: 14, fontWeight: '700' },
   linkText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
   labPreview: { backgroundColor: COLORS.bg, padding: 12, borderRadius: 12 },
   labName: { fontSize: 15, fontWeight: '700', color: COLORS.ink },

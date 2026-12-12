@@ -26,6 +26,18 @@ const LongevityPage = () => (
         body: 'Competitors offer pieces. MedAI connects medical data, preventive care, and ongoing treatment into one affordable experience.',
       },
     ]}
+    demo={{
+      title: 'Demo longevity trends',
+      intro:
+        'Demo wearable trends so you can test this tab. They are not your Apple Health or Hume readings. Sync Hume on the welcome screen for those.',
+      rows: [
+        { label: 'Sleep last night', value: '7.4 hr', detail: 'Demo' },
+        { label: 'Steps, 7-day average', value: '8,420', detail: 'Demo' },
+        { label: 'Resting heart rate', value: '58 bpm', detail: 'Demo' },
+        { label: 'HRV (SDNN)', value: '46 ms', detail: 'Demo' },
+        { label: 'Weight', value: '174.2 lb', detail: 'Demo · not this morning’s Hume weigh-in' },
+      ],
+    }}
     primaryCta={{ label: 'Start Basic tracking', path: '/memberships' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Wellness plans are not a substitute for emergency care or specialist treatment. Wearable data is informational until reviewed in clinical context."

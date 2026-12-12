@@ -37,6 +37,19 @@ const DiagnosticsPage = () => (
         body: 'MedAI helps you understand markers and draft questions for your clinician — never a replacement for licensed care.',
       },
     ]}
+    demo={{
+      title: 'Demo bloodwork',
+      intro:
+        'Demo results so you can test this tab. They were not pulled from Quest or any laboratory and they are not your chart.',
+      rows: [
+        { label: 'ApoB', value: '84 mg/dL', detail: 'Demo · reference < 90' },
+        { label: 'LDL cholesterol', value: '104 mg/dL', detail: 'Demo · reference < 100' },
+        { label: 'Hemoglobin A1c', value: '5.4%', detail: 'Demo · reference < 5.7' },
+        { label: 'TSH', value: '1.8 mIU/L', detail: 'Demo · reference 0.4–4.5' },
+        { label: 'Vitamin D, 25-OH', value: '34 ng/mL', detail: 'Demo · reference 30–100' },
+        { label: 'ALT', value: '22 U/L', detail: 'Demo · reference 7–56' },
+      ],
+    }}
     primaryCta={{ label: 'See Plus membership', path: '/memberships' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Laboratory services require CLIA/CAP partner labs and physician relationships for abnormal-result follow-up. MedAI does not operate clinical laboratories."

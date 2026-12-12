@@ -57,6 +57,10 @@ class ApiError extends Error {
   }
 }
 
+export function isNotFoundError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}
+
 async function request<T>(
   path: string,
   options: RequestInit & { auth?: boolean; retryRefresh?: boolean } = {},
@@ -230,6 +234,13 @@ export async function syncHealthKitApi(payload: {
     method: 'POST',
     body: JSON.stringify({ ...payload, source: 'apple_healthkit' }),
   });
+}
+
+export async function getHealthContextApi(): Promise<{
+  success: boolean;
+  context: HealthContextPayload | null;
+}> {
+  return request('/api/wearables/health-context', { method: 'GET' });
 }
 
 export async function getHealthKitHistoryApi(): Promise<{
