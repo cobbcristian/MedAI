@@ -1,7 +1,9 @@
 import axios from 'axios';
 
+const DEFAULT_API_ORIGIN = 'https://medai-fl-api.azurewebsites.net';
+
 const ALLOWED_API_ORIGINS = [
-  'https://medai-fl-api.azurewebsites.net',
+  DEFAULT_API_ORIGIN,
   'https://medai-production-45a2.up.railway.app',
 ];
 
@@ -38,7 +40,11 @@ function storedNativeApiUrl() {
 
 // The iOS portal injects the same API the phone already signed in to.
 // Use AI backend for medical-records routes; main API for others.
-const API_URL = storedNativeApiUrl() || process.env.REACT_APP_API_URL || process.env.REACT_APP_AI_BACKEND_URL || 'https://medai-production-45a2.up.railway.app';
+const API_URL =
+  storedNativeApiUrl() ||
+  process.env.REACT_APP_API_URL ||
+  process.env.REACT_APP_AI_BACKEND_URL ||
+  DEFAULT_API_ORIGIN;
 const AI_BACKEND_URL = storedNativeApiUrl() || process.env.REACT_APP_AI_BACKEND_URL || API_URL;
 
 const api = axios.create({

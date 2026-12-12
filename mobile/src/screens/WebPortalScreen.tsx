@@ -19,12 +19,13 @@ const PORTAL_SECTIONS = [
   { label: 'Diagnostics', path: '/services/diagnostics' },
   { label: 'Imaging', path: '/services/imaging' },
   { label: 'Longevity', path: '/services/longevity' },
+  { label: 'Appointments', path: '/appointments' },
   { label: 'Memberships', path: '/memberships' },
 ];
 
 export const WebPortalScreen: React.FC = () => {
   const route = useRoute<any>();
-  const { user, accessToken, refreshToken, signOut, syncTokensFromWeb } = useAuth();
+  const { user, accessToken, refreshToken, loading: authLoading, signOut, syncTokensFromWeb } = useAuth();
   const webRef = useRef<WebView<Record<string, unknown>>>(null);
 
   const initialPath = route.params?.initialPath || '/patient-dashboard';
@@ -73,6 +74,11 @@ export const WebPortalScreen: React.FC = () => {
     `;
   }, [accessToken, refreshToken, user]);
 
+  const pushSessionIntoWeb = () => {
+    if (!webRef.current) return;
+    webRef.current.injectJavaScript(injectedJs);
+  };
+
   const handleMessage = async (event: WebViewMessageEvent) => {
     try {
       const data = JSON.parse(event.nativeEvent.data);
@@ -90,6 +96,17 @@ export const WebPortalScreen: React.FC = () => {
       // ignore non-JSON messages
     }
   };
+
+  if (authLoading) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={styles.bootState}>
+          <ActivityIndicator size="large" color={COLORS.primary} />
+          <Text style={styles.bootText}>Restoring your MedAI session…</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -143,12 +160,17 @@ export const WebPortalScreen: React.FC = () => {
       ) : (
         <View style={{ flex: 1 }}>
           <WebView<Record<string, unknown>>
+            // Remount when the native token arrives so injection is not empty.
+            key={`portal-${accessToken || 'guest'}-${activePath}`}
             ref={webRef}
             source={{ uri: targetUri }}
             injectedJavaScriptBeforeContentLoaded={injectedJs}
             onMessage={handleMessage}
             onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
+            onLoadEnd={() => {
+              setLoading(false);
+              pushSessionIntoWeb();
+            }}
             onError={() => {
               setLoading(false);
               setLoadError(true);
@@ -171,6 +193,14 @@ export const WebPortalScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: COLORS.card },
+  bootState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: COLORS.bg,
+    gap: 12,
+  },
+  bootText: { fontSize: 14, color: COLORS.muted, fontWeight: '600' },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',

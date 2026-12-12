@@ -6,7 +6,7 @@ const AI_BACKEND_URL = process.env.REACT_APP_AI_BACKEND_URL || API_URL;
 
 class AIService {
   constructor() {
-    this.baseURL = AI_BACKEND_URL || API_URL || 'https://medai-production-45a2.up.railway.app';
+    this.baseURL = AI_BACKEND_URL || API_URL || 'https://medai-fl-api.azurewebsites.net';
   }
 
   // Scan Analysis (uses api for auth token)

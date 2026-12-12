@@ -59,12 +59,59 @@ import {
   Payment,
   Receipt
 } from '@mui/icons-material';
-import api from '../../services/api';
+import api, { getApiErrorMessage } from '../../services/api';
+
+function isNativePortal() {
+  try {
+    return Boolean(window.__MEDAI_NATIVE__ || localStorage.getItem('medaiNativeUser'));
+  } catch (e) {
+    return false;
+  }
+}
+
+function demoAppointments() {
+  const day = new Date();
+  day.setDate(day.getDate() + 3);
+  const follow = new Date();
+  follow.setDate(follow.getDate() + 14);
+  const stamp = (d) => d.toISOString().slice(0, 10);
+  return [
+    {
+      id: 'demo-appt-1',
+      type: 'consultation',
+      title: 'Preventive consult',
+      doctor: 'Dr. Avery Chen',
+      date: stamp(day),
+      time: '10:30',
+      location: 'Virtual',
+      status: 'scheduled',
+      duration: 30,
+      cost: 0,
+      demo: true,
+      notes: 'Demo visit for membership walkthrough — not a booked clinical appointment.',
+    },
+    {
+      id: 'demo-appt-2',
+      type: 'checkup',
+      title: 'Lab results review',
+      doctor: 'Dr. Maya Patel',
+      date: stamp(follow),
+      time: '14:00',
+      location: 'In-Person',
+      status: 'scheduled',
+      duration: 45,
+      cost: 0,
+      demo: true,
+      notes: 'Demo follow-up slot so Premier screens are not empty.',
+    },
+  ];
+}
 
 const AppointmentsPage = () => {
   const [appointments, setAppointments] = useState([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(true);
   const [appointmentsError, setAppointmentsError] = useState(null);
+  const [usingDemo, setUsingDemo] = useState(false);
 
   const [selectedTab, setSelectedTab] = useState(0);
   const [bookingDialog, setBookingDialog] = useState(false);
@@ -101,15 +148,26 @@ const AppointmentsPage = () => {
       try {
         setAppointmentsLoading(true);
         setAppointmentsError(null);
+        setUsingDemo(false);
         const { data } = await api.get('/api/appointments/upcoming');
-        if (!cancelled) {
-          setAppointments(Array.isArray(data.appointments) ? data.appointments : []);
+        if (cancelled) return;
+        const rows = Array.isArray(data.appointments) ? data.appointments : [];
+        if (rows.length === 0 && isNativePortal()) {
+          setAppointments(demoAppointments());
+          setUsingDemo(true);
+          return;
         }
+        setAppointments(rows);
       } catch (e) {
-        if (!cancelled) {
-          setAppointmentsError(e.response?.data?.detail || e.message || 'Failed to load appointments');
-          setAppointments([]);
+        if (cancelled) return;
+        if (isNativePortal()) {
+          setAppointments(demoAppointments());
+          setUsingDemo(true);
+          setAppointmentsError(null);
+          return;
         }
+        setAppointmentsError(getApiErrorMessage(e));
+        setAppointments([]);
       } finally {
         if (!cancelled) setAppointmentsLoading(false);
       }
@@ -216,6 +274,11 @@ const AppointmentsPage = () => {
       </Box>
 
       {appointmentsLoading && <LinearProgress sx={{ mb: 2 }} />}
+      {usingDemo && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Demo appointments for the Premier portal walkthrough. They are not booked visits on your chart.
+        </Alert>
+      )}
       {appointmentsError && (
         <Alert severity="error" sx={{ mb: 2 }}>
           {appointmentsError}
