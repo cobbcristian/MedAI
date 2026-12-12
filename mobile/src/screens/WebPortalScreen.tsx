@@ -20,6 +20,7 @@ const PORTAL_SECTIONS = [
   { label: 'Imaging', path: '/services/imaging' },
   { label: 'Longevity', path: '/services/longevity' },
   { label: 'Appointments', path: '/appointments' },
+  { label: 'Chat', path: '/chat' },
   { label: 'Memberships', path: '/memberships' },
 ];
 

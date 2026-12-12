@@ -57,8 +57,10 @@ import {
   Notifications,
   ConfirmationNumber,
   Payment,
-  Receipt
+  Receipt,
+  Chat,
 } from '@mui/icons-material';
+import { useNavigate } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
 
 function isNativePortal() {
@@ -108,11 +110,11 @@ function demoAppointments() {
 }
 
 const AppointmentsPage = () => {
+  const navigate = useNavigate();
   const [appointments, setAppointments] = useState([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(true);
   const [appointmentsError, setAppointmentsError] = useState(null);
   const [usingDemo, setUsingDemo] = useState(false);
-
   const [selectedTab, setSelectedTab] = useState(0);
   const [bookingDialog, setBookingDialog] = useState(false);
   const [viewDialog, setViewDialog] = useState(false);
@@ -120,6 +122,12 @@ const AppointmentsPage = () => {
   const [booking, setBooking] = useState(false);
   const [selectedDate, setSelectedDate] = useState(new Date());
   const [selectedTime, setSelectedTime] = useState('');
+
+  const openChat = () => {
+    setBookingDialog(false);
+    setViewDialog(false);
+    navigate('/chat');
+  };
 
   const appointmentTypes = [
     { value: 'consultation', label: 'Consultation', icon: <Person /> },
@@ -260,17 +268,22 @@ const AppointmentsPage = () => {
 
   return (
     <Container maxWidth="lg">
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, gap: 1, flexWrap: 'wrap' }}>
         <Typography variant="h4" component="h1">
           Appointments
         </Typography>
-        <Button
-          variant="contained"
-          startIcon={<Add />}
-          onClick={() => setBookingDialog(true)}
-        >
-          Book Appointment
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+          <Button variant="outlined" startIcon={<Chat />} onClick={openChat}>
+            Message care team
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<Add />}
+            onClick={() => setBookingDialog(true)}
+          >
+            Book Appointment
+          </Button>
+        </Box>
       </Box>
 
       {appointmentsLoading && <LinearProgress sx={{ mb: 2 }} />}
@@ -460,6 +473,9 @@ const AppointmentsPage = () => {
                     Join
                   </Button>
                 )}
+                <Button size="small" startIcon={<Chat />} onClick={openChat}>
+                  Chat
+                </Button>
               </CardActions>
             </Card>
           </Grid>
@@ -564,7 +580,11 @@ const AppointmentsPage = () => {
             </Grid>
           </Grid>
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ px: 3, pb: 2, gap: 1, flexWrap: 'wrap' }}>
+          <Button startIcon={<Chat />} onClick={openChat}>
+            Message care team instead
+          </Button>
+          <Box sx={{ flexGrow: 1 }} />
           <Button onClick={() => setBookingDialog(false)}>Cancel</Button>
           <Button 
             variant="contained" 
@@ -684,7 +704,11 @@ const AppointmentsPage = () => {
                 </Grid>
               </Grid>
             </DialogContent>
-            <DialogActions>
+            <DialogActions sx={{ gap: 1, flexWrap: 'wrap' }}>
+              <Button startIcon={<Chat />} onClick={openChat}>
+                Message care team
+              </Button>
+              <Box sx={{ flexGrow: 1 }} />
               <Button onClick={() => setViewDialog(false)}>Close</Button>
               {selectedAppointment.status === 'scheduled' && (
                 <Button variant="outlined" startIcon={<Edit />}>
