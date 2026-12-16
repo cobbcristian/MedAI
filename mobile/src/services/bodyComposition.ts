@@ -241,7 +241,13 @@ function trendPhrase(trend: string | null | undefined): string | null {
   }
 }
 
-/** Prefer a trend that belongs to both windows. Otherwise compare the averages themselves. */
+function displayedNumber(formatted: { display: string } | null): number | null {
+  if (!formatted) return null;
+  const value = Number(formatted.display);
+  return Number.isFinite(value) ? value : null;
+}
+
+/** Prefer a trend that belongs to both windows. Otherwise compare the numbers shown on screen. */
 function windowPhrase(week: number, month: number, trend: string | null | undefined): string {
   const named = trendPhrase(trend);
   if (named) return named;
@@ -268,17 +274,15 @@ function detailFor(
   const parts: string[] = [];
   const week = finite(metric.avg_7d);
   const month = finite(metric.avg_30d);
-  if (week != null) {
-    const formatted = formatKind(kind, week, unit);
-    if (formatted) parts.push(`7-day ${withUnit(formatted)}`);
-  }
-  if (month != null) {
-    const formatted = formatKind(kind, month, unit);
-    if (formatted) parts.push(`30-day ${withUnit(formatted)}`);
-  }
+  const weekFormatted = week == null ? null : formatKind(kind, week, unit);
+  const monthFormatted = month == null ? null : formatKind(kind, month, unit);
+  if (weekFormatted) parts.push(`7-day ${withUnit(weekFormatted)}`);
+  if (monthFormatted) parts.push(`30-day ${withUnit(monthFormatted)}`);
   if (parts.length === 0) return 'Latest Apple Health reading';
-  if (parts.length === 2 && week != null && month != null) {
-    return `${parts.join(' · ')}. ${windowPhrase(week, month, metric.trend)}`;
+  const weekShown = displayedNumber(weekFormatted);
+  const monthShown = displayedNumber(monthFormatted);
+  if (parts.length === 2 && weekShown != null && monthShown != null) {
+    return `${parts.join(' · ')}. ${windowPhrase(weekShown, monthShown, metric.trend)}`;
   }
   return parts.join(' · ');
 }
@@ -392,7 +396,8 @@ function alignUnit(
   to: string | null | undefined,
   kind: ReadingKind,
 ): number | null {
-  if (unitsMatch(from, to)) return value;
+  // Percent and beats per minute can share a unit string and still use two scales.
+  if (kind !== 'percent' && kind !== 'bpm' && unitsMatch(from, to)) return value;
   switch (kind) {
     case 'mass':
       return convertMass(value, from, to);
@@ -402,7 +407,7 @@ function alignUnit(
       return meters == null ? null : metersToUnit(meters, to || 'm');
     }
     case 'bpm': {
-      const fromPerSecond = perSecondUnit(from);
+      const fromPerSecond = perSecondUnit(from) || value < 5;
       const toPerSecond = perSecondUnit(to);
       if (fromPerSecond === toPerSecond) return value;
       return fromPerSecond ? value * 60 : value / 60;
@@ -417,6 +422,7 @@ function alignUnit(
       return kcal;
     }
     case 'percent':
+      return shownBodyFat(value, from);
     case 'bmi':
       return value;
     default: {
@@ -590,7 +596,13 @@ function comparisonsFor(byId: Map<string, BodyMetricInput>): WindowComparison[] 
       label: spec.label,
       sevenDay: weekFormatted ? withUnit(weekFormatted) : null,
       thirtyDay: monthFormatted ? withUnit(monthFormatted) : null,
-      phrase: comparisonPhrase(metric, week, month, weekFormatted != null, monthFormatted != null),
+      phrase: comparisonPhrase(
+        metric,
+        displayedNumber(weekFormatted),
+        displayedNumber(monthFormatted),
+        weekFormatted != null,
+        monthFormatted != null,
+      ),
     };
   });
 }

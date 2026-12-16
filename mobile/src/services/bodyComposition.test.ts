@@ -274,6 +274,68 @@ test('a dashboard unit does not relabel retained pound averages or an empty heig
   assert.equal(height.display, `5' 10"`);
 });
 
+test('a body-fat fraction and a percent average are compared on the same scale', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyFatPercentage',
+        latest: 0.23,
+        avg_30d: 0.23,
+        unit: '%',
+        trend: 'up',
+      },
+    ],
+    extraMetrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyFatPercentage',
+        latest: 21.5,
+        avg_7d: 21.5,
+        unit: '%',
+        trend: 'unknown',
+      },
+    ],
+    dashboardOverridesLatest: true,
+  });
+  const fat = reading(model, 'Body fat');
+  assert.equal(fat.display, '21.5');
+  assert.match(fat.detail, /7-day 21\.5%/);
+  assert.match(fat.detail, /30-day 23\.0%/);
+  assert.match(fat.detail, /lower than your 30-day window/);
+  const compared = model.comparisons.find((row) => row.label === 'Body fat');
+  assert.match(compared?.phrase || '', /lower than your 30-day window/);
+});
+
+test('a per-second heart-rate average is compared in beats per minute', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierHeartRate',
+        latest: 1.3,
+        avg_30d: 1.1,
+        unit: 'count/min',
+        trend: 'down',
+      },
+    ],
+    extraMetrics: [
+      {
+        id: 'HKQuantityTypeIdentifierHeartRate',
+        latest: 72,
+        avg_7d: 72,
+        unit: 'count/min',
+        trend: 'unknown',
+      },
+    ],
+    dashboardOverridesLatest: true,
+  });
+  const heart = reading(model, 'Heart rate');
+  assert.equal(heart.display, '72');
+  assert.match(heart.detail, /7-day 72 bpm/);
+  assert.match(heart.detail, /30-day 66 bpm/);
+  assert.match(heart.detail, /higher than your 30-day window/);
+  const compared = model.comparisons.find((row) => row.label === 'Heart rate');
+  assert.match(compared?.phrase || '', /higher than your 30-day window/);
+});
+
 test('body fat mass and lean mass percentage stay empty unless both inputs exist', () => {
   const weightOnly = buildBodyComposition({ summary: { weightKg: 90.492, bodyFatPercent: null, leanBodyMassKg: null } });
   assert.equal(reading(weightOnly, 'Body fat mass').present, false);
