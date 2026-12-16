@@ -131,6 +131,31 @@ function countSummaries(built: Awaited<ReturnType<typeof buildHealthContext>>): 
 }
 
 /**
+ * Types authorize() will actually pass to requestAuthorization.
+ * getRequestStatusForAuthorization is one answer for the whole set: a type this
+ * iOS version cannot offer stays shouldRequest forever if it is included, and
+ * every later sync would open the sheet again.
+ */
+function requestableReadTypes(hk: typeof HealthKitTypes, toRead: readonly string[]): {
+  available: string[];
+  dropped: HealthTypeSkip[];
+} {
+  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
+  try {
+    const flags = hk.areObjectTypesAvailable(standard as ObjectTypeIdentifier[]);
+    const available: string[] = [];
+    const dropped: HealthTypeSkip[] = [];
+    for (const id of standard) {
+      if (flags[id]) available.push(id);
+      else dropped.push({ id, reason: 'unavailable_on_this_ios' });
+    }
+    return { available, dropped };
+  } catch {
+    return { available: standard, dropped: [] };
+  }
+}
+
+/**
  * Ask HealthKit for read access through the library's Objective-C-safe path.
  * Do not call MedaiHealthAuth first: on current iOS that Swift module can raise
  * an NSException that kills the process before JavaScript can catch it. Build 6
@@ -141,21 +166,9 @@ async function authorize(
   toRead: readonly string[],
   skipped: HealthTypeSkip[],
 ): Promise<{ granted: boolean; requested: string[]; skipped: HealthTypeSkip[]; error?: string }> {
-  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
   const clinical = toRead.filter((id) => id.startsWith('HKClinicalTypeIdentifier'));
-  let available = standard;
-  try {
-    const flags = hk.areObjectTypesAvailable(standard as ObjectTypeIdentifier[]);
-    const dropped: HealthTypeSkip[] = [];
-    available = standard.filter((id) => {
-      if (flags[id]) return true;
-      dropped.push({ id, reason: 'unavailable_on_this_ios' });
-      return false;
-    });
-    skipped = [...skipped, ...dropped];
-  } catch {
-    available = standard;
-  }
+  const { available, dropped } = requestableReadTypes(hk, toRead);
+  skipped = [...skipped, ...dropped];
 
   let granted = false;
   try {
@@ -238,10 +251,10 @@ export async function hasUnrequestedTypes(
 ): Promise<boolean> {
   const ask = hk.getRequestStatusForAuthorization;
   if (typeof ask !== 'function') return false;
-  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
-  if (standard.length === 0) return false;
+  const { available } = requestableReadTypes(hk, toRead);
+  if (available.length === 0) return false;
   try {
-    const status = await ask({ toRead: standard as ObjectTypeIdentifier[] });
+    const status = await ask({ toRead: available as ObjectTypeIdentifier[] });
     return status === 1;
   } catch {
     return false;
