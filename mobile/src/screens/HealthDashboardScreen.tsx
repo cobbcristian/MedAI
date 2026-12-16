@@ -90,6 +90,7 @@ export const HealthDashboardScreen: React.FC = () => {
     let dashboardItems: DashboardItem[] = [];
     let cached: Awaited<ReturnType<typeof getCachedHealthKitSummary>> = null;
     let contextSucceeded = false;
+    let dashboardSucceeded = false;
     let usedRetainedContext = false;
     let usedRetainedDashboard = false;
     try {
@@ -125,6 +126,7 @@ export const HealthDashboardScreen: React.FC = () => {
         retained.current.userId = ownerId;
         setNote(null);
         setNoteIsError(false);
+        dashboardSucceeded = true;
       } catch (err) {
         if (!stillOwner()) return;
         if (retained.current.sawDashboard) {
@@ -154,7 +156,8 @@ export const HealthDashboardScreen: React.FC = () => {
           extraMetrics: dashboardItems,
           ageYears,
           summary: cached,
-          preferSummaryLatest: usedRetainedContext || (usedRetainedDashboard && !contextSucceeded),
+          preferSummaryLatest: !contextSucceeded && !dashboardSucceeded && (usedRetainedContext || usedRetainedDashboard),
+          dashboardOverridesLatest: dashboardSucceeded && usedRetainedContext,
         }),
       );
     } finally {

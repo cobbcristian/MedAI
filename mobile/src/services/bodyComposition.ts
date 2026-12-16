@@ -295,10 +295,15 @@ function summaryRows(summary: PhoneBodySummary): BodyMetricInput[] {
   ];
 }
 
-/** Phone cache replaces latest only. Window averages stay on the retained server metric. */
+/** Phone cache replaces latest only. Window averages stay in the retained unit. */
 function preferPhoneLatest(existing: BodyMetricInput, incoming: BodyMetricInput): BodyMetricInput {
   const latest = finite(incoming.latest);
   if (latest == null) return existing;
+  if (isMassUnit(existing.unit) || isMassUnit(incoming.unit)) {
+    const converted = convertMass(latest, incoming.unit || 'kg', existing.unit || 'kg');
+    if (converted == null) return existing;
+    return { ...existing, latest: converted };
+  }
   const oldUnit = (existing.unit || '').toLowerCase();
   const oldPerSecond = oldUnit === 'count/s' || oldUnit === 'hz' || oldUnit.includes('per second');
   if (oldPerSecond && latest < 5) return { ...existing, latest };
@@ -312,6 +317,20 @@ function preferPhoneLatest(existing: BodyMetricInput, incoming: BodyMetricInput)
     if (avg30 != null) avg30 *= 60;
   }
   return { ...existing, latest, avg_7d: avg7, avg_30d: avg30, unit: nextUnit };
+}
+
+function isMassUnit(unit?: string | null): boolean {
+  const label = (unit || '').toLowerCase();
+  return label === 'kg' || label === 'lb' || label === 'lbs' || label.includes('pound') || label === 'g' || label.includes('gram');
+}
+
+function convertMass(value: number, from: string | null | undefined, to: string | null | undefined): number | null {
+  const kg = massKg(value, from || 'kg');
+  if (kg == null) return null;
+  const dest = (to || 'kg').toLowerCase();
+  if (dest === 'lb' || dest === 'lbs' || dest.includes('pound')) return kg * KG_TO_LB;
+  if (dest === 'g' || dest === 'gram' || dest === 'grams') return kg * 1000;
+  return kg;
 }
 
 function massKg(value: number, unit?: string | null): number | null {
@@ -469,8 +488,10 @@ export function buildBodyComposition(input: {
   extraMetrics?: readonly BodyMetricInput[] | null;
   ageYears?: number | null;
   summary?: PhoneBodySummary | null;
-  /** When a server refresh failed, the phone cache is newer than the retained latest values. */
+  /** When both server refreshes failed, the phone cache is newer than the retained latest values. */
   preferSummaryLatest?: boolean;
+  /** A successful dashboard response replaces a retained context latest value. */
+  dashboardOverridesLatest?: boolean;
 }): BodyCompositionModel {
   const byId = new Map<string, BodyMetricInput>();
   const absorb = (rows: readonly BodyMetricInput[] | null | undefined) => {
@@ -480,7 +501,26 @@ export function buildBodyComposition(input: {
     }
   };
   absorb(input.metrics);
-  absorb(input.extraMetrics);
+  if (input.dashboardOverridesLatest) {
+    for (const row of input.extraMetrics || []) {
+      if (!row?.id) continue;
+      const existing = byId.get(row.id);
+      if (!existing) {
+        byId.set(row.id, row);
+        continue;
+      }
+      byId.set(row.id, {
+        id: existing.id,
+        latest: finite(row.latest) ?? finite(existing.latest),
+        avg_7d: finite(row.avg_7d) ?? finite(existing.avg_7d),
+        avg_30d: finite(row.avg_30d) ?? finite(existing.avg_30d),
+        unit: row.unit || existing.unit || null,
+        trend: row.trend && row.trend !== 'unknown' ? row.trend : existing.trend,
+      });
+    }
+  } else {
+    absorb(input.extraMetrics);
+  }
 
   const summary = input.summary;
   if (summary) {
