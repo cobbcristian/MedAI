@@ -18,6 +18,7 @@ import { Menu as MenuIcon, Close } from '@mui/icons-material';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
 import { BRAND, SERVICES } from '../../data/memberships';
 import { useAuth } from '../../context/AuthContext';
+import { isNativeEmbed } from '../../utils/nativeEmbed';
 
 const NAV = [
   { label: 'Diagnostics', path: '/services/diagnostics' },
@@ -36,6 +37,7 @@ const ConsumerLayout = ({ children }) => {
   const navigate = useNavigate();
   const { isAuthenticated, user, loading } = useAuth();
   const isHome = location.pathname === '/';
+  const nativeEmbed = isNativeEmbed();
   const signedIn = isAuthenticated;
   const memberLabel = signedIn
     ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${user?.membershipTier === 'premier' ? ' · Premier' : ''}`
@@ -44,12 +46,13 @@ const ConsumerLayout = ({ children }) => {
   return (
     <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', bgcolor: 'background.default' }}>
       <AppBar
-        position="sticky"
+        position={nativeEmbed ? 'static' : 'sticky'}
         elevation={0}
         sx={{
           bgcolor: isHome ? 'transparent' : 'rgba(244, 247, 246, 0.92)',
           color: isHome ? '#F4F7F6' : 'text.primary',
-          backdropFilter: isHome ? 'none' : 'blur(12px)',
+          // A sticky bar with backdrop-filter overlaps the next heading inside the iOS portal WebView.
+          backdropFilter: nativeEmbed || isHome ? 'none' : 'blur(12px)',
           borderBottom: isHome ? 'none' : '1px solid',
           borderColor: 'divider',
           backgroundImage: isHome
@@ -181,7 +184,7 @@ const ConsumerLayout = ({ children }) => {
         </Box>
       </Drawer>
 
-      <Box component="main" sx={{ flexGrow: 1 }}>
+      <Box component="main" sx={{ flexGrow: 1, overflow: 'visible' }}>
         {children}
       </Box>
 

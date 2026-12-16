@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -11,8 +11,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { COLORS } from '../config/env';
-import { DashboardGroup, DashboardItem, getHealthDashboardApi, isNotFoundError } from '../services/api';
+import { COLORS, NON_MEDICAL_DISCLAIMER } from '../config/env';
+import { useAuth } from '../context/AuthContext';
+import { BodyCompositionCard } from '../components/BodyCompositionCard';
+import { DashboardGroup, DashboardItem, getHealthContextApi, getHealthDashboardApi, isNotFoundError } from '../services/api';
+import { BodyCompositionModel, buildBodyComposition } from '../services/bodyComposition';
 import {
   getCachedHealthKitSummary,
   refreshAuthorizedHealthKit,
@@ -58,38 +61,127 @@ function MetricRow({ item }: { item: DashboardItem }) {
 
 export const HealthDashboardScreen: React.FC = () => {
   const navigation = useNavigation<any>();
+  const { user } = useAuth();
+  const userId = user?.id ?? null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   const [groups, setGroups] = useState<DashboardGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [noteIsError, setNoteIsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
-
-  const showPhoneReadings = useCallback(async (message: string) => {
-    const cached = await getCachedHealthKitSummary();
-    setGroups(localDashboardGroups(cached));
-    setNoteIsError(false);
-    setNote(message);
-  }, []);
+  const [composition, setComposition] = useState<BodyCompositionModel>(() => buildBodyComposition({}));
+  const retained = useRef<{
+    userId: string | null;
+    metrics: Parameters<typeof buildBodyComposition>[0]['metrics'];
+    ageYears: number | null;
+    items: DashboardItem[];
+    sawContext: boolean;
+    sawDashboard: boolean;
+  }>({ userId, metrics: null, ageYears: null, items: [], sawContext: false, sawDashboard: false });
 
   const load = useCallback(async () => {
+    const ownerId = userIdRef.current;
+    if (retained.current.userId === null) retained.current.userId = ownerId;
+    const stillOwner = () => retained.current.userId === ownerId && userIdRef.current === ownerId;
+    let contextMetrics: Parameters<typeof buildBodyComposition>[0]['metrics'] = null;
+    let ageYears: number | null = null;
+    let dashboardItems: DashboardItem[] = [];
+    let cached: Awaited<ReturnType<typeof getCachedHealthKitSummary>> = null;
+    let contextSucceeded = false;
+    let dashboardSucceeded = false;
+    let usedRetainedContext = false;
+    let usedRetainedDashboard = false;
     try {
-      const res = await getHealthDashboardApi();
-      setGroups(res.dashboard?.groups || []);
-      setNote(null);
-    } catch (err) {
-      if (isNotFoundError(err)) {
-        await showPhoneReadings(
-          'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.',
-        );
-      } else {
-        setNoteIsError(true);
-        setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+      cached = await getCachedHealthKitSummary();
+      if (!stillOwner()) return;
+      try {
+        const context = await getHealthContextApi();
+        if (!stillOwner()) return;
+        contextMetrics = context.context?.metrics ?? null;
+        ageYears = context.context?.characteristics?.age_years ?? null;
+        retained.current.metrics = contextMetrics;
+        retained.current.ageYears = ageYears;
+        retained.current.sawContext = true;
+        retained.current.userId = ownerId;
+        contextSucceeded = true;
+      } catch {
+        // A failed refresh keeps window averages for this signed-in user only.
+        if (stillOwner() && retained.current.sawContext) {
+          contextMetrics = retained.current.metrics;
+          ageYears = retained.current.ageYears;
+          usedRetainedContext = true;
+        }
       }
+      if (!stillOwner()) return;
+      try {
+        const res = await getHealthDashboardApi();
+        if (!stillOwner()) return;
+        const nextGroups = res.dashboard?.groups || [];
+        setGroups(nextGroups);
+        dashboardItems = nextGroups.flatMap((group) => group.items);
+        retained.current.items = dashboardItems;
+        retained.current.sawDashboard = true;
+        retained.current.userId = ownerId;
+        setNote(null);
+        setNoteIsError(false);
+        dashboardSucceeded = true;
+      } catch (err) {
+        if (!stillOwner()) return;
+        if (retained.current.sawDashboard) {
+          dashboardItems = retained.current.items;
+          usedRetainedDashboard = true;
+          if (!isNotFoundError(err)) {
+            setNoteIsError(true);
+            setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+          }
+        } else if (isNotFoundError(err)) {
+          const phoneGroups = localDashboardGroups(cached);
+          setGroups(phoneGroups);
+          dashboardItems = phoneGroups.flatMap((group) => group.items);
+          setNoteIsError(false);
+          setNote(
+            'Showing Apple Health saved on this phone, including weight, body fat, and lean mass after you sync.',
+          );
+        } else {
+          setNoteIsError(true);
+          setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+        }
+      }
+      if (!stillOwner()) return;
+      setComposition(
+        buildBodyComposition({
+          metrics: contextMetrics,
+          extraMetrics: dashboardItems,
+          ageYears,
+          summary: cached,
+          preferSummaryLatest: !contextSucceeded && !dashboardSucceeded && (usedRetainedContext || usedRetainedDashboard),
+          dashboardOverridesLatest: dashboardSucceeded && usedRetainedContext,
+        }),
+      );
     } finally {
-      setLoading(false);
+      if (stillOwner()) setLoading(false);
     }
-  }, [showPhoneReadings]);
+  }, []);
+
+  useEffect(() => {
+    if (retained.current.userId === userId) return;
+    retained.current = {
+      userId,
+      metrics: null,
+      ageYears: null,
+      items: [],
+      sawContext: false,
+      sawDashboard: false,
+    };
+    setComposition(buildBodyComposition({}));
+    setGroups([]);
+    setNote(null);
+    setNoteIsError(false);
+    setLoading(true);
+    void load();
+  }, [userId, load]);
 
   useFocusEffect(
     useCallback(() => {
@@ -156,14 +248,21 @@ export const HealthDashboardScreen: React.FC = () => {
         {loading ? (
           <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />
         ) : (
-          groups.map((group) => (
-            <View key={group.id} style={styles.card}>
-              <Text style={styles.groupTitle}>{group.title}</Text>
-              {group.items.map((item) => (
-                <MetricRow key={item.id} item={item} />
-              ))}
+          <>
+            <BodyCompositionCard model={composition} />
+            {groups.map((group) => (
+              <View key={group.id} style={styles.card}>
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                {group.items.map((item) => (
+                  <MetricRow key={item.id} item={item} />
+                ))}
+              </View>
+            ))}
+            <View style={styles.disclaimerCard}>
+              <Text style={styles.disclaimerTitle}>Educational Wellness Information</Text>
+              <Text style={styles.disclaimerText}>{NON_MEDICAL_DISCLAIMER}</Text>
             </View>
-          ))
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -227,4 +326,13 @@ const styles = StyleSheet.create({
   rowDetail: { fontSize: 12, color: COLORS.primaryDark, marginTop: 2 },
   rowValue: { fontSize: 18, fontWeight: '700', color: COLORS.primaryDark },
   rowEmpty: { color: COLORS.muted },
+  disclaimerCard: {
+    backgroundColor: COLORS.mint,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  disclaimerTitle: { fontSize: 13, fontWeight: '700', color: COLORS.primaryDark, marginBottom: 4 },
+  disclaimerText: { fontSize: 12, lineHeight: 18, color: COLORS.ink },
 });

@@ -17,17 +17,14 @@ import { useNavigate } from 'react-router-dom';
 import { MEMBERSHIP_TIERS } from '../../data/memberships';
 import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
+import { isNativeEmbed } from '../../utils/nativeEmbed';
 
 const MembershipPage = () => {
   const navigate = useNavigate();
   const { isAuthenticated, user } = useAuth();
   const [subscribing, setSubscribing] = useState(false);
   const [status, setStatus] = useState(null);
-  const isNativeApp =
-    typeof window !== 'undefined' &&
-    (Boolean(window.__MEDAI_NATIVE__) ||
-      new URLSearchParams(window.location.search).get('native') === '1' ||
-      Boolean(window.localStorage.getItem('medaiNativeUser')));
+  const isNativeApp = isNativeEmbed();
   const onPremier = isAuthenticated && user?.membershipTier === 'premier';
 
   const [payingMembers, setPayingMembers] = useState(1000);
@@ -93,7 +90,7 @@ const MembershipPage = () => {
 
   return (
     <Box sx={{ pb: 10 }}>
-      <Container maxWidth="lg" sx={{ pt: { xs: 6, md: 10 }, pb: 4 }}>
+      <Container maxWidth="lg" sx={{ pt: { xs: isNativeApp ? 3 : 6, md: 10 }, pb: 4, overflow: 'visible' }}>
         <Typography
           sx={{
             fontSize: 12,
@@ -105,7 +102,17 @@ const MembershipPage = () => {
         >
           Proposed membership pricing
         </Typography>
-        <Typography variant="h2" sx={{ fontSize: { xs: '2.5rem', md: '3.5rem' }, mb: 2, maxWidth: 640 }}>
+        <Typography
+          variant="h2"
+          sx={{
+            fontSize: { xs: '2.5rem', md: '3.5rem' },
+            lineHeight: 1.25,
+            overflow: 'visible',
+            pt: 0.5,
+            mb: 2,
+            maxWidth: 640,
+          }}
+        >
           Choose how deep you want to go
         </Typography>
         <Typography sx={{ color: 'text.secondary', maxWidth: 560, mb: 6, fontSize: '1.1rem' }}>

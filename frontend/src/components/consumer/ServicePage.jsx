@@ -2,6 +2,7 @@ import React from 'react';
 import { Box, Button, Container, Typography } from '@mui/material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
+import { isNativeEmbed } from '../../utils/nativeEmbed';
 
 /**
  * Shared consumer service page (Diagnostics, Imaging, Men, Women, Longevity).
@@ -18,6 +19,7 @@ const ServicePage = ({
   demo = null,
 }) => {
   const navigate = useNavigate();
+  const nativeEmbed = isNativeEmbed();
 
   return (
     <Box sx={{ pb: 10 }}>
@@ -29,7 +31,7 @@ const ServicePage = ({
           alignItems: 'flex-end',
           color: '#F4F7F6',
           overflow: 'hidden',
-          mt: { xs: -8, md: -9 },
+          mt: nativeEmbed ? 0 : { xs: -8, md: -9 },
           pt: { xs: 8, md: 9 },
         }}
       >
@@ -68,7 +70,14 @@ const ServicePage = ({
           </Typography>
           <Typography
             variant="h1"
-            sx={{ fontSize: { xs: '2.8rem', md: '4.5rem' }, mb: 2, maxWidth: 720, lineHeight: 1 }}
+            sx={{
+              fontSize: { xs: '2.8rem', md: '4.5rem' },
+              mb: 2,
+              maxWidth: 720,
+              lineHeight: nativeEmbed ? 1.2 : 1.05,
+              overflow: 'visible',
+              pt: 0.25,
+            }}
           >
             {title}
           </Typography>

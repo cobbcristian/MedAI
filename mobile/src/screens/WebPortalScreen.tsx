@@ -22,6 +22,84 @@ const PORTAL_SECTIONS = [
   { label: 'Memberships', path: '/memberships' },
 ];
 
+/**
+ * The portal WebView loads the live site. Keep the site header in normal flow and
+ * give serif headings room so they are not sliced under that header.
+ */
+const NATIVE_PORTAL_CSS = `
+html.medai-native .MuiAppBar-root {
+  position: static !important;
+  top: auto !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.medai-native .MuiTypography-h1,
+html.medai-native .MuiTypography-h2 {
+  overflow: visible !important;
+  line-height: 1.25 !important;
+  padding-top: 0.15em !important;
+}
+`;
+
+function portalChromeScript(): string {
+  const css = JSON.stringify(NATIVE_PORTAL_CSS);
+  return `
+    (function() {
+      function applyPortalChrome() {
+        try {
+          document.documentElement.classList.add('medai-native');
+          var id = 'medai-native-portal-fix';
+          if (!document.getElementById(id)) {
+            var style = document.createElement('style');
+            style.id = id;
+            style.textContent = ${css};
+            (document.head || document.documentElement).appendChild(style);
+          }
+          var main = document.querySelector('main');
+          if (main) {
+            var nodes = main.querySelectorAll('div');
+            for (var i = 0; i < nodes.length && i < 6; i++) {
+              var mt = parseFloat(window.getComputedStyle(nodes[i]).marginTop);
+              if (mt < 0) {
+                nodes[i].style.setProperty('margin-top', '0px', 'important');
+              }
+            }
+          }
+        } catch (e) {}
+      }
+      applyPortalChrome();
+      if (!window.__MEDAI_PORTAL_WATCH) {
+        window.__MEDAI_PORTAL_WATCH = true;
+        var scheduled = false;
+        var rerun = function() {
+          if (scheduled) return;
+          scheduled = true;
+          requestAnimationFrame(function() {
+            scheduled = false;
+            applyPortalChrome();
+          });
+        };
+        var push = history.pushState;
+        var replace = history.replaceState;
+        history.pushState = function() {
+          var result = push.apply(this, arguments);
+          rerun();
+          return result;
+        };
+        history.replaceState = function() {
+          var result = replace.apply(this, arguments);
+          rerun();
+          return result;
+        };
+        window.addEventListener('popstate', rerun);
+        if (document.documentElement) {
+          new MutationObserver(rerun).observe(document.documentElement, { childList: true, subtree: true });
+        }
+      }
+    })();
+  `;
+}
+
 export const WebPortalScreen: React.FC = () => {
   const route = useRoute<any>();
   const { user, accessToken, refreshToken, signOut, syncTokensFromWeb } = useAuth();
@@ -69,6 +147,7 @@ export const WebPortalScreen: React.FC = () => {
           window.dispatchEvent(new Event('medai-native-auth'));
         } catch (e) {}
       })();
+      ${portalChromeScript()}
       true;
     `;
   }, [accessToken, refreshToken, user]);
@@ -141,14 +220,18 @@ export const WebPortalScreen: React.FC = () => {
           </TouchableOpacity>
         </View>
       ) : (
-        <View style={{ flex: 1 }}>
+        <View style={styles.webWrap}>
           <WebView<Record<string, unknown>>
             ref={webRef}
+            style={styles.web}
             source={{ uri: targetUri }}
             injectedJavaScriptBeforeContentLoaded={injectedJs}
             onMessage={handleMessage}
             onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
+            onLoadEnd={() => {
+              setLoading(false);
+              webRef.current?.injectJavaScript(`${portalChromeScript()} true;`);
+            }}
             onError={() => {
               setLoading(false);
               setLoadError(true);
@@ -193,6 +276,8 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 13, fontWeight: '600', color: COLORS.ink },
   chipTextActive: { color: '#FFFFFF' },
   reloadBtn: { padding: 8 },
+  webWrap: { flex: 1 },
+  web: { flex: 1, backgroundColor: COLORS.bg },
   loaderOverlay: {
     position: 'absolute',
     top: 0,
