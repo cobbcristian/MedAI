@@ -247,6 +247,20 @@ function displayedNumber(formatted: { display: string } | null): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/** Feet-and-inches text is not a number. Compare that height in inches instead. */
+function comparableNumber(
+  kind: ReadingKind,
+  value: number,
+  unit: string | null | undefined,
+  formatted: { display: string } | null,
+): number | null {
+  const shown = displayedNumber(formatted);
+  if (shown != null) return shown;
+  if (kind !== 'height') return null;
+  const meters = lengthMeters(value, unit || 'm');
+  return meters == null ? null : metersToUnit(meters, 'in');
+}
+
 /** Prefer a trend that belongs to both windows. Otherwise compare the numbers shown on screen. */
 function windowPhrase(week: number, month: number, trend: string | null | undefined): string {
   const named = trendPhrase(trend);
@@ -279,10 +293,14 @@ function detailFor(
   if (weekFormatted) parts.push(`7-day ${withUnit(weekFormatted)}`);
   if (monthFormatted) parts.push(`30-day ${withUnit(monthFormatted)}`);
   if (parts.length === 0) return 'Latest Apple Health reading';
-  const weekShown = displayedNumber(weekFormatted);
-  const monthShown = displayedNumber(monthFormatted);
+  const weekShown = week == null ? null : comparableNumber(kind, week, unit, weekFormatted);
+  const monthShown = month == null ? null : comparableNumber(kind, month, unit, monthFormatted);
   if (parts.length === 2 && weekShown != null && monthShown != null) {
     return `${parts.join(' · ')}. ${windowPhrase(weekShown, monthShown, metric.trend)}`;
+  }
+  if (parts.length === 2) {
+    const named = trendPhrase(metric.trend);
+    if (named) return `${parts.join(' · ')}. ${named}`;
   }
   return parts.join(' · ');
 }

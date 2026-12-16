@@ -336,6 +336,39 @@ test('a per-second heart-rate average is compared in beats per minute', () => {
   assert.match(compared?.phrase || '', /higher than your 30-day window/);
 });
 
+test('a height trend stays on the tile when the display is feet and inches', () => {
+  const named = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierHeight',
+        latest: 1.8288,
+        avg_7d: 1.8288,
+        avg_30d: 1.8,
+        unit: 'm',
+        trend: 'up',
+      },
+    ],
+  });
+  const namedHeight = reading(named, 'Height');
+  assert.match(namedHeight.detail, /7-day/);
+  assert.match(namedHeight.detail, /30-day/);
+  assert.match(namedHeight.detail, /higher than your 30-day window/);
+
+  const compared = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierHeight',
+        latest: 1.778,
+        avg_7d: 1.778,
+        avg_30d: 1.8288,
+        unit: 'm',
+        trend: 'unknown',
+      },
+    ],
+  });
+  assert.match(reading(compared, 'Height').detail, /lower than your 30-day window/);
+});
+
 test('body fat mass and lean mass percentage stay empty unless both inputs exist', () => {
   const weightOnly = buildBodyComposition({ summary: { weightKg: 90.492, bodyFatPercent: null, leanBodyMassKg: null } });
   assert.equal(reading(weightOnly, 'Body fat mass').present, false);
