@@ -80,6 +80,9 @@ export const HealthDashboardScreen: React.FC = () => {
     let ageYears: number | null = null;
     let dashboardItems: DashboardItem[] = [];
     let cached: Awaited<ReturnType<typeof getCachedHealthKitSummary>> = null;
+    let contextSucceeded = false;
+    let usedRetainedContext = false;
+    let usedRetainedDashboard = false;
     try {
       cached = await getCachedHealthKitSummary();
       try {
@@ -89,11 +92,13 @@ export const HealthDashboardScreen: React.FC = () => {
         retained.current.metrics = contextMetrics;
         retained.current.ageYears = ageYears;
         retained.current.sawContext = true;
+        contextSucceeded = true;
       } catch {
-        // A failed refresh keeps the readings already on screen.
+        // A failed refresh keeps window averages already on screen.
         if (retained.current.sawContext) {
           contextMetrics = retained.current.metrics;
           ageYears = retained.current.ageYears;
+          usedRetainedContext = true;
         }
       }
       try {
@@ -108,6 +113,7 @@ export const HealthDashboardScreen: React.FC = () => {
       } catch (err) {
         if (retained.current.sawDashboard) {
           dashboardItems = retained.current.items;
+          usedRetainedDashboard = true;
           if (!isNotFoundError(err)) {
             setNoteIsError(true);
             setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
@@ -131,6 +137,7 @@ export const HealthDashboardScreen: React.FC = () => {
           extraMetrics: dashboardItems,
           ageYears,
           summary: cached,
+          preferSummaryLatest: usedRetainedContext || (usedRetainedDashboard && !contextSucceeded),
         }),
       );
     } finally {

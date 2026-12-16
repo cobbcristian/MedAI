@@ -136,6 +136,27 @@ test('stored context averages win over a phone summary that only has the latest 
   assert.equal('points' in (compared || {}), false);
 });
 
+test('a failed refresh keeps averages and lets the newer phone reading replace the latest value', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyMass',
+        latest: 80,
+        avg_7d: 81,
+        avg_30d: 82,
+        unit: 'kg',
+        trend: 'flat',
+      },
+    ],
+    summary: { weightKg: 90.492 },
+    preferSummaryLatest: true,
+  });
+  const weight = reading(model, 'Weight');
+  assert.equal(weight.display, (90.492 * 2.20462).toFixed(1));
+  assert.match(weight.detail, /7-day/);
+  assert.match(weight.detail, /matches your 30-day window/);
+});
+
 test('body fat mass and lean mass percentage stay empty unless both inputs exist', () => {
   const weightOnly = buildBodyComposition({ summary: { weightKg: 90.492, bodyFatPercent: null, leanBodyMassKg: null } });
   assert.equal(reading(weightOnly, 'Body fat mass').present, false);

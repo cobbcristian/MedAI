@@ -284,6 +284,36 @@ function mergeMetric(existing: BodyMetricInput | undefined, incoming: BodyMetric
   };
 }
 
+function summaryRows(summary: PhoneBodySummary): BodyMetricInput[] {
+  return [
+    { id: 'HKQuantityTypeIdentifierBodyMass', latest: summary.weightKg, unit: 'kg' },
+    { id: 'HKQuantityTypeIdentifierBodyFatPercentage', latest: summary.bodyFatPercent, unit: '%' },
+    { id: 'HKQuantityTypeIdentifierLeanBodyMass', latest: summary.leanBodyMassKg, unit: 'kg' },
+    { id: 'HKQuantityTypeIdentifierBodyMassIndex', latest: summary.bmi, unit: 'count' },
+    { id: 'HKQuantityTypeIdentifierHeartRate', latest: summary.heartRateLatest, unit: 'count/min' },
+    { id: 'HKQuantityTypeIdentifierRestingHeartRate', latest: summary.restingHeartRate, unit: 'count/min' },
+  ];
+}
+
+/** Phone cache replaces latest only. Window averages stay on the retained server metric. */
+function preferPhoneLatest(existing: BodyMetricInput, incoming: BodyMetricInput): BodyMetricInput {
+  const latest = finite(incoming.latest);
+  if (latest == null) return existing;
+  const oldUnit = (existing.unit || '').toLowerCase();
+  const oldPerSecond = oldUnit === 'count/s' || oldUnit === 'hz' || oldUnit.includes('per second');
+  if (oldPerSecond && latest < 5) return { ...existing, latest };
+  let avg7 = finite(existing.avg_7d);
+  let avg30 = finite(existing.avg_30d);
+  const nextUnit = incoming.unit || existing.unit || null;
+  const newUnit = (nextUnit || '').toLowerCase();
+  const newPerMinute = newUnit.includes('min') || newUnit === 'bpm';
+  if (oldPerSecond && newPerMinute) {
+    if (avg7 != null) avg7 *= 60;
+    if (avg30 != null) avg30 *= 60;
+  }
+  return { ...existing, latest, avg_7d: avg7, avg_30d: avg30, unit: nextUnit };
+}
+
 function massKg(value: number, unit?: string | null): number | null {
   if (!Number.isFinite(value) || value <= 0) return null;
   const u = (unit || 'kg').toLowerCase();
@@ -439,6 +469,8 @@ export function buildBodyComposition(input: {
   extraMetrics?: readonly BodyMetricInput[] | null;
   ageYears?: number | null;
   summary?: PhoneBodySummary | null;
+  /** When a server refresh failed, the phone cache is newer than the retained latest values. */
+  preferSummaryLatest?: boolean;
 }): BodyCompositionModel {
   const byId = new Map<string, BodyMetricInput>();
   const absorb = (rows: readonly BodyMetricInput[] | null | undefined) => {
@@ -452,14 +484,15 @@ export function buildBodyComposition(input: {
 
   const summary = input.summary;
   if (summary) {
-    absorb([
-      { id: 'HKQuantityTypeIdentifierBodyMass', latest: summary.weightKg, unit: 'kg' },
-      { id: 'HKQuantityTypeIdentifierBodyFatPercentage', latest: summary.bodyFatPercent, unit: '%' },
-      { id: 'HKQuantityTypeIdentifierLeanBodyMass', latest: summary.leanBodyMassKg, unit: 'kg' },
-      { id: 'HKQuantityTypeIdentifierBodyMassIndex', latest: summary.bmi, unit: 'count' },
-      { id: 'HKQuantityTypeIdentifierHeartRate', latest: summary.heartRateLatest, unit: 'count/min' },
-      { id: 'HKQuantityTypeIdentifierRestingHeartRate', latest: summary.restingHeartRate, unit: 'count/min' },
-    ]);
+    const rows = summaryRows(summary);
+    if (input.preferSummaryLatest) {
+      for (const row of rows) {
+        const existing = byId.get(row.id);
+        byId.set(row.id, existing ? preferPhoneLatest(existing, row) : row);
+      }
+    } else {
+      absorb(rows);
+    }
   }
 
   const readings: CompositionReading[] = READING_SPECS.map((spec) => {
