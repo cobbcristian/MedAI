@@ -211,6 +211,69 @@ test('a fresh dashboard reading wins over retained context and the phone cache',
   assert.match(weight.detail, /lower than your 30-day window/);
 });
 
+test('a phone weight in kilograms still displays when the retained unit is grams', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyMass',
+        latest: 80000,
+        avg_7d: 81000,
+        avg_30d: 82000,
+        unit: 'g',
+        trend: 'flat',
+      },
+    ],
+    summary: { weightKg: 90.492 },
+    preferSummaryLatest: true,
+  });
+  const weight = reading(model, 'Weight');
+  assert.equal(weight.display, '199.5');
+  assert.match(weight.detail, /7-day 178\.6 lbs/);
+  assert.match(weight.detail, /30-day 180\.8 lbs/);
+});
+
+test('a dashboard unit does not relabel retained pound averages or an empty height row', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyMass',
+        latest: 180,
+        avg_7d: 181,
+        avg_30d: 182,
+        unit: 'lb',
+        trend: 'up',
+      },
+      {
+        id: 'HKQuantityTypeIdentifierHeight',
+        latest: 70,
+        unit: 'in',
+      },
+    ],
+    extraMetrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyMass',
+        latest: 70,
+        avg_7d: 71,
+        unit: 'kg',
+        trend: 'unknown',
+      },
+      {
+        id: 'HKQuantityTypeIdentifierHeight',
+        latest: null,
+        unit: 'm',
+      },
+    ],
+    dashboardOverridesLatest: true,
+  });
+  const weight = reading(model, 'Weight');
+  assert.equal(weight.display, (70 * 2.20462).toFixed(1));
+  assert.match(weight.detail, /7-day 156\.5 lbs/);
+  assert.match(weight.detail, /30-day 182\.0 lbs/);
+  assert.match(weight.detail, /lower than your 30-day window/);
+  const height = reading(model, 'Height');
+  assert.equal(height.display, `5' 10"`);
+});
+
 test('body fat mass and lean mass percentage stay empty unless both inputs exist', () => {
   const weightOnly = buildBodyComposition({ summary: { weightKg: 90.492, bodyFatPercent: null, leanBodyMassKg: null } });
   assert.equal(reading(weightOnly, 'Body fat mass').present, false);

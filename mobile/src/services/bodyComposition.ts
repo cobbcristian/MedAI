@@ -141,12 +141,9 @@ function finite(value: number | null | undefined): number | null {
 }
 
 function formatMass(value: number, unit?: string | null): { display: string; unit: string } | null {
-  if (value <= 0) return null;
-  const u = (unit || 'kg').toLowerCase();
-  if (u === 'lb' || u === 'lbs' || u.includes('pound')) {
-    return { display: value.toFixed(1), unit: 'lbs' };
-  }
-  return { display: (value * KG_TO_LB).toFixed(1), unit: 'lbs' };
+  const kg = massKg(value, unit || 'kg');
+  if (kg == null) return null;
+  return { display: (kg * KG_TO_LB).toFixed(1), unit: 'lbs' };
 }
 
 function formatHeight(value: number, unit?: string | null): { display: string; unit: string } | null {
@@ -244,6 +241,18 @@ function trendPhrase(trend: string | null | undefined): string | null {
   }
 }
 
+/** Prefer a trend that belongs to both windows. Otherwise compare the averages themselves. */
+function windowPhrase(week: number, month: number, trend: string | null | undefined): string {
+  const named = trendPhrase(trend);
+  if (named) return named;
+  const delta = week - month;
+  const scale = Math.max(Math.abs(month), 1e-9);
+  if (Math.abs(delta) / scale < 0.005) return 'Your recent window matches your 30-day window.';
+  return delta > 0
+    ? 'Your recent window is higher than your 30-day window.'
+    : 'Your recent window is lower than your 30-day window.';
+}
+
 function withUnit(formatted: { display: string; unit: string }): string {
   if (!formatted.unit) return formatted.display;
   if (formatted.unit === '%') return `${formatted.display}%`;
@@ -268,8 +277,10 @@ function detailFor(
     if (formatted) parts.push(`30-day ${withUnit(formatted)}`);
   }
   if (parts.length === 0) return 'Latest Apple Health reading';
-  const trend = parts.length === 2 ? trendPhrase(metric.trend) : null;
-  return trend ? `${parts.join(' · ')}. ${trend}` : parts.join(' · ');
+  if (parts.length === 2 && week != null && month != null) {
+    return `${parts.join(' · ')}. ${windowPhrase(week, month, metric.trend)}`;
+  }
+  return parts.join(' · ');
 }
 
 function mergeMetric(existing: BodyMetricInput | undefined, incoming: BodyMetricInput): BodyMetricInput {
@@ -331,6 +342,125 @@ function convertMass(value: number, from: string | null | undefined, to: string 
   if (dest === 'lb' || dest === 'lbs' || dest.includes('pound')) return kg * KG_TO_LB;
   if (dest === 'g' || dest === 'gram' || dest === 'grams') return kg * 1000;
   return kg;
+}
+
+function kindFor(id: string): ReadingKind | null {
+  const spec = READING_SPECS.find((item) => item.id === id);
+  return spec ? spec.kind : null;
+}
+
+function unitsMatch(left?: string | null, right?: string | null): boolean {
+  return (left || '').trim().toLowerCase() === (right || '').trim().toLowerCase();
+}
+
+function perSecondUnit(unit?: string | null): boolean {
+  const label = (unit || '').toLowerCase();
+  return label === 'count/s' || label === 'hz' || label.includes('per second');
+}
+
+function lengthMeters(value: number, unit?: string | null): number | null {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const label = (unit || 'm').toLowerCase();
+  if (label === 'cm' || label.includes('centimeter')) return value / 100;
+  if (label === 'mm' || label.includes('millimeter')) return value / 1000;
+  if (label === 'in' || label.startsWith('inch')) return value * 0.0254;
+  if (label === 'ft' || label.includes('foot') || label.includes('feet')) return value * 0.3048;
+  return value;
+}
+
+function metersToUnit(meters: number, unit?: string | null): number {
+  const label = (unit || 'm').toLowerCase();
+  if (label === 'cm' || label.includes('centimeter')) return meters * 100;
+  if (label === 'mm' || label.includes('millimeter')) return meters * 1000;
+  if (label === 'in' || label.startsWith('inch')) return meters / 0.0254;
+  if (label === 'ft' || label.includes('foot') || label.includes('feet')) return meters / 0.3048;
+  return meters;
+}
+
+function energyKcal(value: number, unit?: string | null): number | null {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const label = (unit || 'kcal').toLowerCase();
+  if (label.includes('kj')) return value / 4.184;
+  if (label === 'j' || label.includes('joule')) return value / 4184;
+  if ((label === 'cal' || label.includes('calorie')) && !label.includes('kcal')) return value / 1000;
+  return value;
+}
+
+function alignUnit(
+  value: number,
+  from: string | null | undefined,
+  to: string | null | undefined,
+  kind: ReadingKind,
+): number | null {
+  if (unitsMatch(from, to)) return value;
+  switch (kind) {
+    case 'mass':
+      return convertMass(value, from, to);
+    case 'height':
+    case 'waist': {
+      const meters = lengthMeters(value, from || 'm');
+      return meters == null ? null : metersToUnit(meters, to || 'm');
+    }
+    case 'bpm': {
+      const fromPerSecond = perSecondUnit(from);
+      const toPerSecond = perSecondUnit(to);
+      if (fromPerSecond === toPerSecond) return value;
+      return fromPerSecond ? value * 60 : value / 60;
+    }
+    case 'energy': {
+      const kcal = energyKcal(value, from);
+      if (kcal == null) return null;
+      const dest = (to || 'kcal').toLowerCase();
+      if (dest.includes('kj')) return kcal * 4.184;
+      if (dest === 'j' || dest.includes('joule')) return kcal * 4184;
+      if ((dest === 'cal' || dest.includes('calorie')) && !dest.includes('kcal')) return kcal * 1000;
+      return kcal;
+    }
+    case 'percent':
+    case 'bmi':
+      return value;
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
+/**
+ * A fresh dashboard row wins where it has a number. Missing windows stay from
+ * the retained metric, converted into the dashboard unit. An empty row that
+ * only carries a default unit does not relabel the retained reading.
+ * A trend is kept only when both windows come from the same source.
+ */
+function overlayDashboard(existing: BodyMetricInput, incoming: BodyMetricInput): BodyMetricInput {
+  const incomingLatest = finite(incoming.latest);
+  const incomingWeek = finite(incoming.avg_7d);
+  const incomingMonth = finite(incoming.avg_30d);
+  if (incomingLatest == null && incomingWeek == null && incomingMonth == null) return existing;
+
+  const unit = incoming.unit || existing.unit || null;
+  const kind = kindFor(existing.id);
+  const take = (incomingValue: number | null, existingValue: number | null): number | null => {
+    if (incomingValue != null) {
+      return kind ? alignUnit(incomingValue, incoming.unit || unit, unit, kind) : incomingValue;
+    }
+    if (existingValue == null) return null;
+    return kind ? alignUnit(existingValue, existing.unit, unit, kind) : existingValue;
+  };
+  let trend: string | null | undefined = 'unknown';
+  if (incomingWeek != null && incomingMonth != null) {
+    trend = incoming.trend && incoming.trend !== 'unknown' ? incoming.trend : 'unknown';
+  } else if (incomingWeek == null && incomingMonth == null) {
+    trend = existing.trend && existing.trend !== 'unknown' ? existing.trend : incoming.trend;
+  }
+  return {
+    id: existing.id,
+    latest: take(incomingLatest, finite(existing.latest)),
+    avg_7d: take(incomingWeek, finite(existing.avg_7d)),
+    avg_30d: take(incomingMonth, finite(existing.avg_30d)),
+    unit,
+    trend,
+  };
 }
 
 function massKg(value: number, unit?: string | null): number | null {
@@ -441,14 +571,7 @@ function comparisonPhrase(
   monthShown: boolean,
 ): string {
   if (weekShown && monthShown && week != null && month != null) {
-    const named = trendPhrase(metric?.trend);
-    if (named) return named;
-    const delta = week - month;
-    const scale = Math.max(Math.abs(month), 1e-9);
-    if (Math.abs(delta) / scale < 0.005) return 'Your recent window matches your 30-day window.';
-    return delta > 0
-      ? 'Your recent window is higher than your 30-day window.'
-      : 'Your recent window is lower than your 30-day window.';
+    return windowPhrase(week, month, metric?.trend);
   }
   if (weekShown) return 'Apple Health has no 30-day average for this reading.';
   if (monthShown) return 'Apple Health has no 7-day average for this reading.';
@@ -509,14 +632,7 @@ export function buildBodyComposition(input: {
         byId.set(row.id, row);
         continue;
       }
-      byId.set(row.id, {
-        id: existing.id,
-        latest: finite(row.latest) ?? finite(existing.latest),
-        avg_7d: finite(row.avg_7d) ?? finite(existing.avg_7d),
-        avg_30d: finite(row.avg_30d) ?? finite(existing.avg_30d),
-        unit: row.unit || existing.unit || null,
-        trend: row.trend && row.trend !== 'unknown' ? row.trend : existing.trend,
-      });
+      byId.set(row.id, overlayDashboard(existing, row));
     }
   } else {
     absorb(input.extraMetrics);
