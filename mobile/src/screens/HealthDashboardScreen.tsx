@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -67,6 +67,13 @@ export const HealthDashboardScreen: React.FC = () => {
   const [noteIsError, setNoteIsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [composition, setComposition] = useState<BodyCompositionModel>(() => buildBodyComposition({}));
+  const retained = useRef<{
+    metrics: Parameters<typeof buildBodyComposition>[0]['metrics'];
+    ageYears: number | null;
+    items: DashboardItem[];
+    sawContext: boolean;
+    sawDashboard: boolean;
+  }>({ metrics: null, ageYears: null, items: [], sawContext: false, sawDashboard: false });
 
   const load = useCallback(async () => {
     let contextMetrics: Parameters<typeof buildBodyComposition>[0]['metrics'] = null;
@@ -79,18 +86,33 @@ export const HealthDashboardScreen: React.FC = () => {
         const context = await getHealthContextApi();
         contextMetrics = context.context?.metrics ?? null;
         ageYears = context.context?.characteristics?.age_years ?? null;
+        retained.current.metrics = contextMetrics;
+        retained.current.ageYears = ageYears;
+        retained.current.sawContext = true;
       } catch {
-        // The chart route and the context route fail independently. Keep phone readings.
+        // A failed refresh keeps the readings already on screen.
+        if (retained.current.sawContext) {
+          contextMetrics = retained.current.metrics;
+          ageYears = retained.current.ageYears;
+        }
       }
       try {
         const res = await getHealthDashboardApi();
         const nextGroups = res.dashboard?.groups || [];
         setGroups(nextGroups);
         dashboardItems = nextGroups.flatMap((group) => group.items);
+        retained.current.items = dashboardItems;
+        retained.current.sawDashboard = true;
         setNote(null);
         setNoteIsError(false);
       } catch (err) {
-        if (isNotFoundError(err)) {
+        if (retained.current.sawDashboard) {
+          dashboardItems = retained.current.items;
+          if (!isNotFoundError(err)) {
+            setNoteIsError(true);
+            setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+          }
+        } else if (isNotFoundError(err)) {
           const phoneGroups = localDashboardGroups(cached);
           setGroups(phoneGroups);
           dashboardItems = phoneGroups.flatMap((group) => group.items);

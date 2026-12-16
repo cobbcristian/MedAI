@@ -30,7 +30,7 @@ const ServicePage = ({
           display: 'flex',
           alignItems: 'flex-end',
           color: '#F4F7F6',
-          overflow: nativeEmbed ? 'visible' : 'hidden',
+          overflow: 'hidden',
           mt: nativeEmbed ? 0 : { xs: -8, md: -9 },
           pt: { xs: 8, md: 9 },
         }}

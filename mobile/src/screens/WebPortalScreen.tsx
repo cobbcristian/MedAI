@@ -45,27 +45,57 @@ function portalChromeScript(): string {
   const css = JSON.stringify(NATIVE_PORTAL_CSS);
   return `
     (function() {
-      try {
-        document.documentElement.classList.add('medai-native');
-        var id = 'medai-native-portal-fix';
-        if (!document.getElementById(id)) {
-          var style = document.createElement('style');
-          style.id = id;
-          style.textContent = ${css};
-          (document.head || document.documentElement).appendChild(style);
-        }
-        var main = document.querySelector('main');
-        if (main) {
-          var nodes = main.querySelectorAll('div');
-          for (var i = 0; i < nodes.length && i < 6; i++) {
-            var mt = parseFloat(window.getComputedStyle(nodes[i]).marginTop);
-            if (mt < 0) {
-              nodes[i].style.setProperty('margin-top', '0px', 'important');
-              nodes[i].style.setProperty('overflow', 'visible', 'important');
+      function applyPortalChrome() {
+        try {
+          document.documentElement.classList.add('medai-native');
+          var id = 'medai-native-portal-fix';
+          if (!document.getElementById(id)) {
+            var style = document.createElement('style');
+            style.id = id;
+            style.textContent = ${css};
+            (document.head || document.documentElement).appendChild(style);
+          }
+          var main = document.querySelector('main');
+          if (main) {
+            var nodes = main.querySelectorAll('div');
+            for (var i = 0; i < nodes.length && i < 6; i++) {
+              var mt = parseFloat(window.getComputedStyle(nodes[i]).marginTop);
+              if (mt < 0) {
+                nodes[i].style.setProperty('margin-top', '0px', 'important');
+              }
             }
           }
+        } catch (e) {}
+      }
+      applyPortalChrome();
+      if (!window.__MEDAI_PORTAL_WATCH) {
+        window.__MEDAI_PORTAL_WATCH = true;
+        var scheduled = false;
+        var rerun = function() {
+          if (scheduled) return;
+          scheduled = true;
+          requestAnimationFrame(function() {
+            scheduled = false;
+            applyPortalChrome();
+          });
+        };
+        var push = history.pushState;
+        var replace = history.replaceState;
+        history.pushState = function() {
+          var result = push.apply(this, arguments);
+          rerun();
+          return result;
+        };
+        history.replaceState = function() {
+          var result = replace.apply(this, arguments);
+          rerun();
+          return result;
+        };
+        window.addEventListener('popstate', rerun);
+        if (document.documentElement) {
+          new MutationObserver(rerun).observe(document.documentElement, { childList: true, subtree: true });
         }
-      } catch (e) {}
+      }
     })();
   `;
 }
