@@ -34,6 +34,12 @@ export interface HealthKitSummary {
   typesRequested?: number;
   metricsWithData?: number;
   skipped?: HealthTypeSkip[];
+  /**
+   * True when a successful read still has no weight, body fat, or lean mass.
+   * Those types were added after the first HealthKit request, and iOS will not
+   * return samples until they are requested.
+   */
+  bodyAccessMissing?: boolean;
 }
 
 /**
@@ -125,6 +131,31 @@ function countSummaries(built: Awaited<ReturnType<typeof buildHealthContext>>): 
 }
 
 /**
+ * Types authorize() will actually pass to requestAuthorization.
+ * getRequestStatusForAuthorization is one answer for the whole set: a type this
+ * iOS version cannot offer stays shouldRequest forever if it is included, and
+ * every later sync would open the sheet again.
+ */
+function requestableReadTypes(hk: typeof HealthKitTypes, toRead: readonly string[]): {
+  available: string[];
+  dropped: HealthTypeSkip[];
+} {
+  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
+  try {
+    const flags = hk.areObjectTypesAvailable(standard as ObjectTypeIdentifier[]);
+    const available: string[] = [];
+    const dropped: HealthTypeSkip[] = [];
+    for (const id of standard) {
+      if (flags[id]) available.push(id);
+      else dropped.push({ id, reason: 'unavailable_on_this_ios' });
+    }
+    return { available, dropped };
+  } catch {
+    return { available: standard, dropped: [] };
+  }
+}
+
+/**
  * Ask HealthKit for read access through the library's Objective-C-safe path.
  * Do not call MedaiHealthAuth first: on current iOS that Swift module can raise
  * an NSException that kills the process before JavaScript can catch it. Build 6
@@ -135,21 +166,9 @@ async function authorize(
   toRead: readonly string[],
   skipped: HealthTypeSkip[],
 ): Promise<{ granted: boolean; requested: string[]; skipped: HealthTypeSkip[]; error?: string }> {
-  const standard = toRead.filter((id) => !id.startsWith('HKClinicalTypeIdentifier'));
   const clinical = toRead.filter((id) => id.startsWith('HKClinicalTypeIdentifier'));
-  let available = standard;
-  try {
-    const flags = hk.areObjectTypesAvailable(standard as ObjectTypeIdentifier[]);
-    const dropped: HealthTypeSkip[] = [];
-    available = standard.filter((id) => {
-      if (flags[id]) return true;
-      dropped.push({ id, reason: 'unavailable_on_this_ios' });
-      return false;
-    });
-    skipped = [...skipped, ...dropped];
-  } catch {
-    available = standard;
-  }
+  const { available, dropped } = requestableReadTypes(hk, toRead);
+  skipped = [...skipped, ...dropped];
 
   let granted = false;
   try {
@@ -219,14 +238,37 @@ async function authorize(
   };
 }
 
+const BODY_ACCESS_NOTE =
+  'Open the Health app, tap your profile picture, then Apps and Services, then MedAI, and turn on Weight, Body Fat Percentage, Lean Body Mass and Body Mass Index.';
+
+/**
+ * True when HealthKit still wants a permission sheet for a non-clinical type.
+ * shouldRequest is 1. A missing or failing status call means do not open the sheet.
+ */
+export async function hasUnrequestedTypes(
+  hk: typeof HealthKitTypes,
+  toRead: readonly string[],
+): Promise<boolean> {
+  const ask = hk.getRequestStatusForAuthorization;
+  if (typeof ask !== 'function') return false;
+  const { available } = requestableReadTypes(hk, toRead);
+  if (available.length === 0) return false;
+  try {
+    const status = await ask({ toRead: available as ObjectTypeIdentifier[] });
+    return status === 1;
+  } catch {
+    return false;
+  }
+}
+
 /** Re-read Apple Health whenever the phone is opened and the last success is older than this. */
 const STALE_AFTER_MS = 15 * 60 * 1000;
 let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
 
 /**
  * Re-read weight, body fat, and lean mass. Hume writes those into Apple Health.
- * Opening the Health permission sheet again after access was granted can kill the
- * process on current iOS, so a connected phone only re-reads.
+ * A connected phone re-reads. The sheet opens again only when HealthKit reports
+ * types that were never requested.
  */
 export async function syncHumeScale(): Promise<HealthKitSummary> {
   const cached = await getCachedHealthKitSummary();
@@ -258,8 +300,9 @@ export async function refreshAuthorizedHealthKit(
   previous: HealthKitSummary | null,
 ): Promise<HealthKitSummary | null> {
   if (!previous?.authorized) return previous;
-  // Never re-open the HealthKit permission API on a refresh. On current iOS that
-  // call can raise a process-killing exception even when access was already granted.
+  // Re-request only when HealthKit reports types that were never asked for.
+  // Calling requestAuthorization for types that are already decided can kill the
+  // process on current iOS.
   const next = await connectAndSyncHealthKit(true, { skipAuthorization: true });
   if (next.authorized) return next;
   return {
@@ -299,7 +342,10 @@ async function runConnectAndSyncHealthKit(
 
     const plan = readPlanForIos(currentIosVersion());
     const cached = await getCachedHealthKitSummary();
-    const alreadyAuthorized = Boolean(options.skipAuthorization || cached?.authorized);
+    let alreadyAuthorized = Boolean(options.skipAuthorization || cached?.authorized);
+    if (alreadyAuthorized && (await hasUnrequestedTypes(hk, plan.toRead))) {
+      alreadyAuthorized = false;
+    }
     let requested = [...plan.toRead];
     let skipped = [...plan.skipped];
     let medicationsReady = alreadyAuthorized && plan.perObjectMedications;
@@ -370,6 +416,12 @@ async function runConnectAndSyncHealthKit(
 
     const built = await buildHealthContext(hk, requested, getClinicalReader(), medicationsReady);
     const metricsWithData = countSummaries(built);
+    const bodyAccessMissing =
+      built.weightKg == null && built.bodyFatPercent == null && built.leanBodyMassKg == null;
+    const baseNote =
+      metricsWithData > 0
+        ? `Synced ${requested.length} Apple Health types. ${metricsWithData} summaries are ready for MedAI answers. Read-only.`
+        : `Connected to Apple Health (${requested.length} types). No recent readings were available to summarize yet.`;
     const summary: HealthKitSummary = {
       available: true,
       authorized: true,
@@ -387,10 +439,8 @@ async function runConnectAndSyncHealthKit(
       typesRequested: requested.length,
       metricsWithData,
       skipped,
-      note:
-        metricsWithData > 0
-          ? `Synced ${requested.length} Apple Health types. ${metricsWithData} summaries are ready for MedAI answers. Read-only.`
-          : `Connected to Apple Health (${requested.length} types). No recent readings were available to summarize yet.`,
+      bodyAccessMissing,
+      note: bodyAccessMissing ? `${baseNote} ${BODY_ACCESS_NOTE}` : baseNote,
     };
 
     await saveHealthKitCache(JSON.stringify({ ...summary, skipped: undefined }));
