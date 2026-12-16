@@ -11,8 +11,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import { COLORS } from '../config/env';
-import { DashboardGroup, DashboardItem, getHealthDashboardApi, isNotFoundError } from '../services/api';
+import { COLORS, NON_MEDICAL_DISCLAIMER } from '../config/env';
+import { BodyCompositionCard } from '../components/BodyCompositionCard';
+import { DashboardGroup, DashboardItem, getHealthContextApi, getHealthDashboardApi, isNotFoundError } from '../services/api';
+import { BodyCompositionModel, buildBodyComposition } from '../services/bodyComposition';
 import {
   getCachedHealthKitSummary,
   refreshAuthorizedHealthKit,
@@ -64,32 +66,55 @@ export const HealthDashboardScreen: React.FC = () => {
   const [note, setNote] = useState<string | null>(null);
   const [noteIsError, setNoteIsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
-
-  const showPhoneReadings = useCallback(async (message: string) => {
-    const cached = await getCachedHealthKitSummary();
-    setGroups(localDashboardGroups(cached));
-    setNoteIsError(false);
-    setNote(message);
-  }, []);
+  const [composition, setComposition] = useState<BodyCompositionModel>(() => buildBodyComposition({}));
 
   const load = useCallback(async () => {
+    let contextMetrics: Parameters<typeof buildBodyComposition>[0]['metrics'] = null;
+    let ageYears: number | null = null;
+    let dashboardItems: DashboardItem[] = [];
+    let cached: Awaited<ReturnType<typeof getCachedHealthKitSummary>> = null;
     try {
-      const res = await getHealthDashboardApi();
-      setGroups(res.dashboard?.groups || []);
-      setNote(null);
-    } catch (err) {
-      if (isNotFoundError(err)) {
-        await showPhoneReadings(
-          'Showing Apple Health saved on this phone, including Hume weight, body fat, and lean mass after you sync.',
-        );
-      } else {
-        setNoteIsError(true);
-        setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+      cached = await getCachedHealthKitSummary();
+      try {
+        const context = await getHealthContextApi();
+        contextMetrics = context.context?.metrics ?? null;
+        ageYears = context.context?.characteristics?.age_years ?? null;
+      } catch {
+        // The chart route and the context route fail independently. Keep phone readings.
       }
+      try {
+        const res = await getHealthDashboardApi();
+        const nextGroups = res.dashboard?.groups || [];
+        setGroups(nextGroups);
+        dashboardItems = nextGroups.flatMap((group) => group.items);
+        setNote(null);
+        setNoteIsError(false);
+      } catch (err) {
+        if (isNotFoundError(err)) {
+          const phoneGroups = localDashboardGroups(cached);
+          setGroups(phoneGroups);
+          dashboardItems = phoneGroups.flatMap((group) => group.items);
+          setNoteIsError(false);
+          setNote(
+            'Showing Apple Health saved on this phone, including weight, body fat, and lean mass after you sync.',
+          );
+        } else {
+          setNoteIsError(true);
+          setNote(err instanceof Error ? err.message : 'Health dashboard could not load.');
+        }
+      }
+      setComposition(
+        buildBodyComposition({
+          metrics: contextMetrics,
+          extraMetrics: dashboardItems,
+          ageYears,
+          summary: cached,
+        }),
+      );
     } finally {
       setLoading(false);
     }
-  }, [showPhoneReadings]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -156,14 +181,21 @@ export const HealthDashboardScreen: React.FC = () => {
         {loading ? (
           <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />
         ) : (
-          groups.map((group) => (
-            <View key={group.id} style={styles.card}>
-              <Text style={styles.groupTitle}>{group.title}</Text>
-              {group.items.map((item) => (
-                <MetricRow key={item.id} item={item} />
-              ))}
+          <>
+            <BodyCompositionCard model={composition} />
+            {groups.map((group) => (
+              <View key={group.id} style={styles.card}>
+                <Text style={styles.groupTitle}>{group.title}</Text>
+                {group.items.map((item) => (
+                  <MetricRow key={item.id} item={item} />
+                ))}
+              </View>
+            ))}
+            <View style={styles.disclaimerCard}>
+              <Text style={styles.disclaimerTitle}>Educational Wellness Information</Text>
+              <Text style={styles.disclaimerText}>{NON_MEDICAL_DISCLAIMER}</Text>
             </View>
-          ))
+          </>
         )}
       </ScrollView>
     </SafeAreaView>
@@ -227,4 +259,13 @@ const styles = StyleSheet.create({
   rowDetail: { fontSize: 12, color: COLORS.primaryDark, marginTop: 2 },
   rowValue: { fontSize: 18, fontWeight: '700', color: COLORS.primaryDark },
   rowEmpty: { color: COLORS.muted },
+  disclaimerCard: {
+    backgroundColor: COLORS.mint,
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  disclaimerTitle: { fontSize: 13, fontWeight: '700', color: COLORS.primaryDark, marginBottom: 4 },
+  disclaimerText: { fontSize: 12, lineHeight: 18, color: COLORS.ink },
 });
