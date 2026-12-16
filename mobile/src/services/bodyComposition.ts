@@ -35,16 +35,33 @@ export interface SegmentSlot {
   present: boolean;
 }
 
+/** 7-day average beside the 30-day average. No sample series, so there is nothing to chart. */
+export interface WindowComparison {
+  id: string;
+  label: string;
+  sevenDay: string | null;
+  thirtyDay: string | null;
+  phrase: string;
+}
+
+export interface UnavailableReading {
+  id: string;
+  label: string;
+}
+
 export interface BodyCompositionModel {
   hasAnyReading: boolean;
   readings: CompositionReading[];
   /** Share of the body-fat bar, 0–100. Null when Apple Health has no body-fat reading. */
   fatShare: number | null;
+  comparisons: WindowComparison[];
   segments: SegmentSlot[];
   segmentNote: string;
+  unavailable: readonly UnavailableReading[];
+  unavailableNote: string;
 }
 
-type ReadingKind = 'mass' | 'percent' | 'bmi' | 'height' | 'waist' | 'bpm';
+type ReadingKind = 'mass' | 'percent' | 'bmi' | 'height' | 'waist' | 'bpm' | 'energy';
 
 interface ReadingSpec {
   id: string;
@@ -61,6 +78,14 @@ const READING_SPECS: readonly ReadingSpec[] = [
   { id: 'HKQuantityTypeIdentifierWaistCircumference', label: 'Waist', kind: 'waist' },
   { id: 'HKQuantityTypeIdentifierHeartRate', label: 'Heart rate', kind: 'bpm' },
   { id: 'HKQuantityTypeIdentifierRestingHeartRate', label: 'Resting heart rate', kind: 'bpm' },
+  { id: 'HKQuantityTypeIdentifierBasalEnergyBurned', label: 'Basal energy', kind: 'energy' },
+];
+
+const COMPARE_SPECS: readonly ReadingSpec[] = [
+  { id: 'HKQuantityTypeIdentifierBodyMass', label: 'Weight', kind: 'mass' },
+  { id: 'HKQuantityTypeIdentifierBodyFatPercentage', label: 'Body fat', kind: 'percent' },
+  { id: 'HKQuantityTypeIdentifierLeanBodyMass', label: 'Lean mass', kind: 'mass' },
+  { id: 'HKQuantityTypeIdentifierHeartRate', label: 'Heart rate', kind: 'bpm' },
 ];
 
 /**
@@ -77,6 +102,28 @@ const SEGMENT_SLOTS: readonly { id: string; label: string }[] = [
 
 export const SEGMENT_NOTE =
   'Apple Health does not include separate arm, leg, or torso fat or lean mass. MedAI does not estimate those.';
+
+export const UNAVAILABLE_NOTE = 'Not in Apple Health. MedAI does not estimate this.';
+
+/** Hume-style sections Apple Health does not provide. Values stay empty on purpose. */
+export const UNAVAILABLE_READINGS: readonly UnavailableReading[] = [
+  { id: 'metabolic-age', label: 'Metabolic age' },
+  { id: 'body-cell-mass', label: 'Body cell mass' },
+  { id: 'body-water', label: 'Body water' },
+  { id: 'extracellular-water', label: 'Extracellular water' },
+  { id: 'intracellular-water', label: 'Intracellular water' },
+  { id: 'mineral-mass', label: 'Mineral mass' },
+  { id: 'skeletal-muscle', label: 'Skeletal muscle mass' },
+  { id: 'skeletal-mass', label: 'Skeletal mass' },
+  { id: 'bone-mineral', label: 'Bone mineral content' },
+  { id: 'visceral-fat', label: 'Visceral fat' },
+  { id: 'ag-ratio', label: 'A/G ratio' },
+  { id: 'android-fat', label: 'Android fat' },
+  { id: 'gynoid-fat', label: 'Gynoid fat' },
+  { id: 'subcutaneous-fat', label: 'Subcutaneous fat' },
+  { id: 'goal-weight', label: 'Goal weight' },
+  { id: 'health-score', label: 'Health score' },
+];
 
 const MISSING = 'No reading synced yet';
 
@@ -141,6 +188,18 @@ function formatBpm(value: number, unit?: string | null): { display: string; unit
   return { display: String(Math.round(bpm)), unit: 'bpm' };
 }
 
+/** Basal energy from Apple Health, in kilocalories. This is the shared quantity, not a metabolic-age estimate. */
+function formatEnergy(value: number, unit?: string | null): { display: string; unit: string } | null {
+  if (value <= 0) return null;
+  const u = (unit || 'kcal').toLowerCase();
+  let kcal = value;
+  if (u.includes('kj')) kcal = value / 4.184;
+  else if (u === 'j' || u.includes('joule')) kcal = value / 4184;
+  else if ((u === 'cal' || u.includes('calorie')) && !u.includes('kcal') && value >= 10000) kcal = value / 1000;
+  if (kcal <= 0 || kcal > 20000) return null;
+  return { display: String(Math.round(kcal)), unit: 'kcal' };
+}
+
 function formatKind(
   kind: ReadingKind,
   value: number,
@@ -163,6 +222,8 @@ function formatKind(
       return formatWaist(value, unit);
     case 'bpm':
       return formatBpm(value, unit);
+    case 'energy':
+      return formatEnergy(value, unit);
     default: {
       const exhaustive: never = kind;
       return exhaustive;
@@ -221,6 +282,145 @@ function mergeMetric(existing: BodyMetricInput | undefined, incoming: BodyMetric
     unit: existing.unit || incoming.unit || null,
     trend: existing.trend && existing.trend !== 'unknown' ? existing.trend : incoming.trend,
   };
+}
+
+function massKg(value: number, unit?: string | null): number | null {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  const u = (unit || 'kg').toLowerCase();
+  if (u === 'lb' || u === 'lbs' || u.includes('pound')) return value / KG_TO_LB;
+  if (u === 'g' || u === 'gram' || u === 'grams') return value / 1000;
+  return value;
+}
+
+function fatFraction(value: number, unit?: string | null): number | null {
+  const shown = shownBodyFat(value, unit);
+  if (shown == null || shown <= 0 || shown > 80) return null;
+  return shown / 100;
+}
+
+function sameWindow(
+  left: BodyMetricInput | undefined,
+  right: BodyMetricInput | undefined,
+): { field: 'latest' | 'avg_7d' | 'avg_30d'; left: number; right: number } | null {
+  const fields = ['latest', 'avg_7d', 'avg_30d'] as const;
+  for (const field of fields) {
+    const a = finite(left?.[field]);
+    const b = finite(right?.[field]);
+    if (a != null && b != null) return { field, left: a, right: b };
+  }
+  return null;
+}
+
+function windowLabel(field: 'latest' | 'avg_7d' | 'avg_30d', subject: string): string {
+  switch (field) {
+    case 'latest':
+      return `Calculated from weight and ${subject}.`;
+    case 'avg_7d':
+      return `Calculated from the 7-day weight and ${subject} averages.`;
+    case 'avg_30d':
+      return `Calculated from the 30-day weight and ${subject} averages.`;
+    default: {
+      const exhaustive: never = field;
+      return exhaustive;
+    }
+  }
+}
+
+function missingCalculated(id: string, label: string, detail: string): CompositionReading {
+  return { id, label, display: '—', unit: '', detail, present: false };
+}
+
+function fatMassReading(byId: Map<string, BodyMetricInput>): CompositionReading {
+  const id = 'derived-body-fat-mass';
+  const label = 'Body fat mass';
+  const weight = byId.get('HKQuantityTypeIdentifierBodyMass');
+  const fat = byId.get('HKQuantityTypeIdentifierBodyFatPercentage');
+  const pair = sameWindow(weight, fat);
+  if (!pair) return missingCalculated(id, label, 'Needs both weight and body fat from Apple Health.');
+  const kg = massKg(pair.left, weight?.unit);
+  const fraction = fatFraction(pair.right, fat?.unit);
+  if (kg == null || fraction == null) return missingCalculated(id, label, 'Needs both weight and body fat from Apple Health.');
+  const lbs = kg * fraction * KG_TO_LB;
+  if (lbs <= 0) return missingCalculated(id, label, 'Needs both weight and body fat from Apple Health.');
+  return {
+    id,
+    label,
+    display: lbs.toFixed(1),
+    unit: 'lbs',
+    detail: windowLabel(pair.field, 'body fat'),
+    present: true,
+  };
+}
+
+function leanPercentReading(byId: Map<string, BodyMetricInput>): CompositionReading {
+  const id = 'derived-lean-mass-percent';
+  const label = 'Lean mass %';
+  const lean = byId.get('HKQuantityTypeIdentifierLeanBodyMass');
+  const weight = byId.get('HKQuantityTypeIdentifierBodyMass');
+  const pair = sameWindow(lean, weight);
+  if (!pair) return missingCalculated(id, label, 'Needs both lean mass and weight from Apple Health.');
+  const leanKg = massKg(pair.left, lean?.unit);
+  const weightKg = massKg(pair.right, weight?.unit);
+  if (leanKg == null || weightKg == null) {
+    return missingCalculated(id, label, 'Needs both lean mass and weight from Apple Health.');
+  }
+  const percent = (leanKg / weightKg) * 100;
+  if (percent <= 0 || percent > 100) {
+    return missingCalculated(id, label, 'Needs both lean mass and weight from Apple Health.');
+  }
+  return {
+    id,
+    label,
+    display: percent.toFixed(1),
+    unit: '%',
+    detail: windowLabel(pair.field, 'lean mass'),
+    present: true,
+  };
+}
+
+function insertAfter(rows: CompositionReading[], label: string, row: CompositionReading): void {
+  const index = rows.findIndex((item) => item.label === label);
+  if (index === -1) rows.push(row);
+  else rows.splice(index + 1, 0, row);
+}
+
+function comparisonPhrase(
+  metric: BodyMetricInput | undefined,
+  week: number | null,
+  month: number | null,
+  weekShown: boolean,
+  monthShown: boolean,
+): string {
+  if (weekShown && monthShown && week != null && month != null) {
+    const named = trendPhrase(metric?.trend);
+    if (named) return named;
+    const delta = week - month;
+    const scale = Math.max(Math.abs(month), 1e-9);
+    if (Math.abs(delta) / scale < 0.005) return 'Your recent window matches your 30-day window.';
+    return delta > 0
+      ? 'Your recent window is higher than your 30-day window.'
+      : 'Your recent window is lower than your 30-day window.';
+  }
+  if (weekShown) return 'Apple Health has no 30-day average for this reading.';
+  if (monthShown) return 'Apple Health has no 7-day average for this reading.';
+  return 'No 7-day or 30-day average in Apple Health.';
+}
+
+function comparisonsFor(byId: Map<string, BodyMetricInput>): WindowComparison[] {
+  return COMPARE_SPECS.map((spec) => {
+    const metric = byId.get(spec.id);
+    const week = finite(metric?.avg_7d);
+    const month = finite(metric?.avg_30d);
+    const weekFormatted = week == null ? null : formatKind(spec.kind, week, metric?.unit);
+    const monthFormatted = month == null ? null : formatKind(spec.kind, month, metric?.unit);
+    return {
+      id: spec.id,
+      label: spec.label,
+      sevenDay: weekFormatted ? withUnit(weekFormatted) : null,
+      thirtyDay: monthFormatted ? withUnit(monthFormatted) : null,
+      phrase: comparisonPhrase(metric, week, month, weekFormatted != null, monthFormatted != null),
+    };
+  });
 }
 
 function emptyReading(spec: ReadingSpec): CompositionReading {
@@ -299,6 +499,8 @@ export function buildBodyComposition(input: {
         };
   const heightIndex = readings.findIndex((row) => row.id === 'HKQuantityTypeIdentifierHeight');
   readings.splice(heightIndex + 1, 0, ageReading);
+  insertAfter(readings, 'Body fat', fatMassReading(byId));
+  insertAfter(readings, 'Lean mass', leanPercentReading(byId));
 
   const fat = readings.find((row) => row.id === 'HKQuantityTypeIdentifierBodyFatPercentage');
   const fatShare = fat?.present ? Math.min(100, Math.max(0, Number(fat.display))) : null;
@@ -307,7 +509,10 @@ export function buildBodyComposition(input: {
     hasAnyReading: readings.some((row) => row.present),
     readings,
     fatShare: fatShare != null && Number.isFinite(fatShare) ? fatShare : null,
+    comparisons: comparisonsFor(byId),
     segments: SEGMENT_SLOTS.map((slot) => ({ id: slot.id, label: slot.label, present: false })),
     segmentNote: SEGMENT_NOTE,
+    unavailable: UNAVAILABLE_READINGS,
+    unavailableNote: UNAVAILABLE_NOTE,
   };
 }

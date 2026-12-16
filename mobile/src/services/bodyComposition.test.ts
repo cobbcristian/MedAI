@@ -20,6 +20,15 @@ test('an empty phone shows no invented body-composition numbers', () => {
   }
   assert.equal(model.segments.length, 5);
   for (const slot of model.segments) assert.equal(slot.present, false);
+  assert.equal(model.comparisons.length, 4);
+  for (const row of model.comparisons) {
+    assert.equal(row.sevenDay, null);
+    assert.equal(row.thirtyDay, null);
+    assert.equal(row.phrase, 'No 7-day or 30-day average in Apple Health.');
+  }
+  assert.equal(model.unavailable.some((row) => row.label === 'Metabolic age'), true);
+  assert.equal(model.unavailable.some((row) => row.label === 'Health score'), true);
+  assert.equal(JSON.stringify(model.unavailable).match(/\d/), null);
 });
 
 test('scale readings display in pounds and percent without estimating BMI', () => {
@@ -46,6 +55,12 @@ test('scale readings display in pounds and percent without estimating BMI', () =
   assert.equal(reading(model, 'Height').display, `6' 0"`);
   assert.equal(reading(model, 'Waist').display, '35.4');
   assert.equal(reading(model, 'Age').display, '29');
+  assert.equal(reading(model, 'Body fat mass').display, '43.9');
+  assert.equal(reading(model, 'Body fat mass').unit, 'lbs');
+  assert.equal(reading(model, 'Body fat mass').detail, 'Calculated from weight and body fat.');
+  assert.equal(reading(model, 'Lean mass %').display, '71.6');
+  assert.equal(reading(model, 'Lean mass %').unit, '%');
+  assert.equal(reading(model, 'Basal energy').present, false);
   assert.equal(model.fatShare, 22);
   for (const slot of model.segments) assert.equal(slot.present, false);
 });
@@ -114,4 +129,94 @@ test('stored context averages win over a phone summary that only has the latest 
   const weight = reading(model, 'Weight');
   assert.equal(weight.display, (80 * 2.20462).toFixed(1));
   assert.match(weight.detail, /matches your 30-day window/);
+  const compared = model.comparisons.find((row) => row.label === 'Weight');
+  assert.equal(compared?.sevenDay, `${(81 * 2.20462).toFixed(1)} lbs`);
+  assert.equal(compared?.thirtyDay, `${(82 * 2.20462).toFixed(1)} lbs`);
+  assert.match(compared?.phrase || '', /matches your 30-day window/);
+  assert.equal('points' in (compared || {}), false);
+});
+
+test('body fat mass and lean mass percentage stay empty unless both inputs exist', () => {
+  const weightOnly = buildBodyComposition({ summary: { weightKg: 90.492, bodyFatPercent: null, leanBodyMassKg: null } });
+  assert.equal(reading(weightOnly, 'Body fat mass').present, false);
+  assert.equal(reading(weightOnly, 'Lean mass %').present, false);
+
+  const heavierLean = buildBodyComposition({
+    summary: { weightKg: 60, leanBodyMassKg: 70, bodyFatPercent: 22 },
+  });
+  assert.equal(reading(heavierLean, 'Lean mass %').present, false);
+  assert.equal(reading(heavierLean, 'Body fat mass').display, (60 * 0.22 * 2.20462).toFixed(1));
+});
+
+test('basal energy is shown in kilocalories and is not a metabolic estimate', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBasalEnergyBurned',
+        latest: 1955,
+        avg_7d: 1900,
+        avg_30d: 1880,
+        unit: 'kcal',
+        trend: 'up',
+      },
+    ],
+  });
+  const energy = reading(model, 'Basal energy');
+  assert.equal(energy.display, '1955');
+  assert.equal(energy.unit, 'kcal');
+  assert.match(energy.detail, /7-day 1900 kcal/);
+  assert.match(energy.detail, /30-day 1880 kcal/);
+  assert.equal(energy.detail.toLowerCase().includes('metabolic age'), false);
+  assert.equal(
+    model.readings.some((row) => row.label === 'Metabolic age'),
+    false,
+  );
+  assert.equal(model.unavailable.find((row) => row.label === 'Metabolic age')?.label, 'Metabolic age');
+
+  const fromKj = buildBodyComposition({
+    metrics: [{ id: 'HKQuantityTypeIdentifierBasalEnergyBurned', latest: 1955 * 4.184, unit: 'kJ' }],
+  });
+  assert.equal(reading(fromKj, 'Basal energy').display, '1955');
+});
+
+test('window comparisons use 7-day and 30-day averages and do not invent a chart', () => {
+  const model = buildBodyComposition({
+    metrics: [
+      {
+        id: 'HKQuantityTypeIdentifierBodyFatPercentage',
+        latest: 0.22,
+        avg_7d: 0.221,
+        avg_30d: 0.23,
+        unit: '%',
+        trend: 'down',
+      },
+      {
+        id: 'HKQuantityTypeIdentifierHeartRate',
+        latest: 1.3,
+        avg_7d: 1.2,
+        avg_30d: 1.1,
+        unit: 'count/s',
+        trend: 'up',
+      },
+      {
+        id: 'HKQuantityTypeIdentifierLeanBodyMass',
+        latest: 64,
+        avg_7d: 64,
+        unit: 'kg',
+      },
+    ],
+  });
+  const fat = model.comparisons.find((row) => row.label === 'Body fat');
+  assert.equal(fat?.sevenDay, '22.1%');
+  assert.equal(fat?.thirtyDay, '23.0%');
+  assert.match(fat?.phrase || '', /lower than your 30-day window/);
+  const heart = model.comparisons.find((row) => row.label === 'Heart rate');
+  assert.equal(heart?.sevenDay, '72 bpm');
+  assert.equal(heart?.thirtyDay, '66 bpm');
+  assert.match(heart?.phrase || '', /higher than your 30-day window/);
+  const lean = model.comparisons.find((row) => row.label === 'Lean mass');
+  assert.match(lean?.sevenDay || '', /lbs/);
+  assert.equal(lean?.thirtyDay, null);
+  assert.match(lean?.phrase || '', /no 30-day average/i);
+  assert.equal(model.comparisons.some((row) => 'samples' in row || 'points' in row), false);
 });

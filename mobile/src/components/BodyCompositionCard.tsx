@@ -1,7 +1,13 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { COLORS } from '../config/env';
-import { BodyCompositionModel, CompositionReading, SegmentSlot } from '../services/bodyComposition';
+import {
+  BodyCompositionModel,
+  CompositionReading,
+  SegmentSlot,
+  UnavailableReading,
+  WindowComparison,
+} from '../services/bodyComposition';
 
 function ReadingTile({ reading }: { reading: CompositionReading }) {
   return (
@@ -25,6 +31,26 @@ function SegmentCell({ slot }: { slot: SegmentSlot }) {
   );
 }
 
+function ComparisonRow({ row }: { row: WindowComparison }) {
+  return (
+    <View style={styles.compare}>
+      <Text style={styles.tileLabel}>{row.label}</Text>
+      <Text style={styles.compareValue}>7-day {row.sevenDay ?? '—'}</Text>
+      <Text style={styles.compareValue}>30-day {row.thirtyDay ?? '—'}</Text>
+      <Text style={styles.tileDetail}>{row.phrase}</Text>
+    </View>
+  );
+}
+
+function UnavailableRow({ row, note }: { row: UnavailableReading; note: string }) {
+  return (
+    <View style={styles.unavailableRow} accessibilityLabel={`${row.label}, ${note}`}>
+      <Text style={styles.unavailableLabel}>{row.label}</Text>
+      <Text style={styles.unavailableValue}>—</Text>
+    </View>
+  );
+}
+
 export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) {
   const arms = model.segments.filter((slot) => slot.id.endsWith('arm'));
   const torso = model.segments.find((slot) => slot.id === 'torso');
@@ -35,8 +61,8 @@ export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) 
       <Text style={styles.eyebrow}>Apple Health</Text>
       <Text style={styles.title}>Body composition</Text>
       <Text style={styles.sub}>
-        Weight, body fat, lean mass, BMI, height, waist, and heart rate appear here only when Apple Health has shared
-        them.
+        Weight, body fat, lean mass, BMI, height, waist, heart rate, and basal energy appear here only when Apple
+        Health has shared them. Body fat mass and lean mass percentage are calculated from those readings.
       </Text>
 
       {model.hasAnyReading ? (
@@ -58,9 +84,18 @@ export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) 
       ) : (
         <Text style={styles.empty}>
           No scale reading on this phone yet. Sync Apple Health and allow Body Mass, Body Fat Percentage, Lean Body
-          Mass, BMI, Height, and Waist Circumference.
+          Mass, BMI, Height, Waist Circumference, and Basal Energy Burned.
         </Text>
       )}
+
+      <Text style={styles.section}>7-day and 30-day</Text>
+      <Text style={styles.note}>
+        Weight, body fat, lean mass, and heart rate compared with your own Apple Health averages. No chart is drawn
+        when this phone has no sample history.
+      </Text>
+      {model.comparisons.map((row) => (
+        <ComparisonRow key={row.id} row={row} />
+      ))}
 
       <Text style={styles.section}>By region</Text>
       <View style={styles.segmentRow}>
@@ -75,6 +110,12 @@ export function BodyCompositionCard({ model }: { model: BodyCompositionModel }) 
         ))}
       </View>
       <Text style={styles.note}>{model.segmentNote}</Text>
+
+      <Text style={styles.section}>Not in Apple Health</Text>
+      <Text style={styles.note}>{model.unavailableNote}</Text>
+      {model.unavailable.map((row) => (
+        <UnavailableRow key={row.id} row={row} note={model.unavailableNote} />
+      ))}
     </View>
   );
 }
@@ -148,4 +189,24 @@ const styles = StyleSheet.create({
   segmentLabel: { fontSize: 13, fontWeight: '700', color: COLORS.ink },
   segmentEmpty: { fontSize: 12, color: COLORS.muted },
   note: { fontSize: 12, lineHeight: 17, color: COLORS.muted },
+  compare: {
+    backgroundColor: COLORS.bg,
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 2,
+  },
+  compareValue: { fontSize: 14, fontWeight: '700', color: COLORS.primaryDark },
+  unavailableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  unavailableLabel: { flex: 1, fontSize: 13, color: COLORS.ink },
+  unavailableValue: { fontSize: 16, fontWeight: '700', color: COLORS.muted },
 });
