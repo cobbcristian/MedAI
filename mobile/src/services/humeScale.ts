@@ -155,6 +155,24 @@ function describeBody(fields: PriorBody, latest: Date | null, fromSamples: boole
 }
 
 /**
+ * Statistics values win. A failed sample query also keeps the last saved summary.
+ * A successful read does not, so a real empty result can replace an old cache.
+ */
+export function priorBodyForHumeRead(
+  statistics: PriorBody,
+  result: HumeQueryResult,
+  cached: PriorBody | null | undefined,
+): PriorBody {
+  if (result.ok || !cached) return statistics;
+  return {
+    weightKg: statistics.weightKg ?? cached.weightKg,
+    bodyFatPercent: statistics.bodyFatPercent ?? cached.bodyFatPercent,
+    leanBodyMassKg: statistics.leanBodyMassKg ?? cached.leanBodyMassKg,
+    bmi: statistics.bmi ?? cached.bmi,
+  };
+}
+
+/**
  * Turn HealthKit samples into the tile values and the status line the Sync button shows.
  * A failed query keeps the last summary so a tap cannot wipe a value that was already on screen.
  */

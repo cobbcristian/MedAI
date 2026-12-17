@@ -11,6 +11,7 @@ import {
   bodyQueryWindow,
   isInBodyWindow,
   massToKg,
+  priorBodyForHumeRead,
   shouldRequestBodyAuthorization,
 } from './humeScale.ts';
 
@@ -118,6 +119,31 @@ test('a failed re-read keeps the last values and explains the failure', () => {
   assert.match(applied.humeMessage, /HealthKit query failed/);
   assert.match(applied.humeMessage, /last Apple Health values/);
   assert.equal(applied.bodyAccessMissing, false);
+});
+
+test('a failed sample query keeps the cached reading when statistics are empty', () => {
+  const prior = priorBodyForHumeRead(
+    { weightKg: null, bodyFatPercent: null, leanBodyMassKg: null, bmi: null },
+    { ok: false, samples: [], error: 'HealthKit query failed' },
+    { weightKg: 82.5, bodyFatPercent: 19.4, leanBodyMassKg: 66, bmi: 25 },
+  );
+  const applied = applyHumeRead(prior, { ok: false, samples: [], error: 'HealthKit query failed' }, afternoon);
+  assert.equal(applied.weightKg, 82.5);
+  assert.equal(applied.bodyFatPercent, 19.4);
+  assert.equal(applied.leanBodyMassKg, 66);
+  assert.match(applied.humeMessage, /last Apple Health values/);
+});
+
+test('a successful empty read does not revive a stale cache', () => {
+  const prior = priorBodyForHumeRead(
+    { weightKg: null, bodyFatPercent: null, leanBodyMassKg: null, bmi: null },
+    { ok: true, samples: [] },
+    { weightKg: 82.5, bodyFatPercent: 19.4, leanBodyMassKg: 66, bmi: 25 },
+  );
+  assert.equal(prior.weightKg, null);
+  const applied = applyHumeRead(prior, { ok: true, samples: [] }, afternoon);
+  assert.equal(applied.weightKg, null);
+  assert.match(applied.humeMessage, /0 Weight, 0 Body Fat, and 0 Lean Mass/);
 });
 
 test('samples outside the lookback are ignored', () => {

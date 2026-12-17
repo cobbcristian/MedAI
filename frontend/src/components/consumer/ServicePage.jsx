@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Box, Button, Container, Typography } from '@mui/material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
+import api from '../../services/api';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
 import SampleShowcase from './SampleShowcase';
+import { sampleGateFor } from './sampleRecords';
 
 /**
  * Shared consumer service page (Diagnostics, Imaging, Men, Women, Longevity).
@@ -18,9 +20,37 @@ const ServicePage = ({
   secondaryCta = { label: 'Open health hub', path: '/patient-dashboard' },
   disclaimer,
   demo = null,
+  sampleKind = null,
 }) => {
   const navigate = useNavigate();
   const nativeEmbed = isNativeEmbed();
+  const [sampleGate, setSampleGate] = useState(demo ? 'checking' : 'hide');
+
+  useEffect(() => {
+    if (!demo || !sampleKind) {
+      setSampleGate(demo ? 'show' : 'hide');
+      return undefined;
+    }
+    let cancelled = false;
+    const token = window.localStorage.getItem('token');
+    if (!token) {
+      setSampleGate('show');
+      return undefined;
+    }
+    setSampleGate('checking');
+    Promise.allSettled([api.get('/api/labs/results'), api.get('/api/wearables/health-context')]).then(
+      ([labsRes, contextRes]) => {
+        if (cancelled) return;
+        const labs = labsRes.status === 'fulfilled' ? labsRes.value?.data?.results : null;
+        const context = contextRes.status === 'fulfilled' ? contextRes.value?.data?.context : null;
+        const requestsFailed = labsRes.status === 'rejected' && contextRes.status === 'rejected';
+        setSampleGate(sampleGateFor(sampleKind, labs, context, requestsFailed));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [demo, sampleKind]);
 
   return (
     <Box sx={{ pb: 10, width: '100%', maxWidth: '100%', overflowX: 'hidden' }}>
@@ -147,7 +177,16 @@ const ServicePage = ({
           ))}
         </Box>
 
-        <SampleShowcase demo={demo} />
+        {sampleGate === 'show' ? <SampleShowcase demo={demo} /> : null}
+        {sampleGate === 'hide' && demo ? (
+          <Typography sx={{ mt: 6, color: 'text.secondary', maxWidth: 720 }}>
+            {sampleKind === 'imaging'
+              ? 'An imaging record is already on this account, so the sample studies stay off this tab.'
+              : sampleKind === 'longevity'
+                ? 'A longevity reading is already on this account, so the sample snapshot stays off this tab.'
+                : 'A lab file is already on this account, so the sample panel stays off this tab.'}
+          </Typography>
+        ) : null}
 
         {disclaimer && (
           <Typography sx={{ mt: 6, color: 'text.secondary', fontSize: '0.9rem', maxWidth: 720 }}>

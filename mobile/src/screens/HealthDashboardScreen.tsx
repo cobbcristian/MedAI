@@ -70,6 +70,8 @@ export const HealthDashboardScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [noteIsError, setNoteIsError] = useState(false);
+  const [humeNote, setHumeNote] = useState<string | null>(null);
+  const [humeNoteIsError, setHumeNoteIsError] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [composition, setComposition] = useState<BodyCompositionModel>(() => buildBodyComposition({}));
   const retained = useRef<{
@@ -179,6 +181,8 @@ export const HealthDashboardScreen: React.FC = () => {
     setGroups([]);
     setNote(null);
     setNoteIsError(false);
+    setHumeNote(null);
+    setHumeNoteIsError(false);
     setLoading(true);
     void load();
   }, [userId, load]);
@@ -224,16 +228,16 @@ export const HealthDashboardScreen: React.FC = () => {
             disabled={syncing}
             onPress={async () => {
               setSyncing(true);
-              setNoteIsError(false);
-              setNote('Reading weight, body fat, and lean mass from Apple Health…');
+              setHumeNoteIsError(false);
+              setHumeNote('Reading weight, body fat, and lean mass from Apple Health…');
               try {
                 const next = await syncHumeScale();
                 await load();
-                setNoteIsError(false);
-                setNote(next.humeMessage || next.note || 'Apple Health sync finished.');
+                setHumeNoteIsError(false);
+                setHumeNote(next.humeMessage || next.note || 'Apple Health sync finished.');
               } catch (err) {
-                setNoteIsError(true);
-                setNote(err instanceof Error ? err.message : 'Hume scale sync failed.');
+                setHumeNoteIsError(true);
+                setHumeNote(err instanceof Error ? err.message : 'Hume scale sync failed.');
               } finally {
                 setSyncing(false);
               }
@@ -251,6 +255,7 @@ export const HealthDashboardScreen: React.FC = () => {
             <Text style={styles.secondaryText}>Connect accounts</Text>
           </TouchableOpacity>
         </View>
+        {humeNote ? <Text style={humeNoteIsError ? styles.note : styles.noteInfo}>{humeNote}</Text> : null}
         {note ? <Text style={noteIsError ? styles.note : styles.noteInfo}>{note}</Text> : null}
         {loading ? (
           <ActivityIndicator color={COLORS.primary} style={{ marginTop: 24 }} />

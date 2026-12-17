@@ -19,6 +19,7 @@ import {
   applyHumeRead,
   bodyQueryWindow,
   mergeBodyMetricRows,
+  priorBodyForHumeRead,
   shouldRequestBodyAuthorization,
   type HumeQueryResult,
   type HumeSample,
@@ -519,14 +520,20 @@ async function runConnectAndSyncHealthKit(
     }
 
     const built = await buildHealthContext(hk, requested, getClinicalReader(), medicationsReady);
+    const bodySamples = await queryBodySamples(hk);
+    const cachedBody = bodySamples.ok ? null : await getCachedHealthKitSummary();
     const hume = applyHumeRead(
-      {
-        weightKg: built.weightKg,
-        bodyFatPercent: built.bodyFatPercent,
-        leanBodyMassKg: built.leanBodyMassKg,
-        bmi: built.bmi,
-      },
-      await queryBodySamples(hk),
+      priorBodyForHumeRead(
+        {
+          weightKg: built.weightKg,
+          bodyFatPercent: built.bodyFatPercent,
+          leanBodyMassKg: built.leanBodyMassKg,
+          bmi: built.bmi,
+        },
+        bodySamples,
+        cachedBody,
+      ),
+      bodySamples,
     );
     const context = {
       ...built.context,

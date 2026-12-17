@@ -26,10 +26,11 @@ const LongevityPage = () => (
         body: 'Competitors offer pieces. MedAI connects medical data, preventive care, and ongoing treatment into one affordable experience.',
       },
     ]}
+    sampleKind="longevity"
     demo={{
       title: 'Sample longevity snapshot',
       intro:
-        'Sample data for this tab, shown because a full longevity file is not on the account yet. These figures are not your Apple Health or Hume readings. Sync Hume on the Hub tab for those.',
+        'Sample data. These figures are not your Apple Health or Hume readings. Sync Hume on the Hub tab for those.',
       focus: [
         'Lift vitamin D from the sample 34 ng/mL toward 40–60 with a clinician.',
         'Keep two zone-2 sessions a week; the sample VO2 max already sits in a high percentile.',

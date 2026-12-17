@@ -37,10 +37,11 @@ const DiagnosticsPage = () => (
         body: 'MedAI helps you understand markers and draft questions for your clinician — never a replacement for licensed care.',
       },
     ]}
+    sampleKind="diagnostics"
     demo={{
       title: 'Sample preventive labs',
       intro:
-        'Sample data for this tab, shown because no lab file is on the account yet. These values were not drawn at Quest or Labcorp and they are not your chart.',
+        'Sample data. These values were not drawn at Quest or Labcorp and they are not your chart.',
       groups: [
         {
           title: 'Lipids, Lp(a), and inflammation',

@@ -31,10 +31,11 @@ const ImagingPage = () => (
         body: 'Existing MedAI scan analysis remains clinician-assistive and restricted pending regulatory and clinical validation for consumer use.',
       },
     ]}
+    sampleKind="imaging"
     demo={{
       title: 'Sample imaging studies',
       intro:
-        'Sample data for this tab, shown because no imaging file is on the account yet. These are not radiologist reports and no imaging center performed them for you.',
+        'Sample data. These are not radiologist reports and no imaging center performed them for you.',
       groups: [
         {
           title: 'Coronary artery calcium (CAC)',
