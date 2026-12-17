@@ -3,6 +3,7 @@ import { Box, Button, Container, Typography } from '@mui/material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
+import SampleShowcase from './SampleShowcase';
 
 /**
  * Shared consumer service page (Diagnostics, Imaging, Men, Women, Longevity).
@@ -22,7 +23,7 @@ const ServicePage = ({
   const nativeEmbed = isNativeEmbed();
 
   return (
-    <Box sx={{ pb: 10 }}>
+    <Box sx={{ pb: 10, width: '100%', maxWidth: '100%', overflowX: 'hidden' }}>
       <Box
         sx={{
           position: 'relative',
@@ -146,37 +147,7 @@ const ServicePage = ({
           ))}
         </Box>
 
-        {demo?.rows?.length ? (
-          <Box sx={{ mt: 6, p: 3, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider' }}>
-            <Typography variant="h4" sx={{ mb: 1, fontSize: '1.6rem' }}>
-              {demo.title}
-            </Typography>
-            <Typography sx={{ color: 'text.secondary', mb: 2 }}>{demo.intro}</Typography>
-            {demo.rows.map((row) => (
-              <Box
-                key={row.label}
-                sx={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: 2,
-                  py: 1.2,
-                  borderTop: '1px solid',
-                  borderColor: 'divider',
-                }}
-              >
-                <Box>
-                  <Typography sx={{ fontWeight: 700 }}>{row.label}</Typography>
-                  {row.detail ? (
-                    <Typography variant="body2" sx={{ color: 'text.secondary' }}>
-                      {row.detail}
-                    </Typography>
-                  ) : null}
-                </Box>
-                <Typography sx={{ fontWeight: 700, color: 'primary.main' }}>{row.value}</Typography>
-              </Box>
-            ))}
-          </Box>
-        ) : null}
+        <SampleShowcase demo={demo} />
 
         {disclaimer && (
           <Typography sx={{ mt: 6, color: 'text.secondary', fontSize: '0.9rem', maxWidth: 720 }}>

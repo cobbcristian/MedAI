@@ -32,14 +32,52 @@ const ImagingPage = () => (
       },
     ]}
     demo={{
-      title: 'Demo imaging report',
+      title: 'Sample imaging studies',
       intro:
-        'Demo scan summary so you can test this tab. MedAI does not have an imaging file for you. This is not a radiologist report.',
-      rows: [
-        { label: 'Study', value: 'Demo MRI', detail: 'Whole-body screening placeholder · 12 Nov 2026' },
-        { label: 'Body fat from scan', value: '21.4%', detail: 'Demo composition, not a Hume reading' },
-        { label: 'Visceral fat', value: '0.8 L', detail: 'Demo volume' },
-        { label: 'Report status', value: 'Demo ready', detail: 'No radiologist reviewed this placeholder' },
+        'Sample data for this tab, shown because no imaging file is on the account yet. These are not radiologist reports and no imaging center performed them for you.',
+      groups: [
+        {
+          title: 'Coronary artery calcium (CAC)',
+          date: 'Aug 3, 2026',
+          facility: 'MedAI Imaging Partner · Orlando, FL',
+          note: 'Non-contrast cardiac CT. A score of 0 in this sample means no calcified plaque was described.',
+          rows: [
+            { label: 'CAC score', value: '0', optimal: '0', reference: '0 = none detected', status: 'Optimal', note: 'Agatston score in this sample.' },
+            { label: 'Follow-up cadence', value: '5 years', status: 'In range', note: 'Sample reminder only. A clinician sets the real interval.' },
+          ],
+        },
+        {
+          title: 'DEXA body composition and bone density',
+          date: 'Sep 14, 2026',
+          facility: 'MedAI Imaging Partner · Tampa, FL',
+          rows: [
+            { label: 'Total body fat', value: '18.4%', optimal: 'context-specific', reference: 'report range', status: 'In range', note: 'From the sample DEXA, not a Hume scale reading.' },
+            { label: 'Visceral adipose tissue', value: '0.62 lb', status: 'Optimal', note: 'Sample region estimate from the same scan.' },
+            { label: 'Lumbar spine T-score', value: '−0.4', optimal: '> −1.0', reference: '> −1.0 normal', status: 'Optimal', note: 'Sample bone-density classification: within normal.' },
+            { label: 'Follow-up cadence', value: '2 years', status: 'In range', note: 'Typical sample interval when the T-score is in this band.' },
+          ],
+        },
+        {
+          title: 'Whole-body preventive MRI',
+          date: 'Jun 2, 2026',
+          facility: 'MedAI Imaging Partner · Miami, FL',
+          note: 'Sample narrative only. The American College of Radiology has not endorsed routine whole-body MRI for people without a specific indication.',
+          rows: [
+            { label: 'Key finding', value: 'No acute finding', status: 'Optimal', note: 'Sample summary: no mass, aneurysm, or urgent finding described.' },
+            { label: 'Report status', value: 'Sample ready', status: 'In range', note: 'No radiologist reviewed this placeholder.' },
+            { label: 'Follow-up cadence', value: 'As indicated', status: 'In range', note: 'Repeat only when a clinician recommends it.' },
+          ],
+        },
+        {
+          title: 'Carotid ultrasound / CIMT',
+          date: 'May 19, 2026',
+          facility: 'MedAI Imaging Partner · Jacksonville, FL',
+          rows: [
+            { label: 'Mean CIMT', value: '0.62 mm', optimal: '< 0.8 mm', reference: 'age-adjusted', status: 'Optimal', note: 'Far-wall common carotid measurement in this sample.' },
+            { label: 'Stenosis', value: 'None described', status: 'Optimal', note: 'No hemodynamically significant plaque in this sample.' },
+            { label: 'Follow-up cadence', value: '3 years', status: 'In range', note: 'Sample interval if the next clinician visit agrees.' },
+          ],
+        },
       ],
     }}
     primaryCta={{ label: 'Explore Premier', path: '/memberships' }}

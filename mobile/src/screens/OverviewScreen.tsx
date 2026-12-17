@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   AppState,
   RefreshControl,
   ScrollView,
@@ -54,6 +55,7 @@ function keepKnownBody(next: HealthKitSummary, previous: HealthKitSummary | null
     bodyFatPercent: next.bodyFatPercent ?? previous.bodyFatPercent,
     leanBodyMassKg: next.leanBodyMassKg ?? previous.leanBodyMassKg,
     bmi: next.bmi ?? previous.bmi,
+    humeMessage: next.humeMessage ?? previous.humeMessage,
   };
 }
 
@@ -66,6 +68,7 @@ export const OverviewScreen: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [healthOpen, setHealthOpen] = useState(false);
   const [humeSyncing, setHumeSyncing] = useState(false);
+  const [humeMessage, setHumeMessage] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     const [cached, hkRemote, labRes, contextRes] = await Promise.allSettled([
@@ -155,9 +158,13 @@ export const OverviewScreen: React.FC = () => {
 
   const onSyncHume = async () => {
     setHumeSyncing(true);
+    setHumeMessage('Reading weight, body fat, and lean mass from Apple Health…');
     try {
       const next = await syncHumeScale();
       setHealthkit((current) => keepKnownBody(next, current));
+      setHumeMessage(next.humeMessage || next.note || 'Apple Health sync finished.');
+    } catch (err) {
+      setHumeMessage(err instanceof Error ? err.message : 'Hume scale sync failed.');
     } finally {
       setHumeSyncing(false);
     }
@@ -185,6 +192,7 @@ export const OverviewScreen: React.FC = () => {
   };
 
   const latestPanel = labs[0] ?? null;
+  const humeBanner = humeMessage || healthkit?.humeMessage || null;
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -285,17 +293,27 @@ export const OverviewScreen: React.FC = () => {
             <Text style={styles.linkText}>Open Health dashboard →</Text>
           </TouchableOpacity>
 
-          {healthkit?.weightKg == null && healthkit?.bodyFatPercent == null && healthkit?.leanBodyMassKg == null ? (
+          {humeBanner ? (
+            <View style={styles.humeBanner}>
+              {humeSyncing ? <ActivityIndicator color={COLORS.primary} style={{ marginRight: 8 }} /> : null}
+              <Text style={styles.humeBannerText}>{humeBanner}</Text>
+            </View>
+          ) : null}
+
+          {healthkit?.weightKg == null && healthkit?.bodyFatPercent == null && healthkit?.leanBodyMassKg == null && !humeBanner ? (
             <Text style={styles.noteText}>
-              Hume writes this morning’s weight, body fat, and lean mass into Apple Health. Tap Sync Hume scale.
-              If they stay blank, open the Health app, then Sharing, Apps, MedAI, and turn on Body Mass, Body Fat
-              Percentage, and Lean Body Mass.
+              Hume writes this morning’s weight, body fat, and lean mass into Apple Health. There is no direct Hume
+              connection. Tap Sync Hume scale.
             </Text>
           ) : null}
 
           <TouchableOpacity style={styles.primaryBtn} onPress={onSyncHume} disabled={humeSyncing}>
-            <Ionicons name="body-outline" size={18} color="#FFFFFF" />
-            <Text style={styles.primaryBtnText}>{humeSyncing ? 'Syncing Hume…' : 'Sync Hume scale'}</Text>
+            {humeSyncing ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Ionicons name="body-outline" size={18} color="#FFFFFF" />
+            )}
+            <Text style={styles.primaryBtnText}>{humeSyncing ? 'Syncing Hume scale…' : 'Sync Hume scale'}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => setHealthOpen(true)}>
             <Text style={styles.secondaryBtnText}>
@@ -430,6 +448,15 @@ const styles = StyleSheet.create({
   metricValue: { fontSize: 22, fontWeight: '700', color: COLORS.primaryDark, marginTop: 4 },
   metricUnit: { fontSize: 11, color: COLORS.muted, marginTop: 2 },
   noteText: { fontSize: 12, color: COLORS.muted, marginBottom: 12 },
+  humeBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: COLORS.mint,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 12,
+  },
+  humeBannerText: { flex: 1, fontSize: 13, lineHeight: 18, color: COLORS.primaryDark },
   secondaryLink: { marginBottom: 12 },
   primaryBtn: {
     backgroundColor: COLORS.primary,

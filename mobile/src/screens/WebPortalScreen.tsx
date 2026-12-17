@@ -27,11 +27,32 @@ const PORTAL_SECTIONS = [
  * give serif headings room so they are not sliced under that header.
  */
 const NATIVE_PORTAL_CSS = `
+html.medai-native, html.medai-native body, html.medai-native #root {
+  width: 100%;
+  max-width: 100%;
+}
 html.medai-native .MuiAppBar-root {
   position: static !important;
   top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+@media (max-width: 899.95px) {
+  html.medai-native .MuiDrawer-docked {
+    display: none !important;
+  }
+  html.medai-native main {
+    width: 100% !important;
+    max-width: 100% !important;
+    margin-left: 0 !important;
+  }
 }
 html.medai-native .MuiTypography-h1,
 html.medai-native .MuiTypography-h2 {
@@ -134,7 +155,7 @@ export const WebPortalScreen: React.FC = () => {
         try {
           window.__MEDAI_NATIVE__ = true;
           localStorage.setItem('medaiApiUrl', ${api});
-          localStorage.setItem('medaiMembershipTier', 'premier');
+          localStorage.removeItem('medaiMembershipTier');
           if (${t}) {
             localStorage.setItem('token', ${t});
           }

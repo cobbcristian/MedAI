@@ -224,15 +224,22 @@ export const HealthDashboardScreen: React.FC = () => {
             disabled={syncing}
             onPress={async () => {
               setSyncing(true);
+              setNoteIsError(false);
+              setNote('Reading weight, body fat, and lean mass from Apple Health…');
               try {
-                await syncHumeScale();
+                const next = await syncHumeScale();
                 await load();
+                setNoteIsError(false);
+                setNote(next.humeMessage || next.note || 'Apple Health sync finished.');
+              } catch (err) {
+                setNoteIsError(true);
+                setNote(err instanceof Error ? err.message : 'Hume scale sync failed.');
               } finally {
                 setSyncing(false);
               }
             }}
           >
-            <Ionicons name="body-outline" size={16} color="#FFFFFF" />
+            {syncing ? <ActivityIndicator color="#FFFFFF" /> : <Ionicons name="body-outline" size={16} color="#FFFFFF" />}
             <Text style={styles.primaryText}>{syncing ? 'Syncing…' : 'Sync Hume scale'}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.secondaryBtn} onPress={() => navigation.navigate('Overview', { openHealth: true })}>

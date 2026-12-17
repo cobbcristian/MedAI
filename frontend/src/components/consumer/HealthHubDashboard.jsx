@@ -170,7 +170,7 @@ const HealthHubDashboard = () => {
 
   return (
     <Box sx={{ bgcolor: 'background.default', minHeight: '100%' }}>
-      <Container maxWidth="lg" sx={{ py: { xs: 3, md: 5 } }}>
+      <Container maxWidth="lg" sx={{ py: { xs: 3, md: 5 }, width: '100%', minWidth: 0, px: { xs: 0, sm: 2 } }}>
         <Typography
           sx={{
             fontSize: 12,
@@ -198,9 +198,11 @@ const HealthHubDashboard = () => {
         <Box
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)' },
+            gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', md: 'repeat(3, 1fr)' },
             gap: 2,
             mb: 6,
+            width: '100%',
+            minWidth: 0,
           }}
         >
           {overviewCards.map((item, i) => (

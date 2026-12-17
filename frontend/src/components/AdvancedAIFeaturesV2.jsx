@@ -101,13 +101,6 @@ import {
   Battery1Bar,
   Battery0Bar,
   BatteryChargingFull,
-  BatteryCharging6Bar,
-  BatteryCharging5Bar,
-  BatteryCharging4Bar,
-  BatteryCharging3Bar,
-  BatteryCharging2Bar,
-  BatteryCharging1Bar,
-  BatteryCharging0Bar,
   BatterySaver,
   BatteryStd,
   ExpandMore,
@@ -154,13 +147,6 @@ import {
   NotificationsActive,
   NotificationsNone,
   NotificationsPaused,
-  NotificationsImportant,
-  NotificationsUrgent,
-  NotificationsCritical,
-  NotificationsWarning,
-  NotificationsInfo,
-  NotificationsSuccess,
-  NotificationsError
 } from '@mui/icons-material';
 import { LineChart, Line, AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer, ScatterChart, Scatter, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar, ComposedChart } from 'recharts';
 

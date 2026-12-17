@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useReducer, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../services/api';
+import { resolveActiveTier, tierDisplayName } from '../data/memberships';
 
 const AuthContext = createContext();
 
@@ -14,13 +15,13 @@ function clearStoredSession() {
   localStorage.removeItem('medaiApiUrl');
 }
 
-/** Premier is the member opened from the iOS app, not every website login. */
-function withPremier(user) {
+/** Keep a paid tier from the account. Everyone else who is signed in is on Free. */
+function withMembership(user) {
   if (!user || typeof user !== 'object') return user;
   const role = String(user.role || 'patient').toLowerCase();
   if (role === 'doctor' || role === 'admin') return user;
-  if (!localStorage.getItem('medaiNativeUser')) return user;
-  return { ...user, membershipTier: 'premier', membershipName: 'MedAI Premier' };
+  const tier = resolveActiveTier(user);
+  return { ...user, membershipTier: tier, membershipName: tierDisplayName(tier) };
 }
 
 function readNativeSession() {
@@ -31,7 +32,7 @@ function readNativeSession() {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
     return {
-      user: withPremier(parsed),
+      user: withMembership(parsed),
       token,
       refreshToken: localStorage.getItem('refreshToken'),
     };
@@ -212,7 +213,7 @@ export const AuthProvider = ({ children }) => {
           const response = await api.get('/api/auth/me', {
             headers: { Authorization: `Bearer ${storedToken}` },
           });
-          const member = withPremier(response.data.user || {});
+          const member = withMembership(response.data.user || {});
           dispatch({
             type: 'LOGIN_SUCCESS',
             payload: {
@@ -272,7 +273,7 @@ export const AuthProvider = ({ children }) => {
       
       const response = await api.post('/api/auth/login', credentials);
       const { accessToken, refreshToken } = response.data;
-      const user = withPremier(response.data.user);
+      const user = withMembership(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
@@ -297,7 +298,7 @@ export const AuthProvider = ({ children }) => {
       
       const response = await api.post('/api/auth/register', userData);
       const { accessToken, refreshToken } = response.data;
-      const user = withPremier(response.data.user);
+      const user = withMembership(response.data.user);
 
       dispatch({
         type: 'LOGIN_SUCCESS',
