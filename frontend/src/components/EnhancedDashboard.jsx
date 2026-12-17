@@ -81,29 +81,7 @@ import {
   Wifi,
   WifiOff,
   SignalCellular4Bar,
-  SignalCellularConnectedNoInternet4Bar,
-  Battery90,
-  BatteryCharging90,
-  BatteryAlert,
-  BatteryUnknown,
-  BatteryFull,
-  Battery6Bar,
-  Battery5Bar,
-  Battery4Bar,
-  Battery3Bar,
-  Battery2Bar,
-  Battery1Bar,
-  Battery0Bar,
-  BatteryChargingFull,
-  BatteryCharging6Bar,
-  BatteryCharging5Bar,
-  BatteryCharging4Bar,
-  BatteryCharging3Bar,
-  BatteryCharging2Bar,
-  BatteryCharging1Bar,
-  BatteryCharging0Bar,
-  BatterySaver,
-  BatteryStd
+  SignalCellularConnectedNoInternet4Bar
 } from '@mui/icons-material';
 import { LineChart, Line, AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, Legend, ResponsiveContainer } from 'recharts';
 
