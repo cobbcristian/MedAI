@@ -32,7 +32,14 @@ test('only an imaging study replaces the imaging sample', () => {
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Ultrasound-guided liver biopsy' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Biopsy under ultrasound guidance' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT surgery' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT surgeon follow-up' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Biopsy under CT guidance' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT chest' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Chest CT' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT of the head' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT abdominal' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT coronary angiogram' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'PET CT' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Annual physical' }] } }, false), 'show');
   const imaging = chartSummary('imaging', [], { clinical: { procedures: [{ name: 'Whole-body MRI', date: '2026-06-02' }] } });
   assert.equal(imaging.items[0].label, 'Whole-body MRI');

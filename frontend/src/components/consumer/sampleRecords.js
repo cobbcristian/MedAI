@@ -16,8 +16,11 @@ export function hasRealLabPanels(results) {
   return Array.isArray(results) && results.some((panel) => panel && !isDemoLabPanel(panel));
 }
 
-const IMAGING_STUDY =
-  /\b(?:mri|magnetic resonance|computed tomography|ct(?:\s+|-)(?:scan|chest|abdomen|abd|head|brain|pelvis|neck|angiogra(?:m|phy)|colonography)|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|cac score|x-ray|xray|radiograph|mammogram|pet scan|pet(?:\s*\/\s*|-)\s*ct)\b/i;
+const IMAGING_MODALITY =
+  /\b(?:mri|magnetic resonance|computed tomography|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|cac score|x-ray|xray|radiograph|mammogram|pet scan|pet(?:\s*\/\s*|-|\s+)ct|hrct|cta)\b/i;
+
+/** Cardiothoracic surgery uses the letters CT. That is not a scan. */
+const CT_SURGICAL_SERVICE = /\bct\s+(surgery|surgeon|surgical|team|service|clinic)\b/i;
 
 function namedRows(rows) {
   return Array.isArray(rows) ? rows : [];
@@ -27,11 +30,16 @@ function imagingText(row) {
   return `${row?.name || ''} ${row?.detail || ''}`;
 }
 
-/** A modality used to guide a procedure is not an imaging study on this tab. */
+/**
+ * A CT counts in either order (Chest CT, CT of the head, PET CT).
+ * Guidance and a cardiothoracic surgical service do not.
+ */
 export function isImagingStudy(row) {
   const text = imagingText(row);
   if (/\bguid(?:ed|ance)\b/i.test(text)) return false;
-  return IMAGING_STUDY.test(text);
+  if (IMAGING_MODALITY.test(text)) return true;
+  if (!/\bct\b/i.test(text)) return false;
+  return !CT_SURGICAL_SERVICE.test(text);
 }
 
 export function hasImagingChart(clinical) {
