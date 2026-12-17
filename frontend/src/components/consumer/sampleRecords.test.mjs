@@ -41,6 +41,13 @@ test('only an imaging study replaces the imaging sample', () => {
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT service' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Biopsy under CT guidance' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Chest CT clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Shoulder CT clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Soft tissue CT clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Screening CT clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Low dose CT clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Shoulder CT', detail: 'clinic' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Shoulder CT', detail: 'service' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Shoulder CT', detail: 'team' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Cardiac CT service' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Chest CT prior to CT surgery' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT chest' }] } }, false), 'hide');

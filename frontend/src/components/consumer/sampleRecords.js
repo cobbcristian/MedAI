@@ -24,16 +24,16 @@ const WORD = /[A-Za-z0-9]+(?:[-/'][A-Za-z0-9]+)*/g;
 /** "CT surgery" is an operation. The word in front of it does not make it a scan. */
 const OPERATION = /^(?:surgery|surgeon|surgical)$/i;
 
-/** A department name after CT is a scan only when a study word comes first. */
+/** A department name after CT is a scan when a study word, not a visit word, comes first. */
 const DEPARTMENT = /^(?:team|service|clinic)$/i;
 
-const STUDY_BEFORE =
-  /^(?:chest|cardiac|heart|liver|head|brain|neck|abdomen|abdominal|abd|pelvis|pelvic|lung|pulmonary|sinus|sinuses|spine|lumbar|cervical|thoracic|thorax|coronary|renal|kidney|aorta|aortic|hip|extremity|cap|scan|imaging|diagnostic|contrast|non-contrast|noncontrast|low-dose|lowdose|whole-body|wholebody)$/i;
+const NOT_A_STUDY =
+  /^(?:visit|consult|consultation|appointment|referral|referred|refer|follow|follow-up|seen|cardiothoracic|preop|postop|post-op|status|s\/p|s|p|a|an|the|of|to|for|and|or|with|under|after|before|post|prior|via|per|by|at|in|on|from|up)$/i;
 
 /**
- * A CT token is a study when the next word names the exam ("CT hip", "Liver CT").
- * "CT surgery" and "Consult CT surgery" are not. "Chest CT clinic" is, because
- * the study word comes before the department name.
+ * A CT token is a study when the next word names the exam ("CT hip", "Liver CT",
+ * "Shoulder CT clinic", "Low dose CT clinic"). "CT surgery", "Consult CT surgery",
+ * and "Visit CT clinic" are not.
  */
 function hasNamedCt(text) {
   const tokens = text.match(WORD) || [];
@@ -43,7 +43,7 @@ function hasNamedCt(text) {
     const next = i + 1 < tokens.length ? tokens[i + 1] : '';
     if (OPERATION.test(next)) continue;
     if (DEPARTMENT.test(next)) {
-      if (STUDY_BEFORE.test(prev)) return true;
+      if (prev && !NOT_A_STUDY.test(prev)) return true;
       continue;
     }
     return true;
@@ -55,18 +55,18 @@ function namedRows(rows) {
   return Array.isArray(rows) ? rows : [];
 }
 
-function imagingText(row) {
-  return `${row?.name || ''} ${row?.detail || ''}`;
+function fieldIsStudy(text) {
+  if (!text || /\bguid(?:ed|ance)\b/i.test(text)) return false;
+  return IMAGING_MODALITY.test(text) || hasNamedCt(text);
 }
 
 /**
- * A CT counts in either order, including names outside a fixed region list.
- * Guidance does not. "CT surgery" and "CT clinic" with no study word do not.
+ * The procedure name is judged on its own, so a detail that starts with
+ * clinic, service, or team cannot hide "Shoulder CT". Guidance does not count.
  */
 export function isImagingStudy(row) {
-  const text = imagingText(row);
-  if (/\bguid(?:ed|ance)\b/i.test(text)) return false;
-  return IMAGING_MODALITY.test(text) || hasNamedCt(text);
+  if (fieldIsStudy(row?.name || '')) return true;
+  return fieldIsStudy(row?.detail || '');
 }
 
 export function hasImagingChart(clinical) {
