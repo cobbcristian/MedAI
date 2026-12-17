@@ -16,27 +16,33 @@ export function hasRealLabPanels(results) {
   return Array.isArray(results) && results.some((panel) => panel && !isDemoLabPanel(panel));
 }
 
-const IMAGING_HINT =
-  /\b(mri|computed tomography|ct scan|dexa|dxa|ultrasound|cac|cimt|x-ray|xray|pet scan|mammogram|coronary calcium|carotid)\b/i;
+const IMAGING_STUDY =
+  /\b(mri|magnetic resonance|computed tomography|\bct\b|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|\bcac\b|x-ray|xray|radiograph|mammogram|pet scan|pet\/ct)\b/i;
 
 function namedRows(rows) {
   return Array.isArray(rows) ? rows : [];
 }
 
-export function hasImagingChart(clinical) {
-  const rows = [...namedRows(clinical?.procedures), ...namedRows(clinical?.notes)];
-  return rows.some((row) => IMAGING_HINT.test(`${row?.name || ''} ${row?.detail || ''}`));
+function imagingText(row) {
+  return `${row?.name || ''} ${row?.detail || ''}`;
 }
 
+/** A modality used to guide a procedure is not an imaging study on this tab. */
+export function isImagingStudy(row) {
+  const text = imagingText(row);
+  if (/\bguided\b/i.test(text)) return false;
+  return IMAGING_STUDY.test(text);
+}
+
+export function hasImagingChart(clinical) {
+  const rows = [...namedRows(clinical?.procedures), ...namedRows(clinical?.notes)];
+  return rows.some((row) => isImagingStudy(row));
+}
+
+/** A watch VO2 max is not a longevity file. Only a stored longevity report replaces the sample. */
 export function hasLongevityChart(context) {
-  if (!context || typeof context !== 'object') return false;
-  if (context.longevity && typeof context.longevity === 'object') return true;
-  const metrics = Array.isArray(context.metrics) ? context.metrics : [];
-  return metrics.some(
-    (metric) =>
-      metric?.id === 'HKQuantityTypeIdentifierVO2Max' &&
-      (typeof metric.latest === 'number' || typeof metric.avg_30d === 'number' || typeof metric.avg_7d === 'number'),
-  );
+  const report = context?.longevity;
+  return Boolean(report && typeof report === 'object' && !Array.isArray(report) && Object.keys(report).length > 0);
 }
 
 export function hasRealDiagnostics(labs, context) {
@@ -86,7 +92,7 @@ export function chartSummary(kind, labs, context) {
   }
   if (kind === 'imaging') {
     const rows = [...namedRows(context?.clinical?.procedures), ...namedRows(context?.clinical?.notes)].filter((row) =>
-      IMAGING_HINT.test(`${row?.name || ''} ${row?.detail || ''}`),
+      isImagingStudy(row),
     );
     return {
       title: 'Your imaging record',
@@ -99,14 +105,19 @@ export function chartSummary(kind, labs, context) {
       })),
     };
   }
-  const metrics = Array.isArray(context?.metrics) ? context.metrics : [];
-  const vo2 = metrics.find((metric) => metric?.id === 'HKQuantityTypeIdentifierVO2Max');
-  const value = vo2?.latest ?? vo2?.avg_30d ?? vo2?.avg_7d;
+  const report = context?.longevity && typeof context.longevity === 'object' ? context.longevity : {};
+  const items = Object.entries(report)
+    .filter(([, value]) => value != null && value !== '')
+    .slice(0, 4)
+    .map(([key, value]) => ({
+      label: key.replace(/_/g, ' '),
+      detail: typeof value === 'object' ? '' : String(value),
+    }));
   return {
-    title: 'Your longevity reading',
+    title: 'Your longevity report',
     body: 'The sample snapshot stays off this tab.',
     href: '/patient-dashboard',
     linkLabel: 'Open health hub',
-    items: typeof value === 'number' ? [{ label: 'VO2 max', detail: `${value} mL/kg/min` }] : [{ label: 'Longevity report', detail: 'On file' }],
+    items: items.length ? items : [{ label: 'Longevity report', detail: 'On file' }],
   };
 }

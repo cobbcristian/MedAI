@@ -25,16 +25,26 @@ test('a real lab panel hides the sample and lists the file', () => {
   assert.equal(summary.href, '/patient-dashboard');
 });
 
-test('clinical labs, imaging studies, and VO2 max each replace their own sample', () => {
-  assert.equal(sampleGateFor('diagnostics', [], { clinical: { labs: [{ name: 'ApoB' }] } }, false), 'hide');
+test('only an imaging study replaces the imaging sample', () => {
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Whole-body MRI', date: '2026-06-02' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Renal ultrasound' }] } }, false), 'hide');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Carotid endarterectomy' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Ultrasound-guided liver biopsy' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Annual physical' }] } }, false), 'show');
   const imaging = chartSummary('imaging', [], { clinical: { procedures: [{ name: 'Whole-body MRI', date: '2026-06-02' }] } });
   assert.equal(imaging.items[0].label, 'Whole-body MRI');
-  assert.equal(sampleGateFor('longevity', [], { metrics: [{ id: 'HKQuantityTypeIdentifierVO2Max', latest: 46 }] }, false), 'hide');
-  const longevity = chartSummary('longevity', [], { metrics: [{ id: 'HKQuantityTypeIdentifierVO2Max', latest: 46 }] });
-  assert.match(longevity.items[0].detail, /46/);
-  assert.equal(sampleGateFor('longevity', [], { metrics: [{ id: 'HKQuantityTypeIdentifierBodyMass', latest: 80 }] }, false), 'show');
+});
+
+test('a watch VO2 max does not replace the longevity sample', () => {
+  const context = { metrics: [{ id: 'HKQuantityTypeIdentifierVO2Max', latest: 46 }] };
+  assert.equal(sampleGateFor('longevity', [], context, false), 'show');
+  assert.equal(chartSummary('longevity', [], context), null);
+  const report = { biological_age: '34 years', chronological_age: '41 years' };
+  assert.equal(sampleGateFor('longevity', [], { longevity: report }, false), 'hide');
+  const summary = chartSummary('longevity', [], { longevity: report });
+  assert.equal(summary.title, 'Your longevity report');
+  assert.equal(summary.items[0].label, 'biological age');
+  assert.equal(summary.items[0].detail, '34 years');
 });
 
 test('a failed chart request leaves the sample visible', () => {

@@ -24,12 +24,14 @@ const ServicePage = ({
 }) => {
   const navigate = useNavigate();
   const nativeEmbed = isNativeEmbed();
-  const [sampleGate, setSampleGate] = useState(demo ? 'checking' : 'hide');
+  const hasDemo = Boolean(demo);
+  const [sampleGate, setSampleGate] = useState(hasDemo ? 'checking' : 'hide');
   const [chart, setChart] = useState(null);
 
   useEffect(() => {
-    if (!demo || !sampleKind) {
-      setSampleGate(demo ? 'show' : 'hide');
+    if (!hasDemo || !sampleKind) {
+      setChart(null);
+      setSampleGate(hasDemo ? 'show' : 'hide');
       return undefined;
     }
     let cancelled = false;
@@ -55,7 +57,7 @@ const ServicePage = ({
     return () => {
       cancelled = true;
     };
-  }, [demo, sampleKind]);
+  }, [hasDemo, sampleKind]);
 
   return (
     <Box sx={{ pb: 10, width: '100%', maxWidth: '100%', overflowX: 'hidden' }}>
