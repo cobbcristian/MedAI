@@ -55,3 +55,58 @@ export function sampleGateFor(kind, labs, context, requestsFailed) {
   if (kind === 'longevity' && hasLongevityChart(context)) return 'hide';
   return 'show';
 }
+
+function detailOf(row) {
+  return [row?.date, row?.detail, row?.collected_at, row?.status].filter(Boolean).join(' · ');
+}
+
+/** Short list of the real chart rows that replaced the sample block, plus where to open them. */
+export function chartSummary(kind, labs, context) {
+  if (sampleGateFor(kind, labs, context, false) !== 'hide') return null;
+  if (kind === 'diagnostics') {
+    const panels = (Array.isArray(labs) ? labs : []).filter((panel) => panel && !isDemoLabPanel(panel));
+    const clinical = Array.isArray(context?.clinical?.labs) ? context.clinical.labs : [];
+    const items = [
+      ...panels.map((panel) => ({
+        label: panel.panel_name || 'Lab panel',
+        detail: detailOf(panel),
+      })),
+      ...clinical.map((row) => ({
+        label: row?.name || 'Clinical lab',
+        detail: detailOf(row),
+      })),
+    ].slice(0, 4);
+    return {
+      title: 'Your lab file',
+      body: 'Sample numbers stay off this tab.',
+      href: '/patient-dashboard',
+      linkLabel: 'Open health hub',
+      items,
+    };
+  }
+  if (kind === 'imaging') {
+    const rows = [...namedRows(context?.clinical?.procedures), ...namedRows(context?.clinical?.notes)].filter((row) =>
+      IMAGING_HINT.test(`${row?.name || ''} ${row?.detail || ''}`),
+    );
+    return {
+      title: 'Your imaging record',
+      body: 'Sample studies stay off this tab.',
+      href: '/patient-dashboard',
+      linkLabel: 'Open health hub',
+      items: rows.slice(0, 4).map((row) => ({
+        label: row?.name || 'Imaging study',
+        detail: detailOf(row),
+      })),
+    };
+  }
+  const metrics = Array.isArray(context?.metrics) ? context.metrics : [];
+  const vo2 = metrics.find((metric) => metric?.id === 'HKQuantityTypeIdentifierVO2Max');
+  const value = vo2?.latest ?? vo2?.avg_30d ?? vo2?.avg_7d;
+  return {
+    title: 'Your longevity reading',
+    body: 'The sample snapshot stays off this tab.',
+    href: '/patient-dashboard',
+    linkLabel: 'Open health hub',
+    items: typeof value === 'number' ? [{ label: 'VO2 max', detail: `${value} mL/kg/min` }] : [{ label: 'Longevity report', detail: 'On file' }],
+  };
+}

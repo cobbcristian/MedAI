@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../../services/api';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
 import SampleShowcase from './SampleShowcase';
-import { sampleGateFor } from './sampleRecords';
+import { chartSummary, sampleGateFor } from './sampleRecords';
 
 /**
  * Shared consumer service page (Diagnostics, Imaging, Men, Women, Longevity).
@@ -25,6 +25,7 @@ const ServicePage = ({
   const navigate = useNavigate();
   const nativeEmbed = isNativeEmbed();
   const [sampleGate, setSampleGate] = useState(demo ? 'checking' : 'hide');
+  const [chart, setChart] = useState(null);
 
   useEffect(() => {
     if (!demo || !sampleKind) {
@@ -34,17 +35,21 @@ const ServicePage = ({
     let cancelled = false;
     const token = window.localStorage.getItem('token');
     if (!token) {
+      setChart(null);
       setSampleGate('show');
       return undefined;
     }
     setSampleGate('checking');
+    setChart(null);
     Promise.allSettled([api.get('/api/labs/results'), api.get('/api/wearables/health-context')]).then(
       ([labsRes, contextRes]) => {
         if (cancelled) return;
         const labs = labsRes.status === 'fulfilled' ? labsRes.value?.data?.results : null;
         const context = contextRes.status === 'fulfilled' ? contextRes.value?.data?.context : null;
         const requestsFailed = labsRes.status === 'rejected' && contextRes.status === 'rejected';
-        setSampleGate(sampleGateFor(sampleKind, labs, context, requestsFailed));
+        const gate = sampleGateFor(sampleKind, labs, context, requestsFailed);
+        setChart(gate === 'hide' ? chartSummary(sampleKind, labs, context) : null);
+        setSampleGate(gate);
       },
     );
     return () => {
@@ -178,14 +183,24 @@ const ServicePage = ({
         </Box>
 
         {sampleGate === 'show' ? <SampleShowcase demo={demo} /> : null}
-        {sampleGate === 'hide' && demo ? (
-          <Typography sx={{ mt: 6, color: 'text.secondary', maxWidth: 720 }}>
-            {sampleKind === 'imaging'
-              ? 'An imaging record is already on this account, so the sample studies stay off this tab.'
-              : sampleKind === 'longevity'
-                ? 'A longevity reading is already on this account, so the sample snapshot stays off this tab.'
-                : 'A lab file is already on this account, so the sample panel stays off this tab.'}
-          </Typography>
+        {sampleGate === 'hide' && chart ? (
+          <Box sx={{ mt: 6, p: { xs: 2, sm: 3 }, bgcolor: 'background.paper', border: '1px solid', borderColor: 'divider', width: '100%', minWidth: 0 }}>
+            <Typography sx={{ fontWeight: 700, mb: 0.5 }}>{chart.title}</Typography>
+            <Typography sx={{ color: 'text.secondary', mb: 2 }}>{chart.body}</Typography>
+            {chart.items.map((item) => (
+              <Box key={`${item.label}-${item.detail}`} sx={{ py: 1.1, borderTop: '1px solid', borderColor: 'divider' }}>
+                <Typography sx={{ fontWeight: 700 }}>{item.label}</Typography>
+                {item.detail ? (
+                  <Typography variant="body2" sx={{ color: 'text.secondary' }}>
+                    {item.detail}
+                  </Typography>
+                ) : null}
+              </Box>
+            ))}
+            <Button sx={{ mt: 2 }} variant="outlined" onClick={() => navigate(chart.href)}>
+              {chart.linkLabel}
+            </Button>
+          </Box>
         ) : null}
 
         {disclaimer && (
