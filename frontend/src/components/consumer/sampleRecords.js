@@ -19,17 +19,30 @@ export function hasRealLabPanels(results) {
 const IMAGING_MODALITY =
   /\b(?:mri|magnetic resonance|computed tomography|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|cac score|x-ray|xray|radiograph|mammogram|pet scan|pet(?:\s*\/\s*|-|\s+)ct|hrct|cta)\b/i;
 
-const CT_REGION =
-  'scan|chest|thorax|thoracic|abdomen|abdominal|abd|pelvis|pelvic|head|brain|neck|cardiac|heart|coronary|pulmonary|lung|sinus|spine|lumbar|cervical|aorta|renal|kidney|liver|extremity|cap|angiogram|angiography|colonography|angio';
+const WORD = /[A-Za-z0-9]+(?:[-/'][A-Za-z0-9]+)*/g;
 
-const CT_LEADING =
-  'chest|thorax|thoracic|abdomen|abdominal|head|brain|pelvis|pelvic|neck|cardiac|heart|coronary|pulmonary|lung|sinus|spine|lumbar|cervical|aortic|renal|low[-\\s]?dose|whole[-\\s]?body|non[-\\s]?contrast|contrast';
+/** The letters CT name a cardiothoracic service only in these phrases. */
+const SURGICAL_FOLLOWER = /^(?:surgery|surgeon|surgical|team|service|clinic)$/i;
 
-/** A CT study in either order. "CT surgery" and "CT clinic" alone are not studies. */
-const CT_STUDY = new RegExp(
-  `\\b(?:ct\\s+(?:of\\s+(?:the\\s+)?)?(?:${CT_REGION})|(?:${CT_LEADING})\\s+ct)\\b`,
-  'i',
-);
+const LEAD_IN =
+  /^(?:a|an|the|of|to|for|and|or|with|under|after|before|post|prior|via|per|by|at|in|on|from|follow|up|follow-up|s|p|s\/p|status)$/i;
+
+/**
+ * Any CT token is a study except when it only names a cardiothoracic service
+ * ("CT surgery", "CT clinic"). A word before that token, as in "Chest CT clinic"
+ * or "Liver CT", keeps it a study.
+ */
+function hasNamedCt(text) {
+  const tokens = text.match(WORD) || [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    if (!/^ct$/i.test(tokens[i])) continue;
+    const prev = i > 0 ? tokens[i - 1] : '';
+    const next = i + 1 < tokens.length ? tokens[i + 1] : '';
+    const serviceOnly = SURGICAL_FOLLOWER.test(next) && (prev === '' || LEAD_IN.test(prev));
+    if (!serviceOnly) return true;
+  }
+  return false;
+}
 
 function namedRows(rows) {
   return Array.isArray(rows) ? rows : [];
@@ -40,14 +53,13 @@ function imagingText(row) {
 }
 
 /**
- * A named CT study counts in either order, including when the label also
- * says clinic, service, or CT surgery. Guidance does not, and the letters
- * CT alone in "CT surgery" or "CT clinic" are a surgical service.
+ * A CT counts in either order, including names outside a fixed region list.
+ * Guidance does not. "CT surgery" and "CT clinic" with no study word do not.
  */
 export function isImagingStudy(row) {
   const text = imagingText(row);
   if (/\bguid(?:ed|ance)\b/i.test(text)) return false;
-  return IMAGING_MODALITY.test(text) || CT_STUDY.test(text);
+  return IMAGING_MODALITY.test(text) || hasNamedCt(text);
 }
 
 export function hasImagingChart(clinical) {
