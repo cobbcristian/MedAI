@@ -24,16 +24,20 @@ const WORD = /[A-Za-z0-9]+(?:[-/'][A-Za-z0-9]+)*/g;
 /** "CT surgery" is an operation. The word in front of it does not make it a scan. */
 const OPERATION = /^(?:surgery|surgeon|surgical)$/i;
 
-/** A department name after CT is a scan when a study word, not a visit word, comes first. */
+/** A department name after CT is a scan only when the word before it names the exam. */
 const DEPARTMENT = /^(?:team|service|clinic)$/i;
 
-const NOT_A_STUDY =
-  /^(?:visit|consult|consultation|appointment|referral|referred|refer|follow|follow-up|seen|cardiothoracic|preop|postop|post-op|status|s\/p|s|p|a|an|the|of|to|for|and|or|with|under|after|before|post|prior|via|per|by|at|in|on|from|up)$/i;
+const STUDY_WORD =
+  /^(?:chest|cardiac|heart|liver|head|brain|neck|abdomen|abdominal|abd|pelvis|pelvic|lung|pulmonary|sinus|sinuses|spine|lumbar|cervical|thoracic|thorax|coronary|renal|kidney|aorta|aortic|hip|extremity|shoulder|knee|ankle|wrist|elbow|foot|hand|arm|leg|breast|prostate|pancreas|spleen|adrenal|bowel|colon|bone|orbit|wholebody|cap|scan|imaging|diagnostic|contrast|noncontrast|lowdose|dose|screening|tissue|soft|enterography|angiogram|angiography|angio)$/i;
+
+function namesStudy(token) {
+  return STUDY_WORD.test(token.replace(/-/g, ''));
+}
 
 /**
- * A CT token is a study when the next word names the exam ("CT hip", "Liver CT",
- * "Shoulder CT clinic", "Low dose CT clinic"). "CT surgery", "Consult CT surgery",
- * and "Visit CT clinic" are not.
+ * A CT token is a study when the next word names the exam ("CT hip", "Liver CT").
+ * "CT clinic" counts only after a study word ("Shoulder CT clinic", "Low dose CT clinic").
+ * Visit labels such as "pre-op CT clinic" and "CT surgery" do not.
  */
 function hasNamedCt(text) {
   const tokens = text.match(WORD) || [];
@@ -43,7 +47,7 @@ function hasNamedCt(text) {
     const next = i + 1 < tokens.length ? tokens[i + 1] : '';
     if (OPERATION.test(next)) continue;
     if (DEPARTMENT.test(next)) {
-      if (prev && !NOT_A_STUDY.test(prev)) return true;
+      if (prev && namesStudy(prev)) return true;
       continue;
     }
     return true;
