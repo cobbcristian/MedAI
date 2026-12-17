@@ -89,14 +89,12 @@ import {
   HealthAndSafety,
   MonitorHeart,
   Bloodtype,
-  Weight,
   Height,
   Favorite,
   Speed,
   TrendingUp,
   TrendingDown,
   Security,
-  Privacy,
   Lock,
   Shield,
   VerifiedUser,
@@ -109,7 +107,6 @@ import {
   Analytics,
   BarChart,
   PieChart,
-  LineChart,
   ShowChart,
   Timeline as TimelineIcon,
   History,
@@ -179,7 +176,6 @@ import {
   LinkOff,
   ContentCopy,
   ContentPaste,
-  Cut,
   SelectAll,
   FindInPage,
   FindReplace,
@@ -204,7 +200,6 @@ import {
   VpnKey,
   Lock as LockIcon,
   LockOpen,
-  LockOutline,
   LockPerson,
   LockReset,
   Password,
@@ -353,8 +348,6 @@ import {
   LocalShippingOutlined,
   LocalTaxi,
   LocalTaxiOutlined,
-  LocalTheater,
-  LocalTheaterOutlined
 } from '@mui/icons-material';
 import api from '../../services/api';
 

@@ -35,10 +35,12 @@ export const PrivacyModal: React.FC<PrivacyModalProps> = ({ visible, onClose }) 
 
           <Text style={styles.sectionTitle}>Apple Health (HealthKit) Usage</Text>
           <Text style={styles.paragraph}>
-            With your permission, MedAI reads your daily step count, heart rate, resting heart rate, and
-            sleep duration from Apple Health to display personal wellness trends in your Health Hub.
-            MedAI never writes to Apple Health, never sells your health data, and never uses Apple Health
-            information for advertising or marketing.
+            With your permission, MedAI reads the Apple Health types you allow — including activity, heart and
+            vitals, sleep, body measurements, nutrition, cycle tracking, workouts, symptoms, and clinical records
+            such as allergies, conditions, labs, medications, immunizations, and procedures. A compact summary is
+            used so MedAI’s educational answers can reflect your recent data. MedAI does not write to Apple Health,
+            does not sell this data, and does not use it for advertising. Raw waveforms, GPS routes, and your exact
+            birth date are not uploaded.
           </Text>
 
           <Text style={styles.sectionTitle}>Face ID & Keychain Security</Text>

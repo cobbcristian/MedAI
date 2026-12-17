@@ -24,6 +24,7 @@ import {
   Badge,
   Menu,
   MenuItem,
+  useMediaQuery,
   useTheme,
 } from '@mui/material';
 import {
@@ -163,6 +164,7 @@ const ClinicalLayout = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const theme = useTheme();
+  const isDesktopNav = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
   const { user, logout, isAuthenticated } = useAuth();
   const role = (user?.role || '').toLowerCase();
   const isStaff = role === 'doctor' || role === 'admin';
@@ -208,21 +210,24 @@ const ClinicalLayout = ({ children }) => {
   );
 
   return (
-    <Box sx={{ display: 'flex' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', width: '100%', maxWidth: '100%', overflowX: 'hidden' }}>
       <AppBar
-        position="fixed"
+        position="static"
         elevation={0}
         sx={{
-          zIndex: theme.zIndex.drawer + 1,
+          width: '100%',
+          flexShrink: 0,
           bgcolor: 'primary.main',
           borderBottom: '1px solid',
           borderColor: 'primary.dark',
         }}
       >
         <Toolbar>
-          <IconButton color="inherit" edge="start" onClick={() => setMobileOpen(!mobileOpen)} sx={{ mr: 2, display: { sm: 'none' } }}>
-            <MenuIcon />
-          </IconButton>
+          {!isDesktopNav && (
+            <IconButton color="inherit" edge="start" onClick={() => setMobileOpen(true)} sx={{ mr: 2 }} aria-label="Open menu">
+              <MenuIcon />
+            </IconButton>
+          )}
           <Typography variant="h6" noWrap sx={{ flexGrow: 1, fontFamily: '"Instrument Serif", Georgia, serif' }}>
             MedAI · Personal health platform
           </Typography>
@@ -246,37 +251,50 @@ const ClinicalLayout = ({ children }) => {
         </Toolbar>
       </AppBar>
 
-      <Box component="nav" sx={{ width: { sm: drawerWidth }, flexShrink: { sm: 0 } }}>
-        <Drawer
-          variant="temporary"
-          open={mobileOpen}
-          onClose={() => setMobileOpen(false)}
-          ModalProps={{ keepMounted: true }}
-          sx={{ display: { xs: 'block', sm: 'none' }, '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth } }}
-        >
-          {drawer}
-        </Drawer>
-        <Drawer
-          variant="permanent"
-          open
-          sx={{ display: { xs: 'none', sm: 'block' }, '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth } }}
-        >
-          {drawer}
-        </Drawer>
-      </Box>
+      <Box sx={{ display: 'flex', flex: 1, width: '100%', minWidth: 0, alignItems: 'stretch' }}>
+        {isDesktopNav ? (
+          <Drawer
+            variant="permanent"
+            open
+            sx={{
+              width: drawerWidth,
+              flexShrink: 0,
+              '& .MuiDrawer-paper': {
+                width: drawerWidth,
+                boxSizing: 'border-box',
+                position: 'relative',
+                height: '100%',
+              },
+            }}
+          >
+            {drawer}
+          </Drawer>
+        ) : (
+          <Drawer
+            variant="temporary"
+            open={mobileOpen}
+            onClose={() => setMobileOpen(false)}
+            ModalProps={{ keepMounted: true }}
+            sx={{ '& .MuiDrawer-paper': { boxSizing: 'border-box', width: drawerWidth } }}
+          >
+            {drawer}
+          </Drawer>
+        )}
 
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          p: { xs: 2, md: 3 },
-          width: { sm: `calc(100% - ${drawerWidth}px)` },
-          mt: 8,
-          bgcolor: 'background.default',
-          minHeight: '100vh',
-        }}
-      >
-        {children}
+        <Box
+          component="main"
+          sx={{
+            flexGrow: 1,
+            minWidth: 0,
+            width: '100%',
+            maxWidth: '100%',
+            p: { xs: 2, md: 3 },
+            bgcolor: 'background.default',
+            overflowX: 'hidden',
+          }}
+        >
+          {children}
+        </Box>
       </Box>
     </Box>
   );

@@ -54,3 +54,10 @@ def get_async_openai_client() -> Optional[AsyncOpenAI]:
     if not key:
         return None
     return AsyncOpenAI(api_key=key)
+
+
+async def require_chat_completion(client: Optional[AsyncOpenAI], **kwargs):
+    """Call chat completions, or fail with a clear error when the key is unset."""
+    if client is None:
+        raise RuntimeError("OPENAI_API_KEY is not configured")
+    return await client.chat.completions.create(**kwargs)

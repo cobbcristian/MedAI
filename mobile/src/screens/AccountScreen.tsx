@@ -13,11 +13,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
 import { PrivacyModal } from '../components/PrivacyModal';
 import { COLORS, ENV, NON_MEDICAL_DISCLAIMER } from '../config/env';
 import { useAuth } from '../context/AuthContext';
 import { getNotificationPrefsApi, updateNotificationPrefsApi } from '../services/api';
-import { connectAndSyncHealthKit } from '../services/healthkit';
 import { registerForLabNotificationsAsync } from '../services/notifications';
 
 export const AccountScreen: React.FC = () => {
@@ -30,6 +30,7 @@ export const AccountScreen: React.FC = () => {
     signOut,
     deleteAccount,
   } = useAuth();
+  const navigation = useNavigation<any>();
 
   const [labAlertsEnabled, setLabAlertsEnabled] = useState(true);
   const [privacyVisible, setPrivacyVisible] = useState(false);
@@ -71,12 +72,6 @@ export const AccountScreen: React.FC = () => {
       setLabAlertsEnabled(!val);
       setStatusMsg(err instanceof Error ? err.message : 'Unable to update notification preferences.');
     }
-  };
-
-  const handleHealthKitSync = async () => {
-    setStatusMsg(null);
-    const res = await connectAndSyncHealthKit(true);
-    setStatusMsg(res.note);
   };
 
   const handleConfirmDelete = async () => {
@@ -157,12 +152,29 @@ export const AccountScreen: React.FC = () => {
 
           <View style={styles.divider} />
 
-          <TouchableOpacity style={styles.actionRow} onPress={handleHealthKitSync}>
+          <TouchableOpacity style={styles.actionRow} onPress={() => navigation.navigate('Connect')}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.settingTitle}>Apple HealthKit (Read-Only)</Text>
-              <Text style={styles.settingSub}>Steps, heart rate, and sleep duration</Text>
+              <Text style={styles.settingTitle}>Connect accounts</Text>
+              <Text style={styles.settingSub}>
+                Apple Health, Quest, Labcorp, Function Health, and Epic MyChart.
+              </Text>
             </View>
-            <Text style={styles.actionLink}>Sync Now</Text>
+            <Text style={styles.actionLink}>Open</Text>
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
+
+          <TouchableOpacity
+            style={styles.actionRow}
+            onPress={() => navigation.navigate('Overview', { openHealth: true })}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.settingTitle}>Connect Apple Health</Text>
+              <Text style={styles.settingSub}>
+                Read-only access for activity, vitals, sleep, cycle, workouts, labs, and records. Private to your account.
+              </Text>
+            </View>
+            <Text style={styles.actionLink}>Open</Text>
           </TouchableOpacity>
         </View>
 

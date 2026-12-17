@@ -18,6 +18,17 @@ from services.openai_client import (
 )
 
 
+def _fallback_answer(lead: str, brief: str, context: str) -> str:
+    """Keep external records out of the Apple Health heading."""
+    parts = [lead]
+    if brief:
+        parts.append(f"Apple Health summary:\n{brief}")
+    extra = (context or "").strip()
+    if extra:
+        parts.append(f"Known context:\n{extra}")
+    return "\n\n".join(parts)
+
+
 def _safe_text(value: str) -> str:
     return re.sub(r"\s+", " ", (value or "").strip())
 
@@ -241,17 +252,25 @@ class MedicalKnowledgeService:
         top_k: int = 5,
         context: str = "",
         history: Optional[List[Dict[str, str]]] = None,
+        health_brief: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Answer a health question directly.
 
         Library excerpts, when relevant ones exist, are supplied as extra reference.
         The assistant answers from its own medical knowledge either way.
+        A compact Apple Health summary, when present, is added to the prompt and
+        included in the fallback answer when the model is unavailable.
         """
         hits = [h for h in self.search(question, top_k=top_k) if h["score"] >= 0.25]
         reference = "\n".join(
             f"[{idx + 1}] {item['title']} ({item['source']}): {item['text']}"
             for idx, item in enumerate(hits)
         )
+        brief = (health_brief or "").strip()
+        prompt_context = context or ""
+        if brief:
+            summary = f"Apple Health summary:\n{brief}"
+            prompt_context = f"{prompt_context}\n\n{summary}" if prompt_context else summary
 
         if self._client:
             messages: List[Dict[str, str]] = [system_message()]
@@ -260,7 +279,7 @@ class MedicalKnowledgeService:
                 content = str(turn.get("content") or turn.get("text") or "").strip()
                 if content:
                     messages.append({"role": role, "content": content[:2000]})
-            messages.append({"role": "user", "content": user_prompt_with_context(question, context, reference)})
+            messages.append({"role": "user", "content": user_prompt_with_context(question, prompt_context, reference)})
             try:
                 completion = self._client.chat.completions.create(
                     model=self.model,
@@ -270,9 +289,17 @@ class MedicalKnowledgeService:
                 )
                 answer = strip_boilerplate((completion.choices[0].message.content or "").strip())
             except Exception:
-                answer = "The assistant could not generate an answer just now. Please try again in a moment."
+                answer = _fallback_answer(
+                    "The assistant could not generate an answer just now. Please try again in a moment.",
+                    brief,
+                    context,
+                )
         else:
-            answer = "The AI assistant is not configured on this server yet."
+            answer = _fallback_answer(
+                "The AI assistant is not configured on this server yet.",
+                brief,
+                context,
+            )
 
         citations = [
             {

@@ -1,6 +1,50 @@
 /** MedAI consumer membership tiers — Function / Hims / Prenuvo-style packaging */
 
+export const MEMBERSHIP_TIER_IDS = ['free', 'basic', 'plus', 'complete', 'premier'];
+
+const TIER_NAMES = {
+  free: 'MedAI Free',
+  basic: 'MedAI Basic',
+  plus: 'MedAI Plus',
+  complete: 'MedAI Complete',
+  premier: 'MedAI Premier',
+};
+
+/** Signed-in members without a paid tier are on Free. Unknown values fall back there too. */
+export function resolveActiveTier(user) {
+  if (!user || typeof user !== 'object') return null;
+  const raw = String(user.membershipTier || user.membership_tier || '').toLowerCase();
+  if (MEMBERSHIP_TIER_IDS.includes(raw)) return raw;
+  return 'free';
+}
+
+export function tierDisplayName(id) {
+  return TIER_NAMES[id] || TIER_NAMES.free;
+}
+
+export function tierRank(id) {
+  const index = MEMBERSHIP_TIER_IDS.indexOf(id);
+  return index === -1 ? 0 : index;
+}
+
 export const MEMBERSHIP_TIERS = [
+  {
+    id: 'free',
+    name: 'MedAI Free',
+    price: 0,
+    interval: 'month',
+    priceLabel: '$0',
+    periodLabel: '/ month',
+    priceCents: 0,
+    description: 'The default plan. Apple Health, a simple overview, and starter questions.',
+    features: [
+      'Apple Health and Hume scale sync',
+      'Basic Health Hub overview',
+      'Starter AI wellness Q&A',
+    ],
+    cta: 'Start Free',
+    highlighted: false,
+  },
   {
     id: 'basic',
     name: 'MedAI Basic',

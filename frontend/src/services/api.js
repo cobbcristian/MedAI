@@ -1,8 +1,45 @@
 import axios from 'axios';
 
-// Use AI backend for medical-records routes; main API for others
-const API_URL = process.env.REACT_APP_API_URL || process.env.REACT_APP_AI_BACKEND_URL || 'https://medai-production-45a2.up.railway.app';
-const AI_BACKEND_URL = process.env.REACT_APP_AI_BACKEND_URL || API_URL;
+const ALLOWED_API_ORIGINS = [
+  'https://medai-fl-api.azurewebsites.net',
+  'https://medai-production-45a2.up.railway.app',
+];
+
+function httpsOrigin(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return '';
+    return url.origin;
+  } catch (e) {
+    return '';
+  }
+}
+
+function allowedApiOrigins() {
+  const origins = new Set(ALLOWED_API_ORIGINS);
+  [process.env.REACT_APP_API_URL, process.env.REACT_APP_AI_BACKEND_URL].forEach((value) => {
+    const origin = httpsOrigin(value);
+    if (origin) origins.add(origin);
+  });
+  return origins;
+}
+
+function storedNativeApiUrl() {
+  try {
+    const stored = window.localStorage.getItem('medaiApiUrl');
+    const origin = httpsOrigin(stored);
+    if (origin && allowedApiOrigins().has(origin)) return origin;
+    if (stored) window.localStorage.removeItem('medaiApiUrl');
+  } catch (e) {
+    // localStorage can be blocked; fall through to the build-time URL.
+  }
+  return '';
+}
+
+// The iOS portal injects the same API the phone already signed in to.
+// Use AI backend for medical-records routes; main API for others.
+const API_URL = storedNativeApiUrl() || process.env.REACT_APP_API_URL || process.env.REACT_APP_AI_BACKEND_URL || 'https://medai-production-45a2.up.railway.app';
+const AI_BACKEND_URL = storedNativeApiUrl() || process.env.REACT_APP_AI_BACKEND_URL || API_URL;
 
 const api = axios.create({
   baseURL: API_URL,
@@ -14,7 +51,7 @@ const api = axios.create({
 
 // Route /medical-records/*, /api/auth/*, /api/chat/* to backend when URLs differ
 api.interceptors.request.use((config) => {
-  const useBackend = config.url?.startsWith('/medical-records') || config.url?.startsWith('/analyze') || config.url?.startsWith('/copilot') || config.url?.startsWith('/api/auth') || config.url?.startsWith('/api/chat') || config.url?.startsWith('/api/video') || config.url?.startsWith('/api/security') || config.url?.startsWith('/api/insurance') || config.url?.startsWith('/api/medications') || config.url?.startsWith('/api/ai') || config.url?.startsWith('/api/appointments') || config.url?.startsWith('/api/crisis') || config.url?.startsWith('/api/pilot-metrics') || config.url?.startsWith('/api/leads') || config.url?.startsWith('/api/outreach') || config.url?.startsWith('/payments');
+  const useBackend = config.url?.startsWith('/medical-records') || config.url?.startsWith('/analyze') || config.url?.startsWith('/copilot') || config.url?.startsWith('/api/auth') || config.url?.startsWith('/api/chat') || config.url?.startsWith('/api/video') || config.url?.startsWith('/api/security') || config.url?.startsWith('/api/insurance') || config.url?.startsWith('/api/medications') || config.url?.startsWith('/api/ai') || config.url?.startsWith('/api/appointments') || config.url?.startsWith('/api/crisis') || config.url?.startsWith('/api/pilot-metrics') || config.url?.startsWith('/api/leads') || config.url?.startsWith('/api/outreach') || config.url?.startsWith('/api/knowledge') || config.url?.startsWith('/api/wearables') || config.url?.startsWith('/payments');
   if (useBackend && AI_BACKEND_URL !== API_URL) {
     config.baseURL = AI_BACKEND_URL;
   }

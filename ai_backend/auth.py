@@ -4,6 +4,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 
+import jwt
+
 def _use_pg() -> bool:
     return os.environ.get("DATABASE_URL", "").startswith("postgresql")
 
@@ -81,7 +83,6 @@ def validate_security_config() -> None:
 
 
 def _create_tokens(user_id: str, email: str, role: str) -> Dict[str, str]:
-    from jose import jwt
     secret = get_jwt_secret()
     now = datetime.now(timezone.utc)
     access = jwt.encode(
@@ -95,7 +96,6 @@ def _create_tokens(user_id: str, email: str, role: str) -> Dict[str, str]:
     return {"accessToken": access, "refreshToken": refresh}
 
 def _decode_token(token: str) -> Optional[Dict]:
-    from jose import jwt
     try:
         return jwt.decode(token, get_jwt_secret(), algorithms=["HS256"])
     except Exception:

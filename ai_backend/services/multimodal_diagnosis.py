@@ -15,7 +15,12 @@ import torch.nn as nn
 from transformers import AutoTokenizer, AutoModel
 import openai
 from openai import AsyncOpenAI
-from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
+from services.openai_client import (
+    get_async_openai_client,
+    get_openai_model,
+    is_openai_configured,
+    require_chat_completion,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -318,7 +323,7 @@ class MultimodalDiagnosisService:
             Keep the language simple and avoid medical jargon.
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=500,

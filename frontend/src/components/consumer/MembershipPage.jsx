@@ -14,17 +14,19 @@ import {
 import { Check } from '@mui/icons-material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { MEMBERSHIP_TIERS } from '../../data/memberships';
+import { MEMBERSHIP_TIERS, resolveActiveTier, tierDisplayName, tierRank } from '../../data/memberships';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
+import { isNativeEmbed } from '../../utils/nativeEmbed';
 
 const MembershipPage = () => {
   const navigate = useNavigate();
+  const { isAuthenticated, user } = useAuth();
   const [subscribing, setSubscribing] = useState(false);
   const [status, setStatus] = useState(null);
-  const isNativeApp =
-    typeof window !== 'undefined' &&
-    (Boolean(window.__MEDAI_NATIVE__) ||
-      new URLSearchParams(window.location.search).get('native') === '1');
+  const isNativeApp = isNativeEmbed();
+  const currentId = isAuthenticated ? resolveActiveTier(user) || 'free' : null;
+  const currentTier = MEMBERSHIP_TIERS.find((tier) => tier.id === currentId) || null;
 
   const [payingMembers, setPayingMembers] = useState(1000);
   const [basicPct, setBasicPct] = useState(40);
@@ -53,12 +55,27 @@ const MembershipPage = () => {
     };
   }, [payingMembers, basicPct, premierPct]);
 
+  const actionLabel = (tier) => {
+    if (!currentId) return tier.id === 'free' ? 'Start Free' : tier.cta;
+    if (tier.id === currentId) return 'Current Plan';
+    if (tierRank(tier.id) > tierRank(currentId)) return 'Upgrade';
+    return 'Change plan';
+  };
+
   const handleSubscribe = async (tier) => {
     setStatus(null);
+    if (currentId && tier.id === currentId) return;
+    if (!isAuthenticated && tier.id === 'free') {
+      navigate('/login');
+      return;
+    }
     if (isNativeApp) {
       setStatus({
         type: 'info',
-        message: `${tier.name} is part of our upcoming Florida launch. Manage or enroll in clinical memberships on the MedAI web portal after partner clinic activation.`,
+        message:
+          tier.id === 'free'
+            ? 'MedAI Free is the default plan in the app. Paid upgrades stay on the MedAI website so this screen does not start checkout.'
+            : `${tier.name} is a paid membership. Checkout stays on the MedAI website so the iOS app does not offer in-app purchase. Open MedAI in a browser to upgrade after partner clinic activation. Your current plan stays ${tierDisplayName(currentId || 'free')}.`,
       });
       return;
     }
@@ -89,7 +106,7 @@ const MembershipPage = () => {
 
   return (
     <Box sx={{ pb: 10 }}>
-      <Container maxWidth="lg" sx={{ pt: { xs: 6, md: 10 }, pb: 4 }}>
+      <Container maxWidth="lg" sx={{ pt: { xs: isNativeApp ? 3 : 6, md: 10 }, pb: 4, overflow: 'visible' }}>
         <Typography
           sx={{
             fontSize: 12,
@@ -101,19 +118,79 @@ const MembershipPage = () => {
         >
           Proposed membership pricing
         </Typography>
-        <Typography variant="h2" sx={{ fontSize: { xs: '2.5rem', md: '3.5rem' }, mb: 2, maxWidth: 640 }}>
+        <Typography
+          variant="h2"
+          sx={{
+            fontSize: { xs: '2.5rem', md: '3.5rem' },
+            lineHeight: 1.25,
+            overflow: 'visible',
+            pt: 0.5,
+            mb: 2,
+            maxWidth: 640,
+          }}
+        >
           Choose how deep you want to go
         </Typography>
-        <Typography sx={{ color: 'text.secondary', maxWidth: 560, mb: 6, fontSize: '1.1rem' }}>
-          Monthly memberships, annual diagnostic packages, and separately billed medical services —
-          connected in one MedAI experience.
+        <Typography sx={{ color: 'text.secondary', maxWidth: 560, mb: 4, fontSize: '1.1rem' }}>
+          {currentTier
+            ? 'Your plan is active. Upgrade unlocks full biomarker panels, imaging coordination, unlimited AI insights, and longevity deep-dives.'
+            : 'Start on Free, then move to a paid plan for labs, imaging coordination, and a deeper longevity view. Medical services are billed separately.'}
         </Typography>
 
+        {currentTier && (
+          <Box
+            id="current-plan"
+            sx={{
+              mb: 4,
+              p: { xs: 2.5, sm: 3 },
+              bgcolor: 'background.paper',
+              border: '2px solid',
+              borderColor: 'primary.main',
+              width: '100%',
+              minWidth: 0,
+            }}
+          >
+            <Typography sx={{ fontSize: 12, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'secondary.main', mb: 1 }}>
+              Current plan · Active
+            </Typography>
+            <Typography variant="h4" sx={{ fontSize: { xs: '1.8rem', md: '2.2rem' }, mb: 1 }}>
+              {currentTier.name}
+            </Typography>
+            <Typography sx={{ color: 'text.secondary', mb: 2, maxWidth: 640 }}>
+              {currentTier.priceLabel}
+              {currentTier.periodLabel}. {currentTier.description}
+            </Typography>
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
+              <Button
+                variant="outlined"
+                onClick={() =>
+                  setStatus({
+                    type: 'info',
+                    message: isNativeApp
+                      ? `${currentTier.name} is active in the app. Paid changes stay on the MedAI website. This screen does not start checkout.`
+                      : `${currentTier.name} is active. Plan changes open when clinical billing is turned on. You can choose an upgrade below.`,
+                  })
+                }
+              >
+                Manage
+              </Button>
+              {currentId !== 'premier' && (
+                <Button variant="contained" onClick={() => document.getElementById('membership-plans')?.scrollIntoView({ behavior: 'smooth' })}>
+                  Upgrade
+                </Button>
+              )}
+            </Box>
+          </Box>
+        )}
+
         <Box
+          id="membership-plans"
           sx={{
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', md: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' },
+            gridTemplateColumns: { xs: '1fr', sm: '1fr', md: 'repeat(2, 1fr)', lg: 'repeat(3, 1fr)' },
             gap: 2.5,
+            width: '100%',
+            minWidth: 0,
           }}
         >
           {MEMBERSHIP_TIERS.map((tier, i) => (
@@ -125,15 +202,21 @@ const MembershipPage = () => {
               transition={{ delay: i * 0.08, duration: 0.5 }}
               sx={{
                 p: 3,
-                bgcolor: tier.highlighted ? 'primary.main' : 'background.paper',
-                color: tier.highlighted ? 'primary.contrastText' : 'text.primary',
-                border: '1px solid',
-                borderColor: tier.highlighted ? 'primary.main' : 'divider',
+                bgcolor: tier.highlighted && tier.id !== currentId ? 'primary.main' : 'background.paper',
+                color: tier.highlighted && tier.id !== currentId ? 'primary.contrastText' : 'text.primary',
+                border: '2px solid',
+                borderColor: tier.id === currentId ? 'primary.main' : tier.highlighted ? 'primary.main' : 'divider',
                 minHeight: 420,
+                minWidth: 0,
                 display: 'flex',
                 flexDirection: 'column',
               }}
             >
+              {tier.id === currentId ? (
+                <Typography sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', mb: 1 }}>
+                  Current plan · Active
+                </Typography>
+              ) : null}
               <Typography sx={{ fontWeight: 700, mb: 1 }}>{tier.name}</Typography>
               <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mb: 1 }}>
                 <Typography
@@ -160,20 +243,20 @@ const MembershipPage = () => {
               </Box>
               <Button
                 fullWidth
-                variant={tier.highlighted ? 'contained' : 'outlined'}
-                disabled={subscribing}
+                variant={tier.id === currentId ? 'contained' : tier.highlighted ? 'contained' : 'outlined'}
+                disabled={subscribing || tier.id === currentId}
                 onClick={() => handleSubscribe(tier)}
                 sx={{
                   mt: 2,
-                  bgcolor: tier.highlighted ? '#F4F7F6' : undefined,
-                  color: tier.highlighted ? '#0F1C1A' : undefined,
-                  borderColor: tier.highlighted ? 'transparent' : 'primary.main',
-                  '&:hover': tier.highlighted
+                  bgcolor: tier.id === currentId ? 'primary.main' : tier.highlighted && tier.id !== currentId ? '#F4F7F6' : undefined,
+                  color: tier.id === currentId ? 'primary.contrastText' : tier.highlighted && tier.id !== currentId ? '#0F1C1A' : undefined,
+                  borderColor: tier.highlighted && tier.id !== currentId ? 'transparent' : 'primary.main',
+                  '&:hover': tier.highlighted && tier.id !== currentId
                     ? { bgcolor: '#FFFFFF' }
                     : { borderColor: 'primary.dark', bgcolor: 'rgba(15,61,56,0.04)' },
                 }}
               >
-                {tier.cta}
+                {actionLabel(tier)}
               </Button>
             </Box>
           ))}
@@ -270,15 +353,17 @@ const MembershipPage = () => {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setStatus(null)}>Close</Button>
-          <Button
-            variant="contained"
-            onClick={() => {
-              setStatus(null);
-              navigate('/login');
-            }}
-          >
-            Continue to sign in
-          </Button>
+          {!isAuthenticated && (
+            <Button
+              variant="contained"
+              onClick={() => {
+                setStatus(null);
+                navigate('/login');
+              }}
+            >
+              Continue to sign in
+            </Button>
+          )}
         </DialogActions>
       </Dialog>
     </Box>

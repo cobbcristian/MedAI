@@ -19,7 +19,12 @@ import torch.nn as nn
 from transformers import AutoTokenizer, AutoModel, pipeline
 import openai
 from openai import AsyncOpenAI
-from services.openai_client import get_async_openai_client, get_openai_model, is_openai_configured
+from services.openai_client import (
+    get_async_openai_client,
+    get_openai_model,
+    is_openai_configured,
+    require_chat_completion,
+)
 import librosa
 import soundfile as sf
 from scipy import stats
@@ -824,7 +829,7 @@ class AdvancedAIFeaturesService:
             Provide only the primary diagnosis name.
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=50,
@@ -854,7 +859,7 @@ class AdvancedAIFeaturesService:
             4. Recommended tests to rule out
             """
             
-            response = await self.client.chat.completions.create(
+            response = await require_chat_completion(self.client, 
                 model=self.model,
                 messages=[{"role": "user", "content": prompt}],
                 max_tokens=500,

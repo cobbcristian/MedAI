@@ -67,9 +67,8 @@ const PaymentComponent = ({ onPaymentSuccess, onPaymentError }) => {
     try {
       // Create payment intent
       const paymentIntentResponse = await api.post('/payments/create-payment-intent', {
-        amount: selectedPlan.price,
+        item_id: selectedPlan.id,
         currency: 'usd',
-        patient_id: 'demo-patient-123'
       });
 
       if (paymentIntentResponse.data.success) {
