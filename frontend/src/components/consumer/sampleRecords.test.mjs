@@ -30,6 +30,9 @@ test('only an imaging study replaces the imaging sample', () => {
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Renal ultrasound' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Carotid endarterectomy' }] } }, false), 'show');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Ultrasound-guided liver biopsy' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Biopsy under ultrasound guidance' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT surgery' }] } }, false), 'show');
+  assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'CT chest' }] } }, false), 'hide');
   assert.equal(sampleGateFor('imaging', [], { clinical: { procedures: [{ name: 'Annual physical' }] } }, false), 'show');
   const imaging = chartSummary('imaging', [], { clinical: { procedures: [{ name: 'Whole-body MRI', date: '2026-06-02' }] } });
   assert.equal(imaging.items[0].label, 'Whole-body MRI');

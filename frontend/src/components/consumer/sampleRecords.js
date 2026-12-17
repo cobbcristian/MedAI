@@ -17,7 +17,7 @@ export function hasRealLabPanels(results) {
 }
 
 const IMAGING_STUDY =
-  /\b(mri|magnetic resonance|computed tomography|\bct\b|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|\bcac\b|x-ray|xray|radiograph|mammogram|pet scan|pet\/ct)\b/i;
+  /\b(?:mri|magnetic resonance|computed tomography|ct(?:\s+|-)(?:scan|chest|abdomen|abd|head|brain|pelvis|neck|angiogra(?:m|phy)|colonography)|dexa|dxa|ultrasound|sonogram|echocardiogram|cimt|coronary artery calcium|coronary calcium|cac score|x-ray|xray|radiograph|mammogram|pet scan|pet(?:\s*\/\s*|-)\s*ct)\b/i;
 
 function namedRows(rows) {
   return Array.isArray(rows) ? rows : [];
@@ -30,7 +30,7 @@ function imagingText(row) {
 /** A modality used to guide a procedure is not an imaging study on this tab. */
 export function isImagingStudy(row) {
   const text = imagingText(row);
-  if (/\bguided\b/i.test(text)) return false;
+  if (/\bguid(?:ed|ance)\b/i.test(text)) return false;
   return IMAGING_STUDY.test(text);
 }
 
