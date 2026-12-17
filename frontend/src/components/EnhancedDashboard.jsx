@@ -95,13 +95,6 @@ import {
   Battery1Bar,
   Battery0Bar,
   BatteryChargingFull,
-  BatteryCharging6Bar,
-  BatteryCharging5Bar,
-  BatteryCharging4Bar,
-  BatteryCharging3Bar,
-  BatteryCharging2Bar,
-  BatteryCharging1Bar,
-  BatteryCharging0Bar,
   BatterySaver,
   BatteryStd
 } from '@mui/icons-material';

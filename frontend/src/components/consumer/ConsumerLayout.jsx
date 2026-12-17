@@ -16,7 +16,7 @@ import {
 } from '@mui/material';
 import { Menu as MenuIcon, Close } from '@mui/icons-material';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
-import { BRAND, SERVICES } from '../../data/memberships';
+import { BRAND, SERVICES, resolveActiveTier, tierDisplayName } from '../../data/memberships';
 import { useAuth } from '../../context/AuthContext';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
 
@@ -39,8 +39,9 @@ const ConsumerLayout = ({ children }) => {
   const isHome = location.pathname === '/';
   const nativeEmbed = isNativeEmbed();
   const signedIn = isAuthenticated;
+  const activeTier = signedIn ? resolveActiveTier(user) : null;
   const memberLabel = signedIn
-    ? `${user?.name ? user.name.split(' ')[0] : 'Member'}${user?.membershipTier === 'premier' ? ' · Premier' : ''}`
+    ? `${user?.name ? user.name.split(' ')[0] : 'Member'} · ${tierDisplayName(activeTier).replace('MedAI ', '')}`
     : '';
 
   return (

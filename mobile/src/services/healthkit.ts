@@ -11,8 +11,19 @@ import { hasHealthReadings } from './healthWindows';
 import {
   currentIosVersion,
   readPlanForIos,
+  unitForQuantity,
   type HealthTypeSkip,
 } from './healthkitCatalog';
+import {
+  BODY_QUANTITY_IDS,
+  applyHumeRead,
+  bodyQueryWindow,
+  mergeBodyMetricRows,
+  priorBodyForHumeRead,
+  shouldRequestBodyAuthorization,
+  type HumeQueryResult,
+  type HumeSample,
+} from './humeScale';
 import { getHealthKitCache, saveHealthKitCache } from './storage';
 
 export interface HealthKitSummary {
@@ -36,10 +47,12 @@ export interface HealthKitSummary {
   skipped?: HealthTypeSkip[];
   /**
    * True when a successful read still has no weight, body fat, or lean mass.
-   * Those types were added after the first HealthKit request, and iOS will not
-   * return samples until they are requested.
+   * Apple Health returns an empty result both when Hume has not written samples
+   * and when MedAI was never granted read access for those types.
    */
   bodyAccessMissing?: boolean;
+  /** Shown after Sync Hume scale. Always set on that path so the tap is never silent. */
+  humeMessage?: string;
 }
 
 /**
@@ -100,6 +113,7 @@ function emptySummary(partial: Partial<HealthKitSummary> & Pick<HealthKitSummary
     typesRequested: partial.typesRequested,
     metricsWithData: partial.metricsWithData,
     skipped: partial.skipped,
+    humeMessage: partial.humeMessage,
   };
 }
 
@@ -238,8 +252,90 @@ async function authorize(
   };
 }
 
-const BODY_ACCESS_NOTE =
-  'Open the Health app, tap your profile picture, then Apps and Services, then MedAI, and turn on Weight, Body Fat Percentage, Lean Body Mass and Body Mass Index.';
+type HealthKitModule = typeof HealthKitTypes;
+
+/**
+ * Ask only for the four scale types, and only when HealthKit still wants a
+ * prompt. Requesting the full set again after the user has decided can crash.
+ */
+async function requestBodyAuthorizationIfNeeded(hk: HealthKitModule): Promise<void> {
+  const ask = hk.getRequestStatusForAuthorization;
+  if (typeof ask !== 'function') return;
+  let status: number | null = null;
+  try {
+    status = await ask({ toRead: BODY_QUANTITY_IDS });
+  } catch {
+    return;
+  }
+  if (!shouldRequestBodyAuthorization(status)) return;
+  try {
+    await hk.requestAuthorization?.({ toRead: BODY_QUANTITY_IDS });
+  } catch {
+    // The read below reports an empty result if access is still missing.
+  }
+}
+
+async function queryBodySamples(hk: HealthKitModule): Promise<HumeQueryResult> {
+  if (typeof hk.queryQuantitySamples !== 'function') {
+    return { ok: false, samples: [], error: 'This build cannot query Apple Health body-composition samples' };
+  }
+  const window = bodyQueryWindow(new Date());
+  const samples: HumeSample[] = [];
+  let anySuccess = false;
+  let lastError = '';
+  for (const id of BODY_QUANTITY_IDS) {
+    const preferred = unitForQuantity(id);
+    const attempts: Array<{ unit?: string; dated: boolean }> = [
+      { unit: preferred ?? undefined, dated: true },
+      { dated: true },
+      { dated: false },
+    ];
+    let found: HumeSample[] | null = null;
+    for (const attempt of attempts) {
+      try {
+        const rows = await hk.queryQuantitySamples(id, {
+          limit: 50,
+          ascending: false,
+          ...(attempt.unit ? { unit: attempt.unit as '%' | 'count' | 'kg' | 'lb' } : {}),
+          ...(attempt.dated
+            ? {
+                filter: {
+                  date: {
+                    startDate: window.startDate,
+                    endDate: window.endDate,
+                    strictStartDate: false,
+                    strictEndDate: false,
+                  },
+                },
+              }
+            : {}),
+        });
+        anySuccess = true;
+        const mapped: HumeSample[] = [];
+        for (const row of rows ?? []) {
+          if (typeof row.quantity !== 'number' || !Number.isFinite(row.quantity)) continue;
+          mapped.push({
+            id,
+            quantity: row.quantity,
+            unit: row.unit,
+            startDate: row.startDate,
+          });
+        }
+        if (mapped.length) {
+          found = mapped;
+          break;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'HealthKit query failed';
+      }
+    }
+    if (found) samples.push(...found);
+  }
+  if (!anySuccess) {
+    return { ok: false, samples: [], error: lastError || 'Apple Health did not return body-composition samples' };
+  }
+  return { ok: true, samples };
+}
 
 /**
  * True when HealthKit still wants a permission sheet for a non-clinical type.
@@ -271,15 +367,24 @@ let healthSyncInFlight: Promise<HealthKitSummary> | null = null;
  * types that were never requested.
  */
 export async function syncHumeScale(): Promise<HealthKitSummary> {
-  const cached = await getCachedHealthKitSummary();
-  if (!cached?.authorized) {
-    return connectAndSyncHealthKit(true, { skipAuthorization: false });
+  const hk = getHealthKitModule();
+  if (hk) await requestBodyAuthorizationIfNeeded(hk);
+  // A background refresh may already be in flight. Wait for it, then read again
+  // so this tap cannot resolve to that older result and look like a no-op.
+  if (healthSyncInFlight) {
+    try {
+      await healthSyncInFlight;
+    } catch {
+      // The fresh read below reports the failure.
+    }
   }
-  const next = await connectAndSyncHealthKit(true, { skipAuthorization: true });
-  if (next.authorized) return next;
+  const cached = await getCachedHealthKitSummary();
+  const next = await connectAndSyncHealthKit(true, { skipAuthorization: Boolean(cached?.authorized) });
+  if (next.authorized || !cached) return next;
   return {
     ...cached,
     note: next.note || cached.note,
+    humeMessage: next.humeMessage || next.note || cached.humeMessage,
   };
 }
 
@@ -415,9 +520,26 @@ async function runConnectAndSyncHealthKit(
     }
 
     const built = await buildHealthContext(hk, requested, getClinicalReader(), medicationsReady);
-    const metricsWithData = countSummaries(built);
-    const bodyAccessMissing =
-      built.weightKg == null && built.bodyFatPercent == null && built.leanBodyMassKg == null;
+    const bodySamples = await queryBodySamples(hk);
+    const cachedBody = bodySamples.ok ? null : await getCachedHealthKitSummary();
+    const hume = applyHumeRead(
+      priorBodyForHumeRead(
+        {
+          weightKg: built.weightKg,
+          bodyFatPercent: built.bodyFatPercent,
+          leanBodyMassKg: built.leanBodyMassKg,
+          bmi: built.bmi,
+        },
+        bodySamples,
+        cachedBody,
+      ),
+      bodySamples,
+    );
+    const context = {
+      ...built.context,
+      metrics: mergeBodyMetricRows(built.context.metrics, hume.metricRows),
+    };
+    const metricsWithData = countSummaries({ ...built, context });
     const baseNote =
       metricsWithData > 0
         ? `Synced ${requested.length} Apple Health types. ${metricsWithData} summaries are ready for MedAI answers. Read-only.`
@@ -430,27 +552,28 @@ async function runConnectAndSyncHealthKit(
       heartRateAvg: built.heartRateAvg,
       restingHeartRate: built.restingHeartRate,
       sleepHours: built.sleepHours,
-      weightKg: built.weightKg,
-      bodyFatPercent: built.bodyFatPercent,
-      leanBodyMassKg: built.leanBodyMassKg,
-      bmi: built.bmi,
+      weightKg: hume.weightKg,
+      bodyFatPercent: hume.bodyFatPercent,
+      leanBodyMassKg: hume.leanBodyMassKg,
+      bmi: hume.bmi,
       recordedDate,
       lastSyncedAt: new Date().toISOString(),
       typesRequested: requested.length,
       metricsWithData,
       skipped,
-      bodyAccessMissing,
-      note: bodyAccessMissing ? `${baseNote} ${BODY_ACCESS_NOTE}` : baseNote,
+      bodyAccessMissing: hume.bodyAccessMissing,
+      humeMessage: hume.humeMessage,
+      note: baseNote,
     };
 
     await saveHealthKitCache(JSON.stringify({ ...summary, skipped: undefined }));
 
     if (syncToBackend) {
       const tasks: Array<Promise<unknown>> = [];
-      if (hasHealthReadings(built.context)) {
+      if (hasHealthReadings(context)) {
         tasks.push(
           syncHealthContextApi({
-            ...built.context,
+            ...context,
             types_requested: requested.length,
           }),
         );
@@ -480,11 +603,13 @@ async function runConnectAndSyncHealthKit(
     return summary;
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unable to read Apple Health data right now.';
+    const note = message.slice(0, 180);
     return emptySummary({
       available: true,
       authorized: false,
       recordedDate,
-      note: message.slice(0, 180),
+      note,
+      humeMessage: note,
     });
   }
 }
