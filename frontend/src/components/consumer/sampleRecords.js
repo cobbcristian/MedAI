@@ -21,16 +21,19 @@ const IMAGING_MODALITY =
 
 const WORD = /[A-Za-z0-9]+(?:[-/'][A-Za-z0-9]+)*/g;
 
-/** The letters CT name a cardiothoracic service only in these phrases. */
-const SURGICAL_FOLLOWER = /^(?:surgery|surgeon|surgical|team|service|clinic)$/i;
+/** "CT surgery" is an operation. The word in front of it does not make it a scan. */
+const OPERATION = /^(?:surgery|surgeon|surgical)$/i;
 
-const LEAD_IN =
-  /^(?:a|an|the|of|to|for|and|or|with|under|after|before|post|prior|via|per|by|at|in|on|from|follow|up|follow-up|s|p|s\/p|status)$/i;
+/** A department name after CT is a scan only when a study word comes first. */
+const DEPARTMENT = /^(?:team|service|clinic)$/i;
+
+const STUDY_BEFORE =
+  /^(?:chest|cardiac|heart|liver|head|brain|neck|abdomen|abdominal|abd|pelvis|pelvic|lung|pulmonary|sinus|sinuses|spine|lumbar|cervical|thoracic|thorax|coronary|renal|kidney|aorta|aortic|hip|extremity|cap|scan|imaging|diagnostic|contrast|non-contrast|noncontrast|low-dose|lowdose|whole-body|wholebody)$/i;
 
 /**
- * Any CT token is a study except when it only names a cardiothoracic service
- * ("CT surgery", "CT clinic"). A word before that token, as in "Chest CT clinic"
- * or "Liver CT", keeps it a study.
+ * A CT token is a study when the next word names the exam ("CT hip", "Liver CT").
+ * "CT surgery" and "Consult CT surgery" are not. "Chest CT clinic" is, because
+ * the study word comes before the department name.
  */
 function hasNamedCt(text) {
   const tokens = text.match(WORD) || [];
@@ -38,8 +41,12 @@ function hasNamedCt(text) {
     if (!/^ct$/i.test(tokens[i])) continue;
     const prev = i > 0 ? tokens[i - 1] : '';
     const next = i + 1 < tokens.length ? tokens[i + 1] : '';
-    const serviceOnly = SURGICAL_FOLLOWER.test(next) && (prev === '' || LEAD_IN.test(prev));
-    if (!serviceOnly) return true;
+    if (OPERATION.test(next)) continue;
+    if (DEPARTMENT.test(next)) {
+      if (STUDY_BEFORE.test(prev)) return true;
+      continue;
+    }
+    return true;
   }
   return false;
 }
