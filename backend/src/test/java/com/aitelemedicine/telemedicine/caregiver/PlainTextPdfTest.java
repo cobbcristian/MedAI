@@ -17,4 +17,16 @@ class PlainTextPdfTest {
         assertTrue(text.contains("No advertising"));
         assertTrue(text.contains("%%EOF"));
     }
+
+    @Test
+    void keepsLongNotesOnLaterPages() {
+        StringBuilder body = new StringBuilder();
+        for (int i = 1; i <= 60; i++) {
+            body.append("Question ").append(i).append(": keep this line on the printed update.\n");
+        }
+        String text = new String(PlainTextPdf.render("Family update for Margaret Chen", body.toString()), StandardCharsets.ISO_8859_1);
+        assertTrue(text.contains("/Count 2"));
+        assertTrue(text.contains("Question 60"));
+        assertTrue(text.contains("No advertising"));
+    }
 }

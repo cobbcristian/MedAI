@@ -12,6 +12,11 @@ public interface ProfileMembershipRepository extends JpaRepository<ProfileMember
 
     Optional<ProfileMembership> findByProfileIdAndUserIdAndStatus(Long profileId, Long userId, String status);
 
+    List<ProfileMembership> findAllByProfileIdAndUserIdAndStatus(Long profileId, Long userId, String status);
+
+    List<ProfileMembership> findByProfileIdAndInviteEmailIgnoreCaseAndStatusIn(
+            Long profileId, String inviteEmail, List<String> statuses);
+
     Optional<ProfileMembership> findByInviteToken(String inviteToken);
 
     List<ProfileMembership> findByInviteEmailIgnoreCaseAndStatus(String inviteEmail, String status);

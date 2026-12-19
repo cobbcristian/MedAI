@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -81,6 +81,7 @@ const CaregiverCoordinationPage = () => {
   });
   const [selectedVisitId, setSelectedVisitId] = useState('');
   const [selectedUpdateId, setSelectedUpdateId] = useState(null);
+  const loadSeq = useRef(0);
 
   const activeProfile = useMemo(
     () => profiles.find((profile) => String(profile.id) === String(activeProfileId)),
@@ -108,20 +109,28 @@ const CaregiverCoordinationPage = () => {
     if (!profileId) {
       return;
     }
+    const seq = loadSeq.current + 1;
+    loadSeq.current = seq;
     const [memberList, medicationBoard, visitList, updateList] = await Promise.all([
       caregiver.listMembers(profileId),
       caregiver.medicationBoard(profileId),
       caregiver.listVisits(profileId),
       caregiver.listUpdates(profileId),
     ]);
+    if (seq !== loadSeq.current) {
+      return;
+    }
     setMembers(memberList);
     setBoard(medicationBoard);
     setVisits(visitList);
     setUpdates(updateList);
-    if (visitList[0] && !selectedVisitId) {
-      setSelectedVisitId(String(visitList[0].id));
-    }
-  }, [selectedVisitId]);
+    setSelectedVisitId((current) => {
+      if (current && visitList.some((visit) => String(visit.id) === String(current))) {
+        return current;
+      }
+      return visitList[0] ? String(visitList[0].id) : '';
+    });
+  }, []);
 
   useEffect(() => {
     if (!signedIn) {
@@ -140,8 +149,13 @@ const CaregiverCoordinationPage = () => {
   const switchProfile = (profileId) => {
     setActiveProfileId(String(profileId));
     localStorage.setItem(PROFILE_KEY, String(profileId));
+    setSelectedVisitId('');
     setSelectedUpdateId(null);
     setShares([]);
+    setMembers([]);
+    setBoard({ medications: [], flags: [], documents: [], disclaimer: '' });
+    setVisits([]);
+    setUpdates([]);
     setNotice(`Switched to ${profiles.find((profile) => String(profile.id) === String(profileId))?.displayName || 'profile'}.`);
   };
 
@@ -157,7 +171,7 @@ const CaregiverCoordinationPage = () => {
           lastName: authForm.lastName,
           role: 'PATIENT',
         });
-        setNotice('Account created. Sign in with the username and password.');
+        setNotice('Account created. Verify the email address, then sign in to accept a family invite.');
         setAuthMode('login');
         return;
       }
@@ -171,13 +185,18 @@ const CaregiverCoordinationPage = () => {
   const run = async (work, success) => {
     setError('');
     try {
-      await work();
+      const result = await work();
       if (success) {
         setNotice(success);
       }
       await loadProfiles();
-      if (activeProfileId) {
-        await loadProfileData(activeProfileId);
+      const profileId = result?.id && result?.kind ? String(result.id) : activeProfileId;
+      if (result?.id && result?.kind) {
+        setActiveProfileId(String(result.id));
+        localStorage.setItem(PROFILE_KEY, String(result.id));
+      }
+      if (profileId) {
+        await loadProfileData(profileId);
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -261,8 +280,8 @@ const CaregiverCoordinationPage = () => {
                 sx={{ height: '100%' }}
                 onClick={() => run(async () => {
                   const created = await caregiver.createProfile(profileForm);
-                  localStorage.setItem(PROFILE_KEY, String(created.id));
                   setProfileForm({ displayName: '', relationship: 'Parent', dateOfBirth: '' });
+                  return created;
                 }, 'Cared-for profile added.')}
               >
                 Add profile
@@ -396,26 +415,44 @@ const CaregiverCoordinationPage = () => {
             <CardContent>
               <Typography variant="h6" gutterBottom>Review flags</Typography>
               {board.flags.length === 0 && <Typography color="text.secondary">No open duplicates, dose changes, or replacements.</Typography>}
-              {board.flags.map((flag) => (
+              {board.flags.map((flag) => {
+                const left = board.medications.find((medication) => medication.id === flag.leftMedicationId);
+                const right = board.medications.find((medication) => medication.id === flag.rightMedicationId);
+                const keepAction = flag.kind === 'POSSIBLE_DUPLICATE'
+                  ? 'CONFIRM_SAME'
+                  : flag.kind === 'DOSE_CHANGE'
+                    ? 'CONFIRM_DOSE_CHANGE'
+                    : 'CONFIRM_REPLACEMENT';
+                const keepLabel = (medication) => {
+                  if (!medication) {
+                    return 'Keep this entry';
+                  }
+                  const source = medication.source ? ` · ${prettyLabel(medication.source)}` : '';
+                  return `Keep ${medication.name}${medication.dosage ? ` ${medication.dosage}` : ''}${source}`;
+                };
+                return (
                 <Box key={flag.id} sx={{ mb: 2 }}>
                   <Chip size="small" label={prettyLabel(flag.kind)} sx={{ mb: 1 }} />
                   <Typography>{String(flag.summary || '').replace(/\s*This check only compares names and dosages on the list\. It is not medical advice\./, '')}</Typography>
                   <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap">
-                    <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: 'CONFIRM_SAME', keepMedicationId: String(flag.leftMedicationId) }), 'Marked as the same entry.')}>
-                      Same medication
+                    {flag.kind === 'POSSIBLE_DUPLICATE' && (
+                      <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: 'CONFIRM_SAME', keepMedicationId: String(flag.leftMedicationId) }), 'Marked as the same entry.')}>
+                        Same medication
+                      </Button>
+                    )}
+                    <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: keepAction, keepMedicationId: String(flag.leftMedicationId) }), 'Kept the selected entry.')}>
+                      {keepLabel(left)}
                     </Button>
-                    <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: 'CONFIRM_DOSE_CHANGE', keepMedicationId: String(flag.rightMedicationId) }), 'Dose change confirmed.')}>
-                      Confirm dose change
-                    </Button>
-                    <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: 'CONFIRM_REPLACEMENT', keepMedicationId: String(flag.rightMedicationId) }), 'Replacement confirmed.')}>
-                      Confirm replacement
+                    <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: keepAction, keepMedicationId: String(flag.rightMedicationId) }), 'Kept the selected entry.')}>
+                      {keepLabel(right)}
                     </Button>
                     <Button size="small" onClick={() => run(() => caregiver.resolveFlag(activeProfileId, flag.id, { action: 'DISMISS' }), 'Flag dismissed.')}>
                       Dismiss
                     </Button>
                   </Stack>
                 </Box>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
           <Card>

@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +50,9 @@ class CaregiverCoordinationIntegrationTest {
     @Autowired
     private PasswordEncoder passwordEncoder;
 
+    @MockBean
+    private JavaMailSender mailSender;
+
     private String ownerToken;
     private String helperToken;
 
@@ -64,6 +69,17 @@ class CaregiverCoordinationIntegrationTest {
                                 "firstName", "Helper",
                                 "lastName", "Sibling"
                         ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.emailVerified").value(false));
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "carehelper",
+                                "password", "password123"
+                        ))))
+                .andExpect(status().isUnauthorized());
+        User helper = userRepository.findByUsername("carehelper").orElseThrow();
+        mockMvc.perform(post("/api/auth/verify-email").param("token", helper.getEmailVerificationToken()))
                 .andExpect(status().isOk());
         helperToken = login("carehelper");
     }
@@ -118,6 +134,22 @@ class CaregiverCoordinationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.flags", hasSize(greaterThanOrEqualTo(1))))
                 .andExpect(jsonPath("$.disclaimer", containsString("not medical advice")));
+
+        MvcResult board = mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/medications")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long flagId = objectMapper.readTree(board.getResponse().getContentAsString()).get("flags").get(0).get("id").asLong();
+        mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/flags/" + flagId + "/resolve")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("action", "DISMISS"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DISMISSED"));
+        mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/medications")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flags", hasSize(0)));
 
         MvcResult invite = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/invites")
                         .header("Authorization", bearer(ownerToken))

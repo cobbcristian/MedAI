@@ -21,6 +21,8 @@ public class MedicationRecommendationService {
     private final MedicationRepository medicationRepository;
     private final PrescriptionRepository prescriptionRepository;
     private final InsuranceInfoRepository insuranceInfoRepository;
+    private final UserRepository userRepository;
+    private final AppointmentRepository appointmentRepository;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
 
@@ -175,11 +177,13 @@ public class MedicationRecommendationService {
 
         } catch (Exception e) {
             log.error("Error generating medication recommendations: {}", e.getMessage(), e);
+            User doctor = request.getDoctorId() == null ? null : userRepository.findById(request.getDoctorId()).orElse(null);
+            String patientRef = request.getPatientId() == null ? "unknown" : request.getPatientId().toString();
             auditLogService.logError(
-                null,
+                doctor,
                 "MEDICATION_RECOMMENDATION_ERROR",
                 "MEDICATION_RECOMMENDATION",
-                "Error generating medication recommendations: " + e.getMessage()
+                "Error generating medication recommendations for patient " + patientRef + ": " + e.getMessage()
             );
             throw new RuntimeException("Failed to generate medication recommendations", e);
         }
@@ -589,14 +593,14 @@ public class MedicationRecommendationService {
     }
 
     public Prescription createPrescriptionFromRecommendation(MedicationRecommendation recommendation, RecommendationRequest request) {
-        User patient = new User();
-        patient.setId(request.getPatientId());
-        User doctor = new User();
-        doctor.setId(request.getDoctorId());
+        User patient = userRepository.findById(request.getPatientId())
+            .orElseThrow(() -> new RuntimeException("Patient not found"));
+        User doctor = userRepository.findById(request.getDoctorId())
+            .orElseThrow(() -> new RuntimeException("Doctor not found"));
         Appointment appointment = null;
         if (request.getAppointmentId() != null) {
-            appointment = new Appointment();
-            appointment.setId(request.getAppointmentId());
+            appointment = appointmentRepository.findById(request.getAppointmentId())
+                .orElseThrow(() -> new RuntimeException("Appointment not found"));
         }
         Prescription prescription = Prescription.builder()
             .patient(patient)

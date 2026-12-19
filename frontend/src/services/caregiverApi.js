@@ -1,7 +1,11 @@
 import axios from 'axios';
 
+const localApi = typeof window !== 'undefined' && window.location.hostname === 'localhost'
+  ? 'http://localhost:8080'
+  : 'https://medai-production-45a2.up.railway.app';
+
 const caregiverApi = axios.create({
-  baseURL: process.env.REACT_APP_API_URL || 'http://localhost:8080',
+  baseURL: process.env.REACT_APP_API_URL || localApi,
   timeout: 15000,
 });
 

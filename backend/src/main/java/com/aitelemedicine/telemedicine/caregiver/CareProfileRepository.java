@@ -8,5 +8,7 @@ import java.util.Optional;
 public interface CareProfileRepository extends JpaRepository<CareProfile, Long> {
     Optional<CareProfile> findByOwnerUserIdAndKind(Long ownerUserId, String kind);
 
+    Optional<CareProfile> findBySelfOwnerId(Long selfOwnerId);
+
     List<CareProfile> findByOwnerUserId(Long ownerUserId);
 }

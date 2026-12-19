@@ -2,6 +2,9 @@ package com.aitelemedicine.telemedicine.caregiver;
 
 import com.aitelemedicine.telemedicine.model.User;
 import com.aitelemedicine.telemedicine.repository.UserRepository;
+import com.aitelemedicine.telemedicine.service.EmailService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -16,6 +19,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.UUID;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +30,7 @@ import java.util.Objects;
 @Service
 public class CaregiverCoordinationService {
 
+    private static final Logger log = LoggerFactory.getLogger(CaregiverCoordinationService.class);
     private static final SecureRandom RANDOM = new SecureRandom();
 
     private final CareProfileRepository profileRepository;
@@ -37,7 +42,9 @@ public class CaregiverCoordinationService {
     private final FamilyUpdateRepository updateRepository;
     private final FamilyUpdateShareLinkRepository shareLinkRepository;
     private final UserRepository userRepository;
+    private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
+    private final SelfCareProfileWriter selfCareProfileWriter;
     private final String uploadDir;
 
     public CaregiverCoordinationService(
@@ -50,7 +57,9 @@ public class CaregiverCoordinationService {
             FamilyUpdateRepository updateRepository,
             FamilyUpdateShareLinkRepository shareLinkRepository,
             UserRepository userRepository,
+            EmailService emailService,
             PasswordEncoder passwordEncoder,
+            SelfCareProfileWriter selfCareProfileWriter,
             @Value("${app.file.upload-dir:./uploads}") String uploadDir
     ) {
         this.profileRepository = profileRepository;
@@ -62,7 +71,9 @@ public class CaregiverCoordinationService {
         this.updateRepository = updateRepository;
         this.shareLinkRepository = shareLinkRepository;
         this.userRepository = userRepository;
+        this.emailService = emailService;
         this.passwordEncoder = passwordEncoder;
+        this.selfCareProfileWriter = selfCareProfileWriter;
         this.uploadDir = uploadDir;
     }
 
@@ -87,15 +98,23 @@ public class CaregiverCoordinationService {
         user.setFirstName(firstName);
         user.setLastName(lastName);
         user.setRole(User.UserRole.PATIENT);
-        user.setStatus(User.UserStatus.ACTIVE);
-        user.setEmailVerified(true);
+        user.setStatus(User.UserStatus.PENDING_VERIFICATION);
+        user.setEmailVerified(false);
+        user.setEmailVerificationToken(UUID.randomUUID().toString());
+        user.setEmailVerificationExpiry(LocalDateTime.now().plusHours(24));
         user = userRepository.save(user);
+        try {
+            emailService.sendVerificationEmail(user);
+        } catch (RuntimeException ex) {
+            log.warn("Helper account {} was created, but the verification email could not be sent: {}", user.getUsername(), ex.getMessage());
+        }
 
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("id", user.getId());
         view.put("username", user.getUsername());
         view.put("email", user.getEmail());
-        view.put("message", "Account created. Sign in to accept a family invite.");
+        view.put("emailVerified", user.isEmailVerified());
+        view.put("message", "Account created. Verify the email address before signing in to accept a family invite.");
         return view;
     }
 
@@ -160,6 +179,10 @@ public class CaregiverCoordinationService {
         if (email.equalsIgnoreCase(user.getEmail())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You already have access to this profile");
         }
+        if (!membershipRepository.findByProfileIdAndInviteEmailIgnoreCaseAndStatusIn(
+                profileId, email, List.of("PENDING", "ACTIVE")).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That email already has a pending or active invite");
+        }
 
         ProfileMembership membership = new ProfileMembership();
         membership.setProfileId(profileId);
@@ -175,6 +198,7 @@ public class CaregiverCoordinationService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> pendingInvites(User user) {
+        requireVerifiedEmail(user);
         List<Map<String, Object>> invites = new ArrayList<>();
         for (ProfileMembership membership : membershipRepository.findByInviteEmailIgnoreCaseAndStatus(user.getEmail(), "PENDING")) {
             Map<String, Object> view = membershipView(membership);
@@ -189,6 +213,7 @@ public class CaregiverCoordinationService {
 
     @Transactional
     public Map<String, Object> acceptInvite(User user, String token) {
+        requireVerifiedEmail(user);
         ProfileMembership membership = membershipRepository.findByInviteToken(required(token, "token"))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invite not found"));
         if (!"PENDING".equals(membership.getStatus())) {
@@ -196,6 +221,9 @@ public class CaregiverCoordinationService {
         }
         if (!user.getEmail().equalsIgnoreCase(membership.getInviteEmail())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This invite was sent to a different email");
+        }
+        if (!membershipRepository.findAllByProfileIdAndUserIdAndStatus(membership.getProfileId(), user.getId(), "ACTIVE").isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You already have access to this profile");
         }
         membership.setUserId(user.getId());
         membership.setStatus("ACTIVE");
@@ -371,6 +399,9 @@ public class CaregiverCoordinationService {
             }
             ProfileMedication keep = requireMedication(profileId, keepId);
             ProfileMedication other = requireMedication(profileId, otherId);
+            if (!"ACTIVE".equals(keep.getStatus()) || !"ACTIVE".equals(other.getStatus())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Both flagged entries must still be active");
+            }
             keep.setReviewStatus("CONFIRMED");
             keep.setStatus("ACTIVE");
             if ("CONFIRM_SAME".equals(action)) {
@@ -536,25 +567,11 @@ public class CaregiverCoordinationService {
     }
 
     private void ensureSelfProfile(User user) {
-        if (profileRepository.findByOwnerUserIdAndKind(user.getId(), "SELF").isPresent()) {
+        if (profileRepository.findBySelfOwnerId(user.getId()).isPresent()
+                || profileRepository.findByOwnerUserIdAndKind(user.getId(), "SELF").isPresent()) {
             return;
         }
-        CareProfile profile = new CareProfile();
-        profile.setOwnerUserId(user.getId());
-        profile.setKind("SELF");
-        profile.setDisplayName((user.getFirstName() + " " + user.getLastName()).trim());
-        profile.setRelationship("Self");
-        profile.setDateOfBirth(user.getDateOfBirth());
-        profile = profileRepository.save(profile);
-
-        ProfileMembership membership = new ProfileMembership();
-        membership.setProfileId(profile.getId());
-        membership.setUserId(user.getId());
-        membership.setInviteEmail(user.getEmail());
-        membership.setRole("OWNER");
-        membership.setStatus("ACTIVE");
-        membership.setAcceptedAt(LocalDateTime.now());
-        membershipRepository.save(membership);
+        selfCareProfileWriter.createIfMissing(user);
     }
 
     private void refreshFlags(Long profileId) {
@@ -564,14 +581,26 @@ public class CaregiverCoordinationService {
                         med.getId(), med.getName(), med.getDosage(), med.getTiming(), med.getPrescriber(), med.getSource(), med.getStatus()))
                 .toList();
         List<MedicationReconciler.ReviewFlag> found = MedicationReconciler.findFlags(snapshots);
+        for (MedicationReviewFlag openFlag : flagRepository.findByProfileIdAndStatusOrderByCreatedAtDesc(profileId, "OPEN")) {
+            boolean stillPresent = found.stream().anyMatch(foundFlag ->
+                    foundFlag.kind().name().equals(openFlag.getKind())
+                            && Objects.equals(foundFlag.leftMedicationId(), openFlag.getLeftMedicationId())
+                            && Objects.equals(foundFlag.rightMedicationId(), openFlag.getRightMedicationId()));
+            if (!stillPresent) {
+                openFlag.setStatus("CLOSED");
+                openFlag.setResolutionNote("The compared entries no longer match this review.");
+                openFlag.setResolvedAt(LocalDateTime.now());
+                flagRepository.save(openFlag);
+            }
+        }
         for (MedicationReconciler.ReviewFlag foundFlag : found) {
-            boolean exists = flagRepository.findByProfileIdAndKindAndLeftMedicationIdAndRightMedicationIdAndStatus(
+            boolean exists = flagRepository.existsByProfileIdAndKindAndLeftMedicationIdAndRightMedicationIdAndStatusIn(
                     profileId,
                     foundFlag.kind().name(),
                     foundFlag.leftMedicationId(),
                     foundFlag.rightMedicationId(),
-                    "OPEN"
-            ).isPresent();
+                    List.of("OPEN", "DISMISSED", "CONFIRMED")
+            );
             if (!exists) {
                 MedicationReviewFlag flag = new MedicationReviewFlag();
                 flag.setProfileId(profileId);
@@ -626,7 +655,7 @@ public class CaregiverCoordinationService {
 
     private void requireAccess(User user, Long profileId) {
         requireProfile(profileId);
-        boolean allowed = membershipRepository.findByProfileIdAndUserIdAndStatus(profileId, user.getId(), "ACTIVE").isPresent()
+        boolean allowed = !membershipRepository.findAllByProfileIdAndUserIdAndStatus(profileId, user.getId(), "ACTIVE").isEmpty()
                 || profileRepository.findById(profileId).map(profile -> Objects.equals(profile.getOwnerUserId(), user.getId())).orElse(false);
         if (!allowed) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You do not have access to this profile");
@@ -635,8 +664,10 @@ public class CaregiverCoordinationService {
 
     private void requireManager(User user, Long profileId) {
         requireAccess(user, profileId);
-        String role = membershipRepository.findByProfileIdAndUserIdAndStatus(profileId, user.getId(), "ACTIVE")
+        String role = membershipRepository.findAllByProfileIdAndUserIdAndStatus(profileId, user.getId(), "ACTIVE")
+                .stream()
                 .map(ProfileMembership::getRole)
+                .findFirst()
                 .orElse("OWNER");
         if (!"OWNER".equals(role) && !"CAREGIVER".equals(role)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner or caregiver can manage helpers");
@@ -773,6 +804,12 @@ public class CaregiverCoordinationService {
         view.put("revokedAt", link.getRevokedAt());
         view.put("active", link.isActive(LocalDateTime.now()));
         return view;
+    }
+
+    private static void requireVerifiedEmail(User user) {
+        if (user == null || !user.isEmailVerified()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Verify your email before viewing or accepting family invites");
+        }
     }
 
     private static String newToken() {

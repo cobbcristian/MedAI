@@ -22,6 +22,9 @@ public class CareProfile {
     @Column(name = "owner_user_id", nullable = false)
     private Long ownerUserId;
 
+    @Column(name = "self_owner_id", unique = true)
+    private Long selfOwnerId;
+
     @Column(nullable = false, length = 20)
     private String kind;
 
@@ -58,6 +61,8 @@ public class CareProfile {
     public void setId(Long id) { this.id = id; }
     public Long getOwnerUserId() { return ownerUserId; }
     public void setOwnerUserId(Long ownerUserId) { this.ownerUserId = ownerUserId; }
+    public Long getSelfOwnerId() { return selfOwnerId; }
+    public void setSelfOwnerId(Long selfOwnerId) { this.selfOwnerId = selfOwnerId; }
     public String getKind() { return kind; }
     public void setKind(String kind) { this.kind = kind; }
     public String getDisplayName() { return displayName; }

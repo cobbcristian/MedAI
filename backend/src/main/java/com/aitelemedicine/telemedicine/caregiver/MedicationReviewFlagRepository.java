@@ -11,5 +11,8 @@ public interface MedicationReviewFlagRepository extends JpaRepository<Medication
     Optional<MedicationReviewFlag> findByProfileIdAndKindAndLeftMedicationIdAndRightMedicationIdAndStatus(
             Long profileId, String kind, Long leftMedicationId, Long rightMedicationId, String status);
 
+    boolean existsByProfileIdAndKindAndLeftMedicationIdAndRightMedicationIdAndStatusIn(
+            Long profileId, String kind, Long leftMedicationId, Long rightMedicationId, List<String> statuses);
+
     long countByProfileIdAndStatus(Long profileId, String status);
 }

@@ -37,13 +37,13 @@ public class EDIClaimService {
     @Value("${app.edi.receiver-id:987654321}")
     private String receiverId;
     
-    @Value("${app.edi.clearinghouse-url:http://localhost:9/clearinghouse}")
+    @Value("${app.edi.clearinghouse-url}")
     private String clearinghouseUrl;
     
-    @Value("${app.edi.clearinghouse-username:}")
+    @Value("${app.edi.clearinghouse-username}")
     private String clearinghouseUsername;
     
-    @Value("${app.edi.clearinghouse-password:}")
+    @Value("${app.edi.clearinghouse-password}")
     private String clearinghousePassword;
     
     /**

@@ -124,12 +124,12 @@ public final class DocumentMedicationParser {
                     .replace("\\\\", "\\");
             if (!token.isBlank()) {
                 if (!text.isEmpty()) {
-                    text.append(' ');
+                    text.append('\n');
                 }
                 text.append(token);
             }
         }
-        return text.toString().replaceAll(" {2,}", " ").trim();
+        return text.toString().replaceAll("[ \\t]{2,}", " ").trim();
     }
 
     private static boolean looksLikeText(String value) {
