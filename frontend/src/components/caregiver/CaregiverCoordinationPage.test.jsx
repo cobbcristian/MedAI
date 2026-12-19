@@ -156,7 +156,9 @@ test('lets an unverified account resend a verification email', async () => {
   caregiver.resendVerification.mockResolvedValue({ verificationToken: 'fresh-token' });
   render(<CaregiverCoordinationPage />);
 
-  await userEvent.click(await screen.findByRole('button', { name: /resend verification email/i }));
+  const resend = await screen.findByRole('button', { name: 'Resend verification email' });
+  expect(resend).toHaveTextContent(/^Resend verification email$/);
+  await userEvent.click(resend);
   await waitFor(() => {
     expect(caregiver.resendVerification).toHaveBeenCalled();
   });

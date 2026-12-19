@@ -138,6 +138,9 @@ def test_family_update_and_pdf_have_no_ads_and_paginate():
     folded = render_pdf("Őrség", "őrség").decode("latin-1")
     assert "Orség" in folded
     assert "orség" in folded
+    delimited = render_pdf("Clinic （West）", "Bring the log \\ notes.").decode("latin-1")
+    assert r"Clinic \(West\)" in delimited
+    assert r"Bring the log \\ notes." in delimited
 
 
 def test_caregiver_can_switch_profiles_reconcile_meds_and_share_a_revocable_update():
@@ -696,6 +699,57 @@ def test_caregiver_upload_rate_limit(monkeypatch):
         files={"file": ("list-3.txt", io.BytesIO(b"Lisinopril 10 mg"), "text/plain")},
     )
     assert limited.status_code == 429
+
+
+def _owned_share(prefix: str):
+    owner = _register(prefix)
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Keep Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    update = client.post(f"/api/caregiver/profiles/{profile_id}/visit-prep", headers=owner["headers"])
+    share = client.post(
+        f"/api/caregiver/profiles/{profile_id}/updates/{update.json()['id']}/share",
+        headers=owner["headers"],
+    )
+    return owner, profile_id, share.json()["token"]
+
+
+def test_failed_consumer_delete_keeps_caregiver_profiles_and_share_links(monkeypatch):
+    owner, profile_id, token = _owned_share("owner14")
+
+    def boom(_user_id):
+        raise RuntimeError("consumer delete failed")
+
+    monkeypatch.setattr("consumer_store.delete_all_consumer_data", boom)
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=owner["headers"])
+    assert deleted.status_code == 500, deleted.text
+    assert client.get(f"/api/public/family-updates/{token}").status_code == 200
+    profiles = client.get("/api/caregiver/profiles", headers=owner["headers"])
+    assert profiles.status_code == 200, profiles.text
+    assert any(item["id"] == profile_id for item in profiles.json())
+
+
+def test_failed_user_row_delete_rolls_back_caregiver_cleanup(monkeypatch):
+    import caregiver_service as service
+
+    owner, profile_id, token = _owned_share("owner15")
+    original = service.store._execute
+
+    def fail_user_delete(conn, sql, params=()):
+        if sql.strip().upper().startswith("DELETE FROM USERS"):
+            raise RuntimeError("user delete failed")
+        return original(conn, sql, params)
+
+    monkeypatch.setattr(service.store, "_execute", fail_user_delete)
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=owner["headers"])
+    assert deleted.status_code == 500, deleted.text
+    assert client.get(f"/api/public/family-updates/{token}").status_code == 200
+    profiles = client.get("/api/caregiver/profiles", headers=owner["headers"])
+    assert profiles.status_code == 200, profiles.text
+    assert any(item["id"] == profile_id for item in profiles.json())
 
 
 def test_account_deletion_revokes_pending_invites_sent_to_that_email():
