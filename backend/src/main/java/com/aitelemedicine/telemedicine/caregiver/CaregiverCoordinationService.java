@@ -122,9 +122,13 @@ public class CaregiverCoordinationService {
     public List<Map<String, Object>> listProfiles(User user) {
         ensureSelfProfile(user);
         Map<Long, Map<String, Object>> profiles = new LinkedHashMap<>();
+        Map<Long, String> roles = new LinkedHashMap<>();
         for (ProfileMembership membership : membershipRepository.findByUserIdAndStatus(user.getId(), "ACTIVE")) {
-            profileRepository.findById(membership.getProfileId()).ifPresent(profile ->
-                    profiles.put(profile.getId(), profileView(profile, membership.getRole())));
+            roles.merge(membership.getProfileId(), membership.getRole(), CaregiverCoordinationService::strongerRole);
+        }
+        for (Map.Entry<Long, String> entry : roles.entrySet()) {
+            profileRepository.findById(entry.getKey()).ifPresent(profile ->
+                    profiles.put(profile.getId(), profileView(profile, entry.getValue())));
         }
         for (CareProfile owned : profileRepository.findByOwnerUserId(user.getId())) {
             profiles.putIfAbsent(owned.getId(), profileView(owned, "OWNER"));
@@ -198,7 +202,9 @@ public class CaregiverCoordinationService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> pendingInvites(User user) {
-        requireVerifiedEmail(user);
+        if (user == null || !user.isEmailVerified()) {
+            return List.of();
+        }
         List<Map<String, Object>> invites = new ArrayList<>();
         for (ProfileMembership membership : membershipRepository.findByInviteEmailIgnoreCaseAndStatus(user.getEmail(), "PENDING")) {
             Map<String, Object> view = membershipView(membership);
@@ -667,11 +673,28 @@ public class CaregiverCoordinationService {
         String role = membershipRepository.findAllByProfileIdAndUserIdAndStatus(profileId, user.getId(), "ACTIVE")
                 .stream()
                 .map(ProfileMembership::getRole)
-                .findFirst()
+                .reduce(CaregiverCoordinationService::strongerRole)
                 .orElse("OWNER");
         if (!"OWNER".equals(role) && !"CAREGIVER".equals(role)) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only an owner or caregiver can manage helpers");
         }
+    }
+
+    private static String strongerRole(String left, String right) {
+        return roleRank(left) >= roleRank(right) ? left : right;
+    }
+
+    private static int roleRank(String role) {
+        if ("OWNER".equals(role)) {
+            return 3;
+        }
+        if ("CAREGIVER".equals(role)) {
+            return 2;
+        }
+        if ("HELPER".equals(role)) {
+            return 1;
+        }
+        return 0;
     }
 
     private CareProfile requireProfile(Long profileId) {

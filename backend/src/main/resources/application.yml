@@ -75,9 +75,9 @@ app:
     output-directory: ./edi-files
     sender-id: "123456789"
     receiver-id: "987654321"
-    clearinghouse-url: ${EDI_CLEARINGHOUSE_URL}
-    clearinghouse-username: ${EDI_CLEARINGHOUSE_USERNAME}
-    clearinghouse-password: ${EDI_CLEARINGHOUSE_PASSWORD}
+    clearinghouse-url: ${EDI_CLEARINGHOUSE_URL:}
+    clearinghouse-username: ${EDI_CLEARINGHOUSE_USERNAME:}
+    clearinghouse-password: ${EDI_CLEARINGHOUSE_PASSWORD:}
 
 logging:
   level:

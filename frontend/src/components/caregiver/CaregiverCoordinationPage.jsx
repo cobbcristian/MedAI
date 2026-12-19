@@ -90,7 +90,13 @@ const CaregiverCoordinationPage = () => {
   const canManageHelpers = activeProfile && (activeProfile.role === 'OWNER' || activeProfile.role === 'CAREGIVER');
 
   const loadProfiles = useCallback(async () => {
-    const [profileList, inviteList] = await Promise.all([caregiver.listProfiles(), caregiver.listInvites()]);
+    const profileList = await caregiver.listProfiles();
+    let inviteList = [];
+    try {
+      inviteList = await caregiver.listInvites();
+    } catch (err) {
+      inviteList = [];
+    }
     setProfiles(profileList);
     setInvites(inviteList);
     const stored = localStorage.getItem(PROFILE_KEY);
@@ -111,12 +117,23 @@ const CaregiverCoordinationPage = () => {
     }
     const seq = loadSeq.current + 1;
     loadSeq.current = seq;
-    const [memberList, medicationBoard, visitList, updateList] = await Promise.all([
-      caregiver.listMembers(profileId),
-      caregiver.medicationBoard(profileId),
-      caregiver.listVisits(profileId),
-      caregiver.listUpdates(profileId),
-    ]);
+    let memberList;
+    let medicationBoard;
+    let visitList;
+    let updateList;
+    try {
+      [memberList, medicationBoard, visitList, updateList] = await Promise.all([
+        caregiver.listMembers(profileId),
+        caregiver.medicationBoard(profileId),
+        caregiver.listVisits(profileId),
+        caregiver.listUpdates(profileId),
+      ]);
+    } catch (err) {
+      if (seq !== loadSeq.current) {
+        return;
+      }
+      throw err;
+    }
     if (seq !== loadSeq.current) {
       return;
     }

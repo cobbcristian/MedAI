@@ -1,7 +1,7 @@
 package com.aitelemedicine.telemedicine.caregiver;
 
 import com.aitelemedicine.telemedicine.model.User;
-import org.springframework.dao.DataIntegrityViolationException;
+import com.aitelemedicine.telemedicine.repository.UserRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,17 +12,21 @@ public class SelfCareProfileWriter {
 
     private final CareProfileRepository profileRepository;
     private final ProfileMembershipRepository membershipRepository;
+    private final UserRepository userRepository;
 
     public SelfCareProfileWriter(
             CareProfileRepository profileRepository,
-            ProfileMembershipRepository membershipRepository
+            ProfileMembershipRepository membershipRepository,
+            UserRepository userRepository
     ) {
         this.profileRepository = profileRepository;
         this.membershipRepository = membershipRepository;
+        this.userRepository = userRepository;
     }
 
     @Transactional
     public void createIfMissing(User user) {
+        userRepository.findByIdForUpdate(user.getId()).orElseThrow();
         if (profileRepository.findBySelfOwnerId(user.getId()).isPresent()
                 || profileRepository.findByOwnerUserIdAndKind(user.getId(), "SELF").isPresent()) {
             return;
@@ -34,11 +38,7 @@ public class SelfCareProfileWriter {
         profile.setDisplayName((user.getFirstName() + " " + user.getLastName()).trim());
         profile.setRelationship("Self");
         profile.setDateOfBirth(user.getDateOfBirth());
-        try {
-            profile = profileRepository.saveAndFlush(profile);
-        } catch (DataIntegrityViolationException ex) {
-            return;
-        }
+        profile = profileRepository.saveAndFlush(profile);
 
         ProfileMembership membership = new ProfileMembership();
         membership.setProfileId(profile.getId());

@@ -52,3 +52,41 @@ test('switches between the signed-in profile and a cared-for profile', async () 
   });
   expect(screen.getByText(/Switched to Margaret Chen/i)).toBeInTheDocument();
 });
+
+test('still loads profiles when invites cannot be listed', async () => {
+  caregiver.listInvites.mockRejectedValue({ response: { data: { message: 'Verify your email' } } });
+  render(<CaregiverCoordinationPage />);
+
+  await waitFor(() => {
+    expect(screen.getByLabelText('Active profile')).toBeInTheDocument();
+  });
+  expect(screen.queryByText(/Verify your email/i)).not.toBeInTheDocument();
+});
+
+test('ignores a failed load for a profile that is no longer active', async () => {
+  let rejectFirst;
+  caregiver.listMembers.mockImplementation((profileId) => {
+    if (String(profileId) === '1') {
+      return new Promise((_, reject) => {
+        rejectFirst = reject;
+      });
+    }
+    return Promise.resolve([]);
+  });
+
+  render(<CaregiverCoordinationPage />);
+  await waitFor(() => {
+    expect(screen.getByLabelText('Active profile')).toBeInTheDocument();
+  });
+
+  await userEvent.click(screen.getByLabelText('Active profile'));
+  await userEvent.click(await screen.findByRole('option', { name: /Margaret Chen/i }));
+  await waitFor(() => {
+    expect(localStorage.getItem('medai.activeCareProfileId')).toBe('2');
+  });
+
+  rejectFirst({ response: { data: { message: 'Old profile failed' } } });
+  await waitFor(() => {
+    expect(screen.queryByText(/Old profile failed/i)).not.toBeInTheDocument();
+  });
+});

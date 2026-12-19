@@ -48,6 +48,9 @@ class CaregiverCoordinationIntegrationTest {
     private UserRepository userRepository;
 
     @Autowired
+    private ProfileMembershipRepository membershipRepository;
+
+    @Autowired
     private PasswordEncoder passwordEncoder;
 
     @MockBean
@@ -229,6 +232,72 @@ class CaregiverCoordinationIntegrationTest {
 
         mockMvc.perform(get("/api/public/family-updates/" + token))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void unverifiedActiveAccountCanLoadProfilesWithoutSeeingInvites() throws Exception {
+        saveUser("unverified", "unverified@care.test", "Una", "Verified");
+        User unverified = userRepository.findByUsername("unverified").orElseThrow();
+        unverified.setEmailVerified(false);
+        userRepository.save(unverified);
+        String token = login("unverified");
+
+        mockMvc.perform(get("/api/caregiver/profiles").header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].kind").value("SELF"));
+        mockMvc.perform(get("/api/caregiver/invites").header("Authorization", bearer(token)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        mockMvc.perform(post("/api/caregiver/invites/accept")
+                        .header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("token", "missing"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void managerCheckUsesTheStrongestActiveMembership() throws Exception {
+        MvcResult created = mockMvc.perform(post("/api/caregiver/profiles")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "displayName", "Shared Parent",
+                                "relationship", "Parent"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long profileId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+        User helper = userRepository.findByUsername("carehelper").orElseThrow();
+
+        ProfileMembership helperRow = new ProfileMembership();
+        helperRow.setProfileId(profileId);
+        helperRow.setUserId(helper.getId());
+        helperRow.setInviteEmail(helper.getEmail());
+        helperRow.setRole("HELPER");
+        helperRow.setStatus("ACTIVE");
+        membershipRepository.save(helperRow);
+
+        ProfileMembership caregiverRow = new ProfileMembership();
+        caregiverRow.setProfileId(profileId);
+        caregiverRow.setUserId(helper.getId());
+        caregiverRow.setInviteEmail(helper.getEmail());
+        caregiverRow.setRole("CAREGIVER");
+        caregiverRow.setStatus("ACTIVE");
+        membershipRepository.save(caregiverRow);
+
+        mockMvc.perform(get("/api/caregiver/profiles").header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + profileId + ")].role").value("CAREGIVER"));
+
+        mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/invites")
+                        .header("Authorization", bearer(helperToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "sibling@care.test",
+                                "role", "HELPER"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"));
     }
 
     private void saveUser(String username, String email, String firstName, String lastName) {
