@@ -754,7 +754,6 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
         if not verify_user_password(uid, req.password):
             raise HTTPException(status_code=403, detail="Incorrect password")
 
-    from auth import delete_user_account
     from chat_store import delete_user_messages
     from consumer_store import delete_all_consumer_data
 
@@ -773,21 +772,36 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     except Exception:
         pass
     try:
-        from caregiver_service import delete_user_caregiver_data
-        caregiver_counts = delete_user_caregiver_data(uid)
+        consumer_counts = delete_all_consumer_data(uid)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Consumer records could not be deleted. The account was kept so you can retry.",
+        )
+    try:
+        chat_deleted = delete_user_messages(uid)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Chat records could not be deleted. The account was kept so you can retry.",
+        )
+    _appointments_store.pop(uid, None)
+    _insurance_store.get("info", {}).pop(uid, None)
+    _insurance_store.get("claims", {}).pop(uid, None)
+    # Caregiver rows and the user row share one database, so they commit together.
+    # A failure here rolls both back and leaves the account available to retry.
+    try:
+        from caregiver_service import delete_user_caregiver_data_and_account
+        finished = delete_user_caregiver_data_and_account(uid)
+        caregiver_counts = finished["counts"]
+        user_deleted = bool(finished.get("user_deleted"))
     except Exception:
         raise HTTPException(
             status_code=500,
             detail="Caregiver records could not be deleted. The account was kept so you can retry.",
         )
-    consumer_counts = delete_all_consumer_data(uid)
     consumer_counts.update(meds_counts)
     consumer_counts.update(caregiver_counts)
-    chat_deleted = delete_user_messages(uid)
-    _appointments_store.pop(uid, None)
-    _insurance_store.get("info", {}).pop(uid, None)
-    _insurance_store.get("claims", {}).pop(uid, None)
-    user_deleted = delete_user_account(uid)
     _log_phi_access_sync(request, current_user, "delete", "account", uid, success=user_deleted)
 
     return {

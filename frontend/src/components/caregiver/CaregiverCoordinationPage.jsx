@@ -264,7 +264,7 @@ const CaregiverCoordinationPage = () => {
                 if (result?.message) {
                   setNotice(result.message);
                 }
-              })}>
+              })}
             >
               Resend verification email
             </Button>
