@@ -252,10 +252,14 @@ public class CaregiverCoordinationService {
         if ("OWNER".equals(membership.getRole())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The profile owner cannot be removed");
         }
+        if (!"PENDING".equals(membership.getStatus()) && !"ACTIVE".equals(membership.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "That membership is already revoked");
+        }
         membership.setStatus("REVOKED");
         membership.setRevokedAt(LocalDateTime.now());
         membershipRepository.save(membership);
-        if (membership.getUserId() != null) {
+        if (membership.getUserId() != null
+                && membershipRepository.findAllByProfileIdAndUserIdAndStatus(profileId, membership.getUserId(), "ACTIVE").isEmpty()) {
             LocalDateTime revokedAt = LocalDateTime.now();
             for (FamilyUpdateShareLink link : shareLinkRepository.findByProfileIdAndCreatedByUserIdAndRevokedAtIsNull(
                     profileId, membership.getUserId())) {
@@ -543,7 +547,7 @@ public class CaregiverCoordinationService {
 
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listShareLinks(User user, Long profileId, Long updateId) {
-        requireAccess(user, profileId);
+        requireManager(user, profileId);
         requireUpdate(profileId, updateId);
         return shareLinkRepository.findByUpdateIdOrderByCreatedAtDesc(updateId).stream().map(this::shareView).toList();
     }

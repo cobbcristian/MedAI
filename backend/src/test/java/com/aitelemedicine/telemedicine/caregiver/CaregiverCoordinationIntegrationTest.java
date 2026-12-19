@@ -355,6 +355,67 @@ class CaregiverCoordinationIntegrationTest {
         mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
                         .header("Authorization", bearer(helperToken)))
                 .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].token").value(token));
+    }
+
+    @Test
+    void revokingALeftoverMembershipKeepsLinksWhileAccessRemains() throws Exception {
+        MvcResult created = mockMvc.perform(post("/api/caregiver/profiles")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "displayName", "Remaining Parent",
+                                "relationship", "Parent"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long profileId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+        User helper = userRepository.findByUsername("carehelper").orElseThrow();
+
+        ProfileMembership leftover = new ProfileMembership();
+        leftover.setProfileId(profileId);
+        leftover.setUserId(helper.getId());
+        leftover.setInviteEmail(helper.getEmail());
+        leftover.setRole("HELPER");
+        leftover.setStatus("ACTIVE");
+        leftover = membershipRepository.save(leftover);
+
+        ProfileMembership caregiverRow = new ProfileMembership();
+        caregiverRow.setProfileId(profileId);
+        caregiverRow.setUserId(helper.getId());
+        caregiverRow.setInviteEmail(helper.getEmail());
+        caregiverRow.setRole("CAREGIVER");
+        caregiverRow.setStatus("ACTIVE");
+        membershipRepository.save(caregiverRow);
+
+        MvcResult update = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/visit-prep")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long updateId = objectMapper.readTree(update.getResponse().getContentAsString()).get("id").asLong();
+        MvcResult link = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String token = objectMapper.readTree(link.getResponse().getContentAsString()).get("token").asText();
+
+        mockMvc.perform(delete("/api/caregiver/profiles/" + profileId + "/members/" + leftover.getId())
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/caregiver/profiles/" + profileId + "/members/" + leftover.getId())
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isOk());
     }
 
     private void saveUser(String username, String email, String firstName, String lastName) {
