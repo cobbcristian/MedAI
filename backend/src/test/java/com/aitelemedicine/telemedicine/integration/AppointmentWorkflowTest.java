@@ -7,6 +7,7 @@ import com.aitelemedicine.telemedicine.repository.UserRepository;
 import com.aitelemedicine.telemedicine.service.AppointmentService;
 import com.aitelemedicine.telemedicine.service.UserService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,6 +59,7 @@ class AppointmentWorkflowTest {
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webApplicationContext).build();
         objectMapper = new ObjectMapper();
+        objectMapper.registerModule(new JavaTimeModule());
 
         // Create test patient
         testPatient = new User();

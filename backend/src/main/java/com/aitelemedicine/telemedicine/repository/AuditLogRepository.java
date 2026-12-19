@@ -147,6 +147,8 @@ public interface AuditLogRepository extends JpaRepository<AuditLog, Long> {
      */
     long countByRiskLevelIn(List<String> riskLevels);
 
+    long countByRiskLevelInAndCreatedAtBetween(List<String> riskLevels, LocalDateTime startDate, LocalDateTime endDate);
+
     /**
      * Count audit logs by severity and date range
      */

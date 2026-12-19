@@ -4,6 +4,8 @@ import com.aitelemedicine.telemedicine.model.Appointment;
 import com.aitelemedicine.telemedicine.model.User;
 import com.aitelemedicine.telemedicine.repository.AppointmentRepository;
 import com.aitelemedicine.telemedicine.repository.UserRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +16,8 @@ import java.util.UUID;
 
 @Service
 public class AppointmentService {
+
+    private static final Logger logger = LoggerFactory.getLogger(AppointmentService.class);
 
     @Autowired
     private AppointmentRepository appointmentRepository;
@@ -48,12 +52,17 @@ public class AppointmentService {
 
         Appointment savedAppointment = appointmentRepository.save(appointment);
 
-        // Send confirmation emails
-        emailService.sendAppointmentConfirmation(
-            appointment.getPatient(),
-            appointment.getDoctor(),
-            appointment.getScheduledAt().toString()
-        );
+        // Confirmation email should not roll back a saved appointment if mail is unavailable.
+        try {
+            emailService.sendAppointmentConfirmation(
+                appointment.getPatient(),
+                appointment.getDoctor(),
+                appointment.getScheduledAt().toString()
+            );
+        } catch (Exception ex) {
+            logger.warn("Appointment {} was saved, but the confirmation email could not be sent: {}",
+                    savedAppointment.getId(), ex.getMessage());
+        }
 
         return savedAppointment;
     }

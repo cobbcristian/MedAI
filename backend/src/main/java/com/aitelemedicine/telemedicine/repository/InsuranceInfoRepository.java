@@ -25,7 +25,7 @@ public interface InsuranceInfoRepository extends JpaRepository<InsuranceInfo, Lo
     /**
      * Find active insurance info for a patient
      */
-    List<InsuranceInfo> findByPatientIdAndStatus(InsuranceInfo.InsuranceStatus status);
+    List<InsuranceInfo> findByPatientIdAndStatus(Long patientId, InsuranceInfo.InsuranceStatus status);
 
     /**
      * Find insurance by provider name
@@ -67,7 +67,7 @@ public interface InsuranceInfoRepository extends JpaRepository<InsuranceInfo, Lo
     /**
      * Count active insurance policies for a patient
      */
-    long countByPatientIdAndStatus(InsuranceInfo.InsuranceStatus status);
+    long countByPatientIdAndStatus(Long patientId, InsuranceInfo.InsuranceStatus status);
 
     /**
      * Find insurance that needs verification

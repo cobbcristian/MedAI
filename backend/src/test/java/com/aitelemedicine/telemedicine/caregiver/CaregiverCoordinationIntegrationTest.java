@@ -1,0 +1,230 @@
+package com.aitelemedicine.telemedicine.caregiver;
+
+import com.aitelemedicine.telemedicine.model.User;
+import com.aitelemedicine.telemedicine.repository.UserRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
+class CaregiverCoordinationIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private PasswordEncoder passwordEncoder;
+
+    private String ownerToken;
+    private String helperToken;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        saveUser("careowner", "owner@care.test", "Owner", "Care");
+        ownerToken = login("careowner");
+        mockMvc.perform(post("/api/public/family-updates/register")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", "carehelper",
+                                "email", "helper@care.test",
+                                "password", "password123",
+                                "firstName", "Helper",
+                                "lastName", "Sibling"
+                        ))))
+                .andExpect(status().isOk());
+        helperToken = login("carehelper");
+    }
+
+    @Test
+    void caregiverCanSwitchProfilesReconcileMedsAndShareARevocableUpdate() throws Exception {
+        mockMvc.perform(get("/api/caregiver/profiles").header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$[0].kind").value("SELF"));
+
+        MvcResult created = mockMvc.perform(post("/api/caregiver/profiles")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "displayName", "Margaret Chen",
+                                "relationship", "Parent",
+                                "dateOfBirth", "1942-03-12"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.displayName").value("Margaret Chen"))
+                .andReturn();
+        long profileId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+
+        mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/medications")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "name", "Lisinopril",
+                                "dosage", "10 mg",
+                                "timing", "morning",
+                                "prescriber", "Dr. Patel"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewStatus").value("CONFIRMED"));
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "pharmacy-list.txt",
+                "text/plain",
+                "Lisinopril 10 mg morning Dr. Patel".getBytes(StandardCharsets.UTF_8)
+        );
+        mockMvc.perform(multipart("/api/caregiver/profiles/" + profileId + "/medications/documents")
+                        .file(file)
+                        .param("extractedText", "Lisinopril 10 mg morning Dr. Patel")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.addedMedications", hasSize(1)));
+
+        mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/medications")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flags", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$.disclaimer", containsString("not medical advice")));
+
+        MvcResult invite = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/invites")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "email", "helper@care.test",
+                                "role", "HELPER"
+                        ))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andReturn();
+        String inviteToken = objectMapper.readTree(invite.getResponse().getContentAsString()).get("inviteToken").asText();
+
+        mockMvc.perform(get("/api/caregiver/invites").header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].profileName").value("Margaret Chen"));
+
+        mockMvc.perform(post("/api/caregiver/invites/accept")
+                        .header("Authorization", bearer(helperToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("token", inviteToken))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("HELPER"));
+
+        mockMvc.perform(get("/api/caregiver/profiles/" + profileId + "/medications")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.medications", hasSize(greaterThanOrEqualTo(2))));
+
+        MvcResult visit = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/visits")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "title", "Cardiology follow-up",
+                                "providerName", "Dr. Shah",
+                                "location", "North clinic",
+                                "scheduledAt", "2026-12-22T09:30:00",
+                                "reason", "Blood pressure check",
+                                "questionsToAsk", "Should the morning dose stay the same?"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long visitId = objectMapper.readTree(visit.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult update = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/visit-prep")
+                        .header("Authorization", bearer(ownerToken))
+                        .param("visitId", String.valueOf(visitId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.body", containsString("Family update for Margaret Chen")))
+                .andExpect(jsonPath("$.body", containsString("not medical advice")))
+                .andReturn();
+        long updateId = objectMapper.readTree(update.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult share = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(true))
+                .andReturn();
+        JsonNode shareJson = objectMapper.readTree(share.getResponse().getContentAsString());
+        String token = shareJson.get("token").asText();
+        long linkId = shareJson.get("id").asLong();
+
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Family update for Margaret Chen"))
+                .andExpect(jsonPath("$.disclaimer", containsString("not medical advice")));
+
+        mockMvc.perform(get("/api/public/family-updates/" + token + "/pdf"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+
+        mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/share-links/" + linkId + "/revoke")
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isNotFound());
+    }
+
+    private void saveUser(String username, String email, String firstName, String lastName) {
+        User user = new User();
+        user.setUsername(username);
+        user.setEmail(email);
+        user.setPassword(passwordEncoder.encode("password123"));
+        user.setFirstName(firstName);
+        user.setLastName(lastName);
+        user.setRole(User.UserRole.PATIENT);
+        user.setStatus(User.UserStatus.ACTIVE);
+        user.setEmailVerified(true);
+        userRepository.save(user);
+    }
+
+    private String login(String username) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "username", username,
+                                "password", "password123"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("accessToken").asText();
+    }
+
+    private static String bearer(String token) {
+        return "Bearer " + token;
+    }
+}

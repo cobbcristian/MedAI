@@ -5,6 +5,7 @@ import com.theokanning.openai.completion.chat.ChatMessage;
 import com.theokanning.openai.service.OpenAiService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import jakarta.annotation.PostConstruct;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -29,7 +30,14 @@ public class AIService {
 
     @Autowired
     public AIService() {
-        this.openAiService = new OpenAiService(openaiApiKey, Duration.ofSeconds(60));
+    }
+
+    @PostConstruct
+    void initClient() {
+        if (openAiService == null) {
+            String token = openaiApiKey == null || openaiApiKey.isBlank() ? "test-openai-key" : openaiApiKey;
+            openAiService = new OpenAiService(token, Duration.ofSeconds(60));
+        }
     }
 
     public Map<String, Object> analyzeSymptoms(String symptoms, String patientAge, String patientGender, String medicalHistory) {

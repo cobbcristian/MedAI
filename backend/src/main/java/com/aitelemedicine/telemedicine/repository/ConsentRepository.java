@@ -166,11 +166,6 @@ public interface ConsentRepository extends JpaRepository<Consent, Long> {
     List<Consent> findConsentsNeedingRenewal(@Param("date") LocalDateTime date);
 
     /**
-     * Find consents by patient and type and status
-     */
-    Optional<Consent> findByPatientIdAndConsentTypeAndStatus(Long patientId, String consentType, Consent.ConsentStatus status);
-
-    /**
      * Count consents by patient
      */
     long countByPatientId(Long patientId);

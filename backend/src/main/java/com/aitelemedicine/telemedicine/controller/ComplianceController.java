@@ -97,7 +97,7 @@ public class ComplianceController {
 
     @GetMapping("/audit-logs/statistics")
     @PreAuthorize("hasRole('ADMIN')")
-    public ResponseEntity<AuditStatistics> getAuditStatistics(
+    public ResponseEntity<AuditLogService.AuditStatistics> getAuditStatistics(
             @RequestParam LocalDateTime startDate,
             @RequestParam LocalDateTime endDate) {
         AuditLogService.AuditStatistics stats = auditLogService.getAuditStatistics(startDate, endDate);
@@ -130,7 +130,10 @@ public class ComplianceController {
     @GetMapping("/consents/patient/{patientId}/type/{consentType}/active")
     @PreAuthorize("hasRole('DOCTOR') or hasRole('ADMIN') or @securityService.isCurrentUser(#patientId)")
     public ResponseEntity<Optional<Consent>> getPatientActiveConsentByType(@PathVariable Long patientId, @PathVariable String consentType) {
-        Optional<Consent> consent = consentRepository.findByPatientIdAndConsentTypeAndStatus(patientId, consentType, Consent.ConsentStatus.ACTIVE);
+        Optional<Consent> consent = consentRepository
+                .findByPatientIdAndConsentTypeAndStatus(patientId, consentType, Consent.ConsentStatus.ACTIVE)
+                .stream()
+                .findFirst();
         return ResponseEntity.ok(consent);
     }
 

@@ -192,7 +192,7 @@ public class MedicationController {
     @PreAuthorize("hasRole('DOCTOR') or hasRole('ADMIN')")
     public ResponseEntity<Prescription> createPrescription(@RequestBody Prescription prescription) {
         Prescription saved = prescriptionRepository.save(prescription);
-        auditLogService.logEvent(
+        auditLogService.logEventByUserId(
             prescription.getDoctor().getId(),
             "PRESCRIPTION_CREATED",
             "PRESCRIPTION",
@@ -210,7 +210,7 @@ public class MedicationController {
         }
         prescription.setId(id);
         Prescription saved = prescriptionRepository.save(prescription);
-        auditLogService.logEvent(
+        auditLogService.logEventByUserId(
             prescription.getDoctor().getId(),
             "PRESCRIPTION_UPDATED",
             "PRESCRIPTION",
@@ -227,7 +227,7 @@ public class MedicationController {
             return ResponseEntity.notFound().build();
         }
         prescriptionRepository.deleteById(id);
-        auditLogService.logEvent(
+        auditLogService.logEventByUserId(
             null, // TODO: Get current user
             "PRESCRIPTION_DELETED",
             "PRESCRIPTION",
