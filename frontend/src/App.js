@@ -101,6 +101,9 @@ import MenHealthPage from './components/consumer/services/MenHealthPage';
 import WomenHealthPage from './components/consumer/services/WomenHealthPage';
 import LongevityPage from './components/consumer/services/LongevityPage';
 import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
+import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinationPage';
+import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
+import { isNativeEmbed } from './utils/nativeEmbed';
 import { useAuth } from './context/AuthContext';
 
 const NotFoundPage = () => {
@@ -136,6 +139,7 @@ const consumerMenuItems = [
   { text: 'Women’s health', icon: <Spa />, path: '/services/women' },
   { text: 'Longevity', icon: <TrendingUp />, path: '/services/longevity' },
   { text: 'Appointments', icon: <Timeline />, path: '/appointments' },
+  { text: 'Caregiver', icon: <People />, path: '/caregiver' },
   { text: 'Chat', icon: <Chat />, path: '/chat' },
   { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
   { text: 'Account & Privacy', icon: <Security />, path: '/security-privacy' },
@@ -164,6 +168,8 @@ const ClinicalLayout = ({ children }) => {
   const location = useLocation();
   const theme = useTheme();
   const isDesktopNav = useMediaQuery(theme.breakpoints.up('md'), { noSsr: true });
+  const nativeEmbed = isNativeEmbed();
+  const showPermanentNav = isDesktopNav && !nativeEmbed;
   const { user, logout, isAuthenticated } = useAuth();
   const role = (user?.role || '').toLowerCase();
   const isStaff = role === 'doctor' || role === 'admin';
@@ -222,7 +228,7 @@ const ClinicalLayout = ({ children }) => {
         }}
       >
         <Toolbar>
-          {!isDesktopNav && (
+          {!showPermanentNav && (
             <IconButton color="inherit" edge="start" onClick={() => setMobileOpen(true)} sx={{ mr: 2 }} aria-label="Open menu">
               <MenuIcon />
             </IconButton>
@@ -241,6 +247,7 @@ const ClinicalLayout = ({ children }) => {
           </IconButton>
           <Menu anchorEl={anchorEl} open={Boolean(anchorEl)} onClose={() => setAnchorEl(null)}>
             <MenuItem onClick={() => { setAnchorEl(null); navigate('/patient-dashboard'); }}>Health hub</MenuItem>
+            <MenuItem onClick={() => { setAnchorEl(null); navigate('/caregiver'); }}>Caregiver</MenuItem>
             <MenuItem onClick={() => { setAnchorEl(null); navigate('/memberships'); }}>Membership</MenuItem>
             <MenuItem onClick={() => { setAnchorEl(null); navigate('/security-privacy'); }}>Account & Privacy</MenuItem>
             {isAuthenticated && (
@@ -251,7 +258,7 @@ const ClinicalLayout = ({ children }) => {
       </AppBar>
 
       <Box sx={{ display: 'flex', flex: 1, width: '100%', minWidth: 0, alignItems: 'stretch' }}>
-        {isDesktopNav ? (
+        {showPermanentNav ? (
           <Drawer
             variant="permanent"
             open
@@ -489,6 +496,7 @@ function App() {
                 <LoginPage />
               }
             />
+            <Route path="/family-update/:token" element={<FamilyUpdatePublicPage />} />
 
             {/* Authenticated clinical + consumer hub */}
             <Route
@@ -618,6 +626,16 @@ function App() {
                 <ClinicalLayout>
                   <ProtectedRoute>
                     <AppointmentsPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/caregiver"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <CaregiverCoordinationPage />
                   </ProtectedRoute>
                 </ClinicalLayout>
               }

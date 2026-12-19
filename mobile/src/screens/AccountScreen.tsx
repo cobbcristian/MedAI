@@ -152,6 +152,21 @@ export const AccountScreen: React.FC = () => {
 
           <View style={styles.divider} />
 
+          <TouchableOpacity
+            style={styles.actionRow}
+            onPress={() => navigation.navigate('Portal', { initialPath: '/caregiver' })}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.settingTitle}>Caregiver Mode</Text>
+              <Text style={styles.settingSub}>
+                Switch family profiles, keep one medication list, and share a visit update.
+              </Text>
+            </View>
+            <Text style={styles.actionLink}>Open</Text>
+          </TouchableOpacity>
+
+          <View style={styles.divider} />
+
           <TouchableOpacity style={styles.actionRow} onPress={() => navigation.navigate('Connect')}>
             <View style={{ flex: 1 }}>
               <Text style={styles.settingTitle}>Connect accounts</Text>

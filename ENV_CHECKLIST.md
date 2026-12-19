@@ -31,7 +31,9 @@ If any real API key was pasted into a chat, a ticket, or a commit, **rotate it**
 | **REACT_APP_STRIPE_PUBLISHABLE_KEY** | Must match Stripe mode (test `pk_test_` with `sk_test_`, live `pk_live_` with `sk_live_`) on the server. | Stripe Dashboard → API keys |
 | **ENCRYPTION_KEY** | ai_backend PHI encryption; uses default if unset. | Generate a long random base64 string for production. |
 | **JWT_SECRET** | Backend auth – REQUIRED for production. | Set a long random string on Railway. |
-| **DATABASE_URL** (Postgres) | Persistent auth, chat, and Growth hub **`crm_leads`** when URL starts with `postgresql`. | Railway Postgres plugin |
+| **DATABASE_URL** (Postgres) | Persistent auth, chat, Growth hub **`crm_leads`**, and caregiver tables when URL starts with `postgresql`. | Railway Postgres plugin |
+| **PUBLIC_WEB_URL** | Used in caregiver invite verification emails (`/login?verify=`). Defaults to `https://medai-rho.vercel.app`. | Vercel consumer site |
+| **CAREGIVER_UPLOAD_DIR** | Optional local path for uploaded caregiver documents. Extracted text is stored in the database so Azure ephemeral disk is not required for reconciliation. | Optional |
 | **STRIPE_WEBHOOK_SECRET** | Only if you use Stripe webhooks (e.g. subscription events). | Stripe Dashboard → Webhooks → Add endpoint → Signing secret |
 | Twilio / Mail | Only if you use SMS or email. | Twilio, SMTP, etc. |
 | **RESEND_API_KEY** | Server-side transactional email (Growth hub). | [resend.com](https://resend.com) → API keys |

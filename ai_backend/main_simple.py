@@ -15,12 +15,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import json
+import logging
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
+
+logger = logging.getLogger("medai")
 
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
+from caregiver_router import router as caregiver_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -180,6 +184,11 @@ async def lifespan(app):
         init_crm()
     except Exception:
         pass
+    try:
+        from caregiver_store import init_caregiver_schema
+        init_caregiver_schema()
+    except Exception:
+        pass
     _cleanup_old_uploads()
     yield
 
@@ -223,6 +232,7 @@ app.add_middleware(
 app.include_router(copilot_router)
 app.include_router(meds_router)
 app.include_router(records_router)
+app.include_router(caregiver_router)
 
 # Security headers
 @app.middleware("http")
@@ -247,6 +257,7 @@ async def root():
             "Medication Reference & Care Team Messaging",
             "Apple HealthKit Wellness Sync (Steps, Heart Rate, Sleep)",
             "Lab Result Push Alerts & In-App Account Deletion",
+            "Caregiver profiles, reconciled medication lists, and family updates",
         ],
     }
 
@@ -285,6 +296,7 @@ async def readiness_check():
             "push_notifications": True,
             "healthkit_sync": True,
             "account_deletion": True,
+            "caregiver_coordination": True,
             "meds_reference_data": _meds_ref_available(),
             "cms_marketplace_api": bool((os.environ.get("CMS_MARKETPLACE_API_KEY") or "").strip()),
         },
@@ -568,7 +580,22 @@ async def auth_register(request: Request, req: RegisterRequest):
         result = register_user(req.email, req.password, req.name.strip(), "patient")
         if not result:
             raise HTTPException(status_code=400, detail="Email already registered")
-        return {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
+        payload = {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
+        from auth import get_verification_token, is_dev_environment
+        token = get_verification_token(result["user"]["id"])
+        if token:
+            sent = await _send_verification_email(result["user"]["email"], token)
+            payload["verificationEmailSent"] = sent
+            if sent:
+                payload["message"] = "Account created. Verify the email address before accepting a family invite."
+            else:
+                payload["message"] = (
+                    "Account created. The verification email could not be sent. "
+                    "Sign in and resend the verification email before accepting a family invite."
+                )
+            if is_dev_environment():
+                payload["verificationToken"] = token
+        return payload
     except HTTPException:
         raise
     except Exception as e:
@@ -589,6 +616,67 @@ async def auth_me(authorization: Optional[str] = Header(None)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+@app.post("/api/auth/verify-email")
+async def auth_verify_email(req: VerifyEmailRequest):
+    from auth import verify_email_token
+    user = verify_email_token(req.token)
+    if not user:
+        raise HTTPException(status_code=400, detail="Verification link is invalid or expired")
+    return {"user": user, "emailVerified": True}
+
+
+async def _send_verification_email(email: str, token: str) -> bool:
+    if not (os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL")):
+        logger.warning("Verification email was not sent because mail delivery is not configured")
+        return False
+    try:
+        from services.outreach_email import send_resend_email
+        verify_url = (os.environ.get("PUBLIC_WEB_URL") or "https://medai-rho.vercel.app").rstrip("/")
+        await send_resend_email(
+            email,
+            "Verify your MedAI email",
+            f"Confirm this email before accepting a family caregiver invite: {verify_url}/login?verify={token}",
+        )
+        return True
+    except Exception:
+        logger.exception("Verification email send failed")
+        return False
+
+
+@app.post("/api/auth/resend-verification")
+@limiter.limit("5/minute")
+async def auth_resend_verification(request: Request, authorization: Optional[str] = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    from auth import get_user_by_token, is_email_verified, issue_verification_token, is_dev_environment
+    result = get_user_by_token(authorization.replace("Bearer ", ""))
+    if not result:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = result["user"]
+    if is_email_verified(user.get("id")):
+        return {"emailVerified": True, "message": "Email is already verified."}
+    token = issue_verification_token(user["id"])
+    if not token:
+        raise HTTPException(status_code=500, detail="Could not create a verification link")
+    sent = await _send_verification_email(user["email"], token)
+    payload = {
+        "emailVerified": False,
+        "verificationEmailSent": sent,
+        "message": (
+            "A new verification email was sent."
+            if sent
+            else "A new verification link was created, but the email could not be sent. Try again in a few minutes."
+        ),
+    }
+    if is_dev_environment():
+        payload["verificationToken"] = token
+    return payload
+
 
 @app.post("/api/auth/refresh")
 async def auth_refresh(req: RefreshRequest):
@@ -684,8 +772,17 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
         revoke_stored_smart_grants(uid)
     except Exception:
         pass
+    try:
+        from caregiver_service import delete_user_caregiver_data
+        caregiver_counts = delete_user_caregiver_data(uid)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Caregiver records could not be deleted. The account was kept so you can retry.",
+        )
     consumer_counts = delete_all_consumer_data(uid)
     consumer_counts.update(meds_counts)
+    consumer_counts.update(caregiver_counts)
     chat_deleted = delete_user_messages(uid)
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)

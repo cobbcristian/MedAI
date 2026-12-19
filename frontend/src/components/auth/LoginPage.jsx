@@ -31,15 +31,26 @@ import {
 } from '@mui/icons-material';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { caregiver } from '../../services/caregiverApi';
+import { getApiErrorMessage } from '../../services/api';
 
 const LoginPage = () => {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [formData, setFormData] = useState({ name: '', email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { login, register, isAuthenticated } = useAuth();
+
+  useEffect(() => {
+    const token = new URLSearchParams(window.location.search).get('verify');
+    if (!token) return;
+    caregiver.verifyEmail(token)
+      .then(() => setNotice('Email verified. You can accept a family caregiver invite after signing in.'))
+      .catch((err) => setError(getApiErrorMessage(err) || 'Verification link is invalid or expired.'));
+  }, []);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -229,6 +240,8 @@ const LoginPage = () => {
                   Access your Health Hub, lab alerts, and wellness overview
                 </Typography>
               </Box>
+
+              {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
 
               <Tabs
                 value={mode}

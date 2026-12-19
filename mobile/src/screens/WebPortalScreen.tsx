@@ -12,15 +12,8 @@ import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { useRoute } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, ENV } from '../config/env';
+import { PORTAL_SECTIONS } from '../config/portalSections';
 import { useAuth } from '../context/AuthContext';
-
-const PORTAL_SECTIONS = [
-  { label: 'Health Hub', path: '/patient-dashboard' },
-  { label: 'Diagnostics', path: '/services/diagnostics' },
-  { label: 'Imaging', path: '/services/imaging' },
-  { label: 'Longevity', path: '/services/longevity' },
-  { label: 'Memberships', path: '/memberships' },
-];
 
 /**
  * The portal WebView loads the live site. Keep the site header in normal flow and
@@ -44,15 +37,13 @@ html.medai-native .MuiAppBar-root {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-@media (max-width: 899.95px) {
-  html.medai-native .MuiDrawer-docked {
-    display: none !important;
-  }
-  html.medai-native main {
-    width: 100% !important;
-    max-width: 100% !important;
-    margin-left: 0 !important;
-  }
+html.medai-native .MuiDrawer-docked {
+  display: none !important;
+}
+html.medai-native main {
+  width: 100% !important;
+  max-width: 100% !important;
+  margin-left: 0 !important;
 }
 html.medai-native .MuiTypography-h1,
 html.medai-native .MuiTypography-h2 {
