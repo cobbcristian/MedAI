@@ -110,6 +110,14 @@ public class Appointment {
         this.scheduledAt = scheduledAt;
     }
 
+    public LocalDateTime getStartTime() {
+        return startedAt != null ? startedAt : scheduledAt;
+    }
+
+    public String getAiAnalysis() {
+        return aiDiagnosis;
+    }
+
     public LocalDateTime getStartedAt() {
         return startedAt;
     }

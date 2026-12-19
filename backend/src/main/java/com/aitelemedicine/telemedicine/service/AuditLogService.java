@@ -3,6 +3,7 @@ package com.aitelemedicine.telemedicine.service;
 import com.aitelemedicine.telemedicine.model.AuditLog;
 import com.aitelemedicine.telemedicine.model.User;
 import com.aitelemedicine.telemedicine.repository.AuditLogRepository;
+import com.aitelemedicine.telemedicine.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -20,10 +21,17 @@ public class AuditLogService {
     
     private final AuditLogRepository auditLogRepository;
     private final HttpServletRequest request;
+    private final UserRepository userRepository;
     
     /**
      * Log a user action for audit purposes
      */
+    @Transactional
+    public AuditLog logEventByUserId(Long userId, String action, String resourceType, String resourceId, String notes) {
+        User user = userId == null ? null : userRepository.findById(userId).orElse(null);
+        return logEvent(user, action, resourceType, resourceId, notes);
+    }
+
     @Transactional
     public AuditLog logEvent(User user, String action, String resourceType, String resourceId, String notes) {
         try {

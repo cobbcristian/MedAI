@@ -115,6 +115,11 @@ dist/
 build/
 target/
 
+# Local caregiver document uploads
+backend/uploads/
+backend/test-uploads/
+uploads/
+
 # Temporary files
 *.tmp
 *.temp 

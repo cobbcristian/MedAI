@@ -30,11 +30,7 @@ import {
   Tabs,
   Tab,
   Avatar,
-  Badge,
-  Calendar,
-  CalendarGrid,
-  CalendarCell,
-  CalendarHeader
+  Badge
 } from '@mui/material';
 import {
   Schedule,

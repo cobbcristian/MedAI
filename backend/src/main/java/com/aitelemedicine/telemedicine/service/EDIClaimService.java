@@ -37,13 +37,13 @@ public class EDIClaimService {
     @Value("${app.edi.receiver-id:987654321}")
     private String receiverId;
     
-    @Value("${app.edi.clearinghouse-url}")
+    @Value("${app.edi.clearinghouse-url:}")
     private String clearinghouseUrl;
     
-    @Value("${app.edi.clearinghouse-username}")
+    @Value("${app.edi.clearinghouse-username:}")
     private String clearinghouseUsername;
     
-    @Value("${app.edi.clearinghouse-password}")
+    @Value("${app.edi.clearinghouse-password:}")
     private String clearinghousePassword;
     
     /**
@@ -285,6 +285,9 @@ public class EDIClaimService {
      * Submit claim to clearinghouse
      */
     private void submitToClearinghouse(InsuranceClaim claim) {
+        if (isBlank(clearinghouseUrl) || isBlank(clearinghouseUsername) || isBlank(clearinghousePassword)) {
+            throw new RuntimeException("Clearinghouse settings are not configured");
+        }
         try {
             // Save EDI file
             String fileName = "837_" + claim.getClaimNumber() + "_" + 
@@ -385,5 +388,9 @@ public class EDIClaimService {
         
         claim.setStatus(status);
         return insuranceClaimRepository.save(claim);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 } 

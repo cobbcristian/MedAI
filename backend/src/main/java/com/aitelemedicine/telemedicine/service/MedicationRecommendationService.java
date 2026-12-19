@@ -21,6 +21,8 @@ public class MedicationRecommendationService {
     private final MedicationRepository medicationRepository;
     private final PrescriptionRepository prescriptionRepository;
     private final InsuranceInfoRepository insuranceInfoRepository;
+    private final UserRepository userRepository;
+    private final AppointmentRepository appointmentRepository;
     private final AuditLogService auditLogService;
     private final ObjectMapper objectMapper;
 
@@ -133,7 +135,7 @@ public class MedicationRecommendationService {
     public List<MedicationRecommendation> getMedicationRecommendations(RecommendationRequest request) {
         try {
             // Log the recommendation request
-            auditLogService.logEvent(
+            auditLogService.logEventByUserId(
                 request.getDoctorId(),
                 "MEDICATION_RECOMMENDATION_REQUESTED",
                 "MEDICATION_RECOMMENDATION",
@@ -163,7 +165,7 @@ public class MedicationRecommendationService {
             addAlternativesAndWarnings(recommendations, request);
 
             // Log the recommendations
-            auditLogService.logEvent(
+            auditLogService.logEventByUserId(
                 request.getDoctorId(),
                 "MEDICATION_RECOMMENDATIONS_GENERATED",
                 "MEDICATION_RECOMMENDATION",
@@ -175,12 +177,13 @@ public class MedicationRecommendationService {
 
         } catch (Exception e) {
             log.error("Error generating medication recommendations: {}", e.getMessage(), e);
+            User doctor = request.getDoctorId() == null ? null : userRepository.findById(request.getDoctorId()).orElse(null);
+            String patientRef = request.getPatientId() == null ? "unknown" : request.getPatientId().toString();
             auditLogService.logError(
-                request.getDoctorId(),
+                doctor,
                 "MEDICATION_RECOMMENDATION_ERROR",
                 "MEDICATION_RECOMMENDATION",
-                request.getPatientId().toString(),
-                "Error generating medication recommendations: " + e.getMessage()
+                "Error generating medication recommendations for patient " + patientRef + ": " + e.getMessage()
             );
             throw new RuntimeException("Failed to generate medication recommendations", e);
         }
@@ -514,11 +517,11 @@ public class MedicationRecommendationService {
 
     private BigDecimal calculateEstimatedCost(Medication medication, RecommendationRequest request) {
         // Get insurance info for the patient
-        List<InsuranceInfo> insuranceInfos = insuranceInfoRepository.findByPatientIdAndIsPrimaryTrue(request.getPatientId());
-        
-        if (!insuranceInfos.isEmpty()) {
-            InsuranceInfo insurance = insuranceInfos.get(0);
-            
+        var primaryInsurance = insuranceInfoRepository.findByPatientIdAndIsPrimaryTrue(request.getPatientId());
+
+        if (primaryInsurance.isPresent()) {
+            InsuranceInfo insurance = primaryInsurance.get();
+
             // Calculate cost based on insurance coverage
             if (medication.getCopayAmount() != null) {
                 return medication.getCopayAmount();
@@ -536,11 +539,11 @@ public class MedicationRecommendationService {
 
     private String determineInsuranceCoverage(Medication medication, RecommendationRequest request) {
         // Get insurance info for the patient
-        List<InsuranceInfo> insuranceInfos = insuranceInfoRepository.findByPatientIdAndIsPrimaryTrue(request.getPatientId());
-        
-        if (!insuranceInfos.isEmpty()) {
-            InsuranceInfo insurance = insuranceInfos.get(0);
-            
+        var primaryInsurance = insuranceInfoRepository.findByPatientIdAndIsPrimaryTrue(request.getPatientId());
+
+        if (primaryInsurance.isPresent()) {
+            InsuranceInfo insurance = primaryInsurance.get();
+
             // Check if medication is covered by this insurance
             if (medication.getInsuranceCoverage() != null) {
                 try {
@@ -590,10 +593,19 @@ public class MedicationRecommendationService {
     }
 
     public Prescription createPrescriptionFromRecommendation(MedicationRecommendation recommendation, RecommendationRequest request) {
+        User patient = userRepository.findById(request.getPatientId())
+            .orElseThrow(() -> new RuntimeException("Patient not found"));
+        User doctor = userRepository.findById(request.getDoctorId())
+            .orElseThrow(() -> new RuntimeException("Doctor not found"));
+        Appointment appointment = null;
+        if (request.getAppointmentId() != null) {
+            appointment = appointmentRepository.findById(request.getAppointmentId())
+                .orElseThrow(() -> new RuntimeException("Appointment not found"));
+        }
         Prescription prescription = Prescription.builder()
-            .patient(new User(request.getPatientId()))
-            .doctor(new User(request.getDoctorId()))
-            .appointment(request.getAppointmentId() != null ? new Appointment(request.getAppointmentId()) : null)
+            .patient(patient)
+            .doctor(doctor)
+            .appointment(appointment)
             .medication(recommendation.getMedication())
             .diagnosisCode(request.getDiagnosisCode())
             .diagnosisDescription(request.getDiagnosis())
@@ -604,7 +616,7 @@ public class MedicationRecommendationService {
             .recommendationReasoning(recommendation.getReasoning())
             .evidenceLevel(recommendation.getEvidenceLevel())
             .clinicalGuidelinesFollowed(recommendation.getClinicalGuidelines())
-            .alternativeMedicationsConsidered(objectMapper.writeValueAsString(recommendation.getAlternatives()))
+            .alternativeMedicationsConsidered(writeAlternatives(recommendation))
             .status(Prescription.PrescriptionStatus.DRAFT)
             .prescriptionType(Prescription.PrescriptionType.NEW)
             .urgencyLevel(Prescription.UrgencyLevel.valueOf(request.getUrgencyLevel() != null ? request.getUrgencyLevel().toUpperCase() : "ROUTINE"))
@@ -613,5 +625,13 @@ public class MedicationRecommendationService {
             .build();
 
         return prescriptionRepository.save(prescription);
+    }
+
+    private String writeAlternatives(MedicationRecommendation recommendation) {
+        try {
+            return objectMapper.writeValueAsString(recommendation.getAlternatives());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return "[]";
+        }
     }
 } 

@@ -53,6 +53,8 @@ import ScanAnalysis from './components/advanced-ai/ScanAnalysis';
 import PatientReporting from './components/patient-reporting/PatientReporting';
 import EnhancedDashboard from './components/EnhancedDashboard';
 import AdvancedAIFeaturesV2 from './components/AdvancedAIFeaturesV2';
+import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinationPage';
+import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
 
 const theme = createTheme({
   palette: {
@@ -85,6 +87,7 @@ const menuItems = [
   { text: 'Medical Records', icon: <Description />, path: '/medical-records' },
   { text: 'Symptom Checker', icon: <LocalHospital />, path: '/symptom-checker' },
   { text: 'Appointments', icon: <Timeline />, path: '/appointments' },
+  { text: 'Caregiver coordination', icon: <People />, path: '/caregiver' },
   { text: 'Video Calls', icon: <VideoCall />, path: '/video-calls' },
   { text: 'Chat', icon: <Chat />, path: '/chat' },
   { text: 'Patient Management', icon: <People />, path: '/patient-management' },
@@ -465,6 +468,9 @@ function App() {
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Router>
+        <Routes>
+          <Route path="/family-update/:token" element={<FamilyUpdatePublicPage />} />
+          <Route path="*" element={
         <Layout>
           <Routes>
             <Route path="/" element={<LoginPage />} />
@@ -476,6 +482,7 @@ function App() {
             <Route path="/medical-records" element={<MedicalRecordsPage />} />
             <Route path="/symptom-checker" element={<SymptomCheckerPage />} />
             <Route path="/appointments" element={<AppointmentsPage />} />
+            <Route path="/caregiver" element={<CaregiverCoordinationPage />} />
             <Route path="/video-calls" element={<VideoCallsPage />} />
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/patient-management" element={<PatientManagementPage />} />
@@ -492,6 +499,8 @@ function App() {
             <Route path="/ai-features-v2" element={<AdvancedAIFeaturesV2 />} />
           </Routes>
         </Layout>
+          } />
+        </Routes>
       </Router>
     </ThemeProvider>
   );

@@ -1,5 +1,6 @@
 package com.aitelemedicine.telemedicine.service;
 
+import com.aitelemedicine.telemedicine.model.Appointment;
 import com.aitelemedicine.telemedicine.model.User;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -125,6 +126,16 @@ public class EmailService {
             user.getFirstName()
         ));
 
+        mailSender.send(message);
+    }
+
+    public void sendPaymentFailureEmail(User user, Appointment appointment) {
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom(fromEmail);
+        message.setTo(user.getEmail());
+        message.setSubject("Payment failed - AI Telemedicine Platform");
+        message.setText("Hello " + user.getFirstName() + ",\n\nA payment for appointment "
+                + appointment.getId() + " could not be completed.\n");
         mailSender.send(message);
     }
 

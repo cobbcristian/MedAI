@@ -57,11 +57,9 @@ public class PaymentService {
                     .setCurrency("usd")
                     .setCustomer(customer.getId())
                     .setDescription("Appointment with Dr. " + appointment.getDoctor().getLastName())
-                    .setMetadata(Map.of(
-                            "appointmentId", appointmentId.toString(),
-                            "patientId", appointment.getPatient().getId().toString(),
-                            "doctorId", appointment.getDoctor().getId().toString()
-                    ))
+                    .putMetadata("appointmentId", appointmentId.toString())
+                    .putMetadata("patientId", appointment.getPatient().getId().toString())
+                    .putMetadata("doctorId", appointment.getDoctor().getId().toString())
                     .build();
 
             PaymentIntent paymentIntent = PaymentIntent.create(params);
