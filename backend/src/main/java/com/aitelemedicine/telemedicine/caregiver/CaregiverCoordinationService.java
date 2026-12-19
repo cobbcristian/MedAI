@@ -9,6 +9,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
@@ -118,7 +119,7 @@ public class CaregiverCoordinationService {
         return view;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public List<Map<String, Object>> listProfiles(User user) {
         ensureSelfProfile(user);
         Map<Long, Map<String, Object>> profiles = new LinkedHashMap<>();
@@ -581,10 +582,6 @@ public class CaregiverCoordinationService {
     }
 
     private void ensureSelfProfile(User user) {
-        if (profileRepository.findBySelfOwnerId(user.getId()).isPresent()
-                || profileRepository.findByOwnerUserIdAndKind(user.getId(), "SELF").isPresent()) {
-            return;
-        }
         selfCareProfileWriter.createIfMissing(user);
     }
 

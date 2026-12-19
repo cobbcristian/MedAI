@@ -3,6 +3,7 @@ package com.aitelemedicine.telemedicine.caregiver;
 import com.aitelemedicine.telemedicine.model.User;
 import com.aitelemedicine.telemedicine.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -24,10 +25,10 @@ public class SelfCareProfileWriter {
         this.userRepository = userRepository;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void createIfMissing(User user) {
         userRepository.findByIdForUpdate(user.getId()).orElseThrow();
-        if (profileRepository.findBySelfOwnerId(user.getId()).isPresent()
+        if (profileRepository.findBySelfOwnerIdForUpdate(user.getId()).isPresent()
                 || profileRepository.findByOwnerUserIdAndKind(user.getId(), "SELF").isPresent()) {
             return;
         }
