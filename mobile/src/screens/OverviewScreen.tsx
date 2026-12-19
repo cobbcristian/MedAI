@@ -361,9 +361,9 @@ export const OverviewScreen: React.FC = () => {
           <View style={styles.quickGrid}>
             {[
               { label: 'Health Hub', icon: 'pulse-outline', route: '/patient-dashboard' },
+              { label: 'Caregiver', icon: 'people-outline', route: '/caregiver' },
               { label: 'Diagnostics', icon: 'water-outline', route: '/services/diagnostics' },
               { label: 'Imaging', icon: 'body-outline', route: '/services/imaging' },
-              { label: 'Memberships', icon: 'card-outline', route: '/memberships' },
             ].map((item) => (
               <TouchableOpacity
                 key={item.route}

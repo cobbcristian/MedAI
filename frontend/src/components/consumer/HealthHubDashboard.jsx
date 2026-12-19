@@ -31,6 +31,12 @@ const JOURNEY = [
     action: 'Explore longevity →',
   },
   {
+    title: 'Caregiver coordination',
+    subtitle: 'Family profiles, one medication list, and visit updates',
+    path: '/caregiver',
+    action: 'Open caregiver workspace →',
+  },
+  {
     title: 'Privacy & account',
     subtitle: 'Manage alerts, security, or delete account',
     path: '/security-privacy',

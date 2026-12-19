@@ -4,7 +4,7 @@ import test from 'node:test';
 import { bodyFromMetrics, displayBodyFatPercent, hasHealthReadings, latestQuantity, overlapMinutes } from './healthWindows.ts';
 import { isDemoLabPanel } from './labPanels.ts';
 import { localDashboardGroups } from './localDashboard.ts';
-import { claimCallback, resetClaimedCallbacks } from './oauthCallback.ts';
+import { claimCallback, resetClaimedCallbacks } from './oauthCallbackClaim.ts';
 
 test('mindful minutes inside a window that started earlier are clipped', () => {
   const end = Date.parse('2026-12-03T12:00:00Z');

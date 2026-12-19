@@ -47,9 +47,43 @@ def _init_db():
                     created_at TEXT NOT NULL
                 )
             """)
+        _ensure_user_columns(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _column_names(conn) -> set:
+    if _use_pg():
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = %s",
+            ("users",),
+        )
+        return {row[0] for row in cur.fetchall()}
+    rows = conn.execute("PRAGMA table_info(users)").fetchall()
+    return {row["name"] if hasattr(row, "keys") else row[1] for row in rows}
+
+
+def _ensure_user_columns(conn) -> None:
+    """Add email-verification columns without rewriting existing accounts.
+
+    Existing rows default to verified so current members keep signing in.
+    New registrations set email_verified to 0 until the address is confirmed.
+    """
+    existing = _column_names(conn)
+    statements = []
+    if "email_verified" not in existing:
+        statements.append("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+    if "email_verification_token" not in existing:
+        statements.append("ALTER TABLE users ADD COLUMN email_verification_token TEXT")
+    if "email_verification_expiry" not in existing:
+        statements.append("ALTER TABLE users ADD COLUMN email_verification_expiry TEXT")
+    for statement in statements:
+        if _use_pg():
+            conn.cursor().execute(statement)
+        else:
+            conn.execute(statement)
 
 def _hash_password(password: str) -> str:
     import bcrypt
@@ -101,10 +135,34 @@ def _decode_token(token: str) -> Optional[Dict]:
     except Exception:
         return None
 
+def _verified_flag(row) -> bool:
+    if row is None:
+        return False
+    if _use_pg():
+        if len(row) > 5:
+            return bool(row[5])
+        return True
+    if hasattr(row, "keys") and "email_verified" in row.keys():
+        return bool(row["email_verified"])
+    return True
+
+
 def _row_to_user(row) -> Dict:
     if _use_pg():
-        return {"id": str(row[0]), "email": row[1], "name": row[3], "role": row[4]}
-    return {"id": row["id"], "email": row["email"], "name": row["name"], "role": row["role"]}
+        return {
+            "id": str(row[0]),
+            "email": row[1],
+            "name": row[3],
+            "role": row[4],
+            "emailVerified": _verified_flag(row),
+        }
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "name": row["name"],
+        "role": row["role"],
+        "emailVerified": _verified_flag(row),
+    }
 
 def _get_password_hash(row):
     return row[2] if _use_pg() else row["password_hash"]
@@ -133,19 +191,36 @@ def _create_user(email: str, password: str, name: str, role: str = "patient") ->
     try:
         uid = str(uuid.uuid4())
         pg = _use_pg()
+        verified = 1 if role != "patient" else 0
+        token = None if verified else str(uuid.uuid4())
+        expiry = None if verified else (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+        created = datetime.now(timezone.utc).isoformat()
         if pg:
             cur = conn.cursor()
             cur.execute(
-                "INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (%s, %s, %s, %s, %s, %s)",
-                (uid, email.lower(), _hash_password(password), name, role, datetime.now(timezone.utc).isoformat())
+                """
+                INSERT INTO users (
+                    id, email, password_hash, name, role, created_at,
+                    email_verified, email_verification_token, email_verification_expiry
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (uid, email.lower(), _hash_password(password), name, role, created, verified, token, expiry),
             )
             conn.commit()
-            cur.execute("SELECT id, email, password_hash, name, role FROM users WHERE id = %s", (uid,))
+            cur.execute(
+                "SELECT id, email, password_hash, name, role, email_verified FROM users WHERE id = %s",
+                (uid,),
+            )
             row = cur.fetchone()
         else:
             conn.execute(
-                "INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (uid, email.lower(), _hash_password(password), name, role, datetime.now(timezone.utc).isoformat())
+                """
+                INSERT INTO users (
+                    id, email, password_hash, name, role, created_at,
+                    email_verified, email_verification_token, email_verification_expiry
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (uid, email.lower(), _hash_password(password), name, role, created, verified, token, expiry),
             )
             conn.commit()
             row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
@@ -172,7 +247,10 @@ def login_user(email: str, password: str) -> Optional[Dict[str, Any]]:
         pg = _use_pg()
         if pg:
             cur = conn.cursor()
-            cur.execute("SELECT id, email, password_hash, name, role FROM users WHERE email = %s", (email.lower(),))
+            cur.execute(
+                "SELECT id, email, password_hash, name, role, email_verified FROM users WHERE email = %s",
+                (email.lower(),),
+            )
             row = cur.fetchone()
         else:
             row = conn.execute("SELECT * FROM users WHERE email = ?", (email.lower(),)).fetchone()
@@ -196,7 +274,10 @@ def get_user_by_token(access_token: str) -> Optional[Dict]:
     try:
         if _use_pg():
             cur = conn.cursor()
-            cur.execute("SELECT id, email, password_hash, name, role FROM users WHERE id = %s", (payload["sub"],))
+            cur.execute(
+                "SELECT id, email, password_hash, name, role, email_verified FROM users WHERE id = %s",
+                (payload["sub"],),
+            )
             row = cur.fetchone()
         else:
             row = conn.execute("SELECT * FROM users WHERE id = ?", (payload["sub"],)).fetchone()
@@ -275,3 +356,178 @@ def seed_demo_users():
         ("admin@medai.com", "demo123", "Demo Admin", "admin"),
     ]:
         _create_user(email, pw, name, role)
+        mark_email_verified_by_email(email)
+
+
+def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, email, password_hash, name, role, email_verified FROM users WHERE email = %s",
+                (email.lower(),),
+            )
+            row = cur.fetchone()
+        else:
+            row = conn.execute("SELECT * FROM users WHERE email = ?", (email.lower(),)).fetchone()
+        return _row_to_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def get_user_record(user_id: str) -> Optional[Dict[str, Any]]:
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT id, email, password_hash, name, role, email_verified FROM users WHERE id = %s",
+                (user_id,),
+            )
+            row = cur.fetchone()
+        else:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return _row_to_user(row) if row else None
+    finally:
+        conn.close()
+
+
+def is_email_verified(user_id: Optional[str]) -> bool:
+    if not user_id:
+        return False
+    record = get_user_record(user_id)
+    return bool(record and record.get("emailVerified"))
+
+
+def get_verification_token(user_id: str) -> Optional[str]:
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute("SELECT email_verification_token FROM users WHERE id = %s", (user_id,))
+            row = cur.fetchone()
+            return row[0] if row else None
+        row = conn.execute("SELECT email_verification_token FROM users WHERE id = ?", (user_id,)).fetchone()
+        return row["email_verification_token"] if row else None
+    finally:
+        conn.close()
+
+
+def mark_email_verified_by_email(email: str) -> None:
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE users
+                SET email_verified = 1, email_verification_token = NULL, email_verification_expiry = NULL
+                WHERE email = %s
+                """,
+                (email.lower(),),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE users
+                SET email_verified = 1, email_verification_token = NULL, email_verification_expiry = NULL
+                WHERE email = ?
+                """,
+                (email.lower(),),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def verify_email_token(token: str) -> Optional[Dict[str, Any]]:
+    if not token or not str(token).strip():
+        return None
+    _init_db()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                """
+                SELECT id, email, password_hash, name, role, email_verified, email_verification_expiry
+                FROM users WHERE email_verification_token = %s
+                """,
+                (token.strip(),),
+            )
+            row = cur.fetchone()
+            expiry = row[6] if row else None
+        else:
+            row = conn.execute("SELECT * FROM users WHERE email_verification_token = ?", (token.strip(),)).fetchone()
+            expiry = row["email_verification_expiry"] if row else None
+        if not row:
+            return None
+        if expiry:
+            try:
+                expires = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+                if expires.tzinfo is None:
+                    expires = expires.replace(tzinfo=timezone.utc)
+                if expires < datetime.now(timezone.utc):
+                    return None
+            except Exception:
+                return None
+        user_id = row[0] if _use_pg() else row["id"]
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE users
+                SET email_verified = 1, email_verification_token = NULL, email_verification_expiry = NULL
+                WHERE id = %s
+                """,
+                (user_id,),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE users
+                SET email_verified = 1, email_verification_token = NULL, email_verification_expiry = NULL
+                WHERE id = ?
+                """,
+                (user_id,),
+            )
+        conn.commit()
+        return get_user_record(user_id)
+    finally:
+        conn.close()
+
+
+def issue_verification_token(user_id: str) -> Optional[str]:
+    _init_db()
+    token = str(uuid.uuid4())
+    expiry = (datetime.now(timezone.utc) + timedelta(hours=24)).isoformat()
+    conn = _get_conn()
+    try:
+        if _use_pg():
+            cur = conn.cursor()
+            cur.execute(
+                """
+                UPDATE users
+                SET email_verified = 0, email_verification_token = %s, email_verification_expiry = %s
+                WHERE id = %s
+                """,
+                (token, expiry, user_id),
+            )
+        else:
+            conn.execute(
+                """
+                UPDATE users
+                SET email_verified = 0, email_verification_token = ?, email_verification_expiry = ?
+                WHERE id = ?
+                """,
+                (token, expiry, user_id),
+            )
+        conn.commit()
+        return token
+    finally:
+        conn.close()

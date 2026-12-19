@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
+from caregiver_router import router as caregiver_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -180,6 +181,11 @@ async def lifespan(app):
         init_crm()
     except Exception:
         pass
+    try:
+        from caregiver_store import init_caregiver_schema
+        init_caregiver_schema()
+    except Exception:
+        pass
     _cleanup_old_uploads()
     yield
 
@@ -223,6 +229,7 @@ app.add_middleware(
 app.include_router(copilot_router)
 app.include_router(meds_router)
 app.include_router(records_router)
+app.include_router(caregiver_router)
 
 # Security headers
 @app.middleware("http")
@@ -247,6 +254,7 @@ async def root():
             "Medication Reference & Care Team Messaging",
             "Apple HealthKit Wellness Sync (Steps, Heart Rate, Sleep)",
             "Lab Result Push Alerts & In-App Account Deletion",
+            "Caregiver profiles, reconciled medication lists, and family updates",
         ],
     }
 
@@ -285,6 +293,7 @@ async def readiness_check():
             "push_notifications": True,
             "healthkit_sync": True,
             "account_deletion": True,
+            "caregiver_coordination": True,
             "meds_reference_data": _meds_ref_available(),
             "cms_marketplace_api": bool((os.environ.get("CMS_MARKETPLACE_API_KEY") or "").strip()),
         },
@@ -568,7 +577,25 @@ async def auth_register(request: Request, req: RegisterRequest):
         result = register_user(req.email, req.password, req.name.strip(), "patient")
         if not result:
             raise HTTPException(status_code=400, detail="Email already registered")
-        return {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
+        payload = {"user": result["user"], "accessToken": result["accessToken"], "refreshToken": result["refreshToken"]}
+        from auth import get_verification_token, is_dev_environment
+        token = get_verification_token(result["user"]["id"])
+        if token:
+            if os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL"):
+                try:
+                    from services.outreach_email import send_resend_email
+                    verify_url = (os.environ.get("PUBLIC_WEB_URL") or "https://medai-rho.vercel.app").rstrip("/")
+                    await send_resend_email(
+                        result["user"]["email"],
+                        "Verify your MedAI email",
+                        f"Confirm this email before accepting a family caregiver invite: {verify_url}/login?verify={token}",
+                    )
+                except Exception:
+                    pass
+            if is_dev_environment():
+                payload["verificationToken"] = token
+                payload["message"] = "Account created. Verify the email address before accepting a family invite."
+        return payload
     except HTTPException:
         raise
     except Exception as e:
@@ -589,6 +616,19 @@ async def auth_me(authorization: Optional[str] = Header(None)):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+class VerifyEmailRequest(BaseModel):
+    token: str
+
+
+@app.post("/api/auth/verify-email")
+async def auth_verify_email(req: VerifyEmailRequest):
+    from auth import verify_email_token
+    user = verify_email_token(req.token)
+    if not user:
+        raise HTTPException(status_code=400, detail="Verification link is invalid or expired")
+    return {"user": user, "emailVerified": True}
+
 
 @app.post("/api/auth/refresh")
 async def auth_refresh(req: RefreshRequest):
