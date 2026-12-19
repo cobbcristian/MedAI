@@ -68,13 +68,14 @@ def _column_names(conn) -> set:
 def _ensure_user_columns(conn) -> None:
     """Add email-verification columns without rewriting existing accounts.
 
-    Existing rows default to verified so current members keep signing in.
+    Existing rows start unverified for caregiver invites. Sign-in still works.
     New registrations set email_verified to 0 until the address is confirmed.
+    Demo accounts are marked verified after seeding.
     """
     existing = _column_names(conn)
     statements = []
     if "email_verified" not in existing:
-        statements.append("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 1")
+        statements.append("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
     if "email_verification_token" not in existing:
         statements.append("ALTER TABLE users ADD COLUMN email_verification_token TEXT")
     if "email_verification_expiry" not in existing:
@@ -141,10 +142,10 @@ def _verified_flag(row) -> bool:
     if _use_pg():
         if len(row) > 5:
             return bool(row[5])
-        return True
+        return False
     if hasattr(row, "keys") and "email_verified" in row.keys():
         return bool(row["email_verified"])
-    return True
+    return False
 
 
 def _row_to_user(row) -> Dict:

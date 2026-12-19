@@ -1,4 +1,4 @@
-import api from './api';
+import api, { getBackendBaseUrl } from './api';
 
 export const caregiver = {
   listProfiles: () => api.get('/api/caregiver/profiles').then((r) => r.data),
@@ -22,9 +22,7 @@ export const caregiver = {
       form.append('extractedText', extractedText);
     }
     return api
-      .post(`/api/caregiver/profiles/${profileId}/medications/documents`, form, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      })
+      .post(`/api/caregiver/profiles/${profileId}/medications/documents`, form)
       .then((r) => r.data);
   },
   resolveFlag: (profileId, flagId, payload) =>
@@ -44,8 +42,9 @@ export const caregiver = {
   revokeShare: (profileId, linkId) =>
     api.post(`/api/caregiver/profiles/${profileId}/share-links/${linkId}/revoke`).then((r) => r.data),
   publicUpdate: (token) => api.get(`/api/public/family-updates/${token}`).then((r) => r.data),
-  publicPdfUrl: (token) => `${api.defaults.baseURL}/api/public/family-updates/${token}/pdf`,
+  publicPdfUrl: (token) => `${getBackendBaseUrl()}/api/public/family-updates/${token}/pdf`,
   verifyEmail: (token) => api.post('/api/auth/verify-email', { token }).then((r) => r.data),
+  resendVerification: () => api.post('/api/auth/resend-verification').then((r) => r.data),
 };
 
 export default caregiver;

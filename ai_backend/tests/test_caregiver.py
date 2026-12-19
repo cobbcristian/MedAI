@@ -132,6 +132,12 @@ def test_family_update_and_pdf_have_no_ads_and_paginate():
     assert "/Count 2" in pdf
     assert "Question 60" in pdf
     assert "No advertising" in pdf
+    accented = render_pdf("José Álvarez", "Tomó lisinopril en la clínica.").decode("latin-1")
+    assert "José Álvarez" in accented
+    assert "Tomó lisinopril" in accented
+    folded = render_pdf("Őrség", "őrség").decode("latin-1")
+    assert "Orség" in folded
+    assert "orség" in folded
 
 
 def test_caregiver_can_switch_profiles_reconcile_meds_and_share_a_revocable_update():
@@ -465,3 +471,270 @@ def test_schema_init_is_idempotent():
     assert profiles.status_code == 200
     self_profiles = [item for item in profiles.json() if item["kind"] == "SELF"]
     assert len(self_profiles) == 1
+
+
+def test_resend_verification_replaces_the_previous_token():
+    unverified = _unverified("resend")
+    old_token = unverified["token"]
+    resent = client.post("/api/auth/resend-verification", headers=unverified["headers"])
+    assert resent.status_code == 200, resent.text
+    new_token = resent.json().get("verificationToken")
+    assert new_token
+    assert new_token != old_token
+    stale = client.post("/api/auth/verify-email", json={"token": old_token})
+    assert stale.status_code == 400
+    verified = client.post("/api/auth/verify-email", json={"token": new_token})
+    assert verified.status_code == 200
+    invites = client.get("/api/caregiver/invites", headers=unverified["headers"])
+    assert invites.status_code == 200
+
+
+def test_caregiver_upload_rejects_oversized_and_unsupported_files():
+    owner = _register("owner8")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Upload Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    oversized = client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications/documents",
+        headers=owner["headers"],
+        files={"file": ("huge.txt", io.BytesIO(b"a" * (8 * 1024 * 1024 + 1)), "text/plain")},
+    )
+    assert oversized.status_code == 413
+    blocked = client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications/documents",
+        headers=owner["headers"],
+        files={"file": ("notes.exe", io.BytesIO(b"MZ"), "application/octet-stream")},
+    )
+    assert blocked.status_code == 400
+
+
+def test_flag_resolution_must_match_the_flag_kind():
+    owner = _register("owner9")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Flag Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    first = client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications",
+        headers=owner["headers"],
+        json={"name": "Metformin", "dosage": "500 mg", "timing": "morning", "prescriber": "Dr. Patel"},
+    )
+    second = client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications",
+        headers=owner["headers"],
+        json={"name": "Metformin", "dosage": "1000 mg", "timing": "evening", "prescriber": "Dr. Patel"},
+    )
+    board = client.get(f"/api/caregiver/profiles/{profile_id}/medications", headers=owner["headers"]).json()
+    flag = next(item for item in board["flags"] if item["kind"] == "DOSE_CHANGE")
+    mismatch = client.post(
+        f"/api/caregiver/profiles/{profile_id}/flags/{flag['id']}/resolve",
+        headers=owner["headers"],
+        json={"action": "CONFIRM_SAME", "keepMedicationId": first.json()["id"]},
+    )
+    assert mismatch.status_code == 400
+    resolved = client.post(
+        f"/api/caregiver/profiles/{profile_id}/flags/{flag['id']}/resolve",
+        headers=owner["headers"],
+        json={"action": "CONFIRM_DOSE_CHANGE", "keepMedicationId": second.json()["id"]},
+    )
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "CONFIRMED"
+
+
+def test_revoking_a_caregiver_also_revokes_invites_they_created():
+    owner = _register("owner10")
+    caregiver_user = _register("care10")
+    helper = _register("helper10")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Invite Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    invite = client.post(
+        f"/api/caregiver/profiles/{profile_id}/invites",
+        headers=owner["headers"],
+        json={"email": caregiver_user["email"], "role": "CAREGIVER"},
+    )
+    client.post(
+        "/api/caregiver/invites/accept",
+        headers=caregiver_user["headers"],
+        json={"token": invite.json()["inviteToken"]},
+    )
+    helper_invite = client.post(
+        f"/api/caregiver/profiles/{profile_id}/invites",
+        headers=caregiver_user["headers"],
+        json={"email": helper["email"], "role": "HELPER"},
+    )
+    assert helper_invite.status_code == 200, helper_invite.text
+    members = client.get(f"/api/caregiver/profiles/{profile_id}/members", headers=owner["headers"]).json()
+    caregiver_row = next(item for item in members if item["email"] == caregiver_user["email"])
+    revoked = client.delete(
+        f"/api/caregiver/profiles/{profile_id}/members/{caregiver_row['id']}",
+        headers=owner["headers"],
+    )
+    assert revoked.status_code == 204
+    accept = client.post(
+        "/api/caregiver/invites/accept",
+        headers=helper["headers"],
+        json={"token": helper_invite.json()["inviteToken"]},
+    )
+    assert accept.status_code in (400, 404)
+
+
+def test_account_deletion_clears_owned_caregiver_data_and_share_links():
+    owner = _register("owner11")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Delete Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications",
+        headers=owner["headers"],
+        json={"name": "Lisinopril", "dosage": "10 mg", "timing": "morning", "prescriber": "Dr. Patel"},
+    )
+    update = client.post(f"/api/caregiver/profiles/{profile_id}/visit-prep", headers=owner["headers"])
+    share = client.post(
+        f"/api/caregiver/profiles/{profile_id}/updates/{update.json()['id']}/share",
+        headers=owner["headers"],
+    )
+    token = share.json()["token"]
+    assert client.get(f"/api/public/family-updates/{token}").status_code == 200
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=owner["headers"])
+    assert deleted.status_code == 200, deleted.text
+    assert client.get(f"/api/public/family-updates/{token}").status_code == 404
+    from caregiver_store import get_profile, with_connection
+
+    assert with_connection(lambda conn: get_profile(conn, profile_id)) is None
+
+
+def test_missing_email_verified_is_not_treated_as_verified():
+    from auth import _verified_flag
+
+    assert _verified_flag({"id": "legacy"}) is False
+    assert _verified_flag(None) is False
+
+
+def test_legacy_accounts_can_sign_in_but_must_verify_before_invites(tmp_path, monkeypatch):
+    db_file = tmp_path / "legacy-auth.db"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("AUTH_DB_PATH", str(db_file))
+    import sqlite3
+    from auth import _hash_password, _init_db, get_user_record
+
+    conn = sqlite3.connect(db_file)
+    conn.execute(
+        """
+        CREATE TABLE users (
+            id TEXT PRIMARY KEY,
+            email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL,
+            name TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'patient',
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO users (id, email, password_hash, name, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ("legacy-user", "legacy@care.test", _hash_password("password123"), "Legacy User", "patient", "2024-01-01T00:00:00"),
+    )
+    conn.commit()
+    conn.close()
+    _init_db()
+    record = get_user_record("legacy-user")
+    assert record["emailVerified"] is False
+
+
+def test_unverified_account_can_sign_in():
+    unverified = _unverified("signin")
+    login = client.post("/api/auth/login", json={"email": unverified["email"], "password": "password123"})
+    assert login.status_code == 200, login.text
+    assert login.json()["user"]["emailVerified"] is False
+    profiles = client.get("/api/caregiver/profiles", headers={"Authorization": f"Bearer {login.json()['accessToken']}"})
+    assert profiles.status_code == 200
+
+
+def test_resend_verification_reports_when_mail_is_not_sent():
+    unverified = _unverified("mailfail")
+    resent = client.post("/api/auth/resend-verification", headers=unverified["headers"])
+    assert resent.status_code == 200, resent.text
+    body = resent.json()
+    assert body["verificationEmailSent"] is False
+    assert "could not be sent" in body["message"]
+    assert body.get("verificationToken")
+
+
+def test_caregiver_upload_rate_limit(monkeypatch):
+    import caregiver_service as service
+
+    monkeypatch.setattr(service, "UPLOAD_RATE_LIMIT", 2)
+    owner = _register("owner12")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Rate Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    for index in range(2):
+        uploaded = client.post(
+            f"/api/caregiver/profiles/{profile_id}/medications/documents",
+            headers=owner["headers"],
+            files={"file": (f"list-{index}.txt", io.BytesIO(b"Lisinopril 10 mg"), "text/plain")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+    limited = client.post(
+        f"/api/caregiver/profiles/{profile_id}/medications/documents",
+        headers=owner["headers"],
+        files={"file": ("list-3.txt", io.BytesIO(b"Lisinopril 10 mg"), "text/plain")},
+    )
+    assert limited.status_code == 429
+
+
+def test_account_deletion_revokes_pending_invites_sent_to_that_email():
+    owner = _register("owner13")
+    helper = _register("helper13")
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner["headers"],
+        json={"displayName": "Pending Parent", "relationship": "Parent"},
+    )
+    profile_id = created.json()["id"]
+    invite = client.post(
+        f"/api/caregiver/profiles/{profile_id}/invites",
+        headers=owner["headers"],
+        json={"email": helper["email"], "role": "HELPER"},
+    )
+    token = invite.json()["inviteToken"]
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=helper["headers"])
+    assert deleted.status_code == 200, deleted.text
+    replacement = _register("helper13b")
+    # Recreate the same email is unnecessary; the original invite token must die with the account.
+    accept = client.post(
+        "/api/caregiver/invites/accept",
+        headers=replacement["headers"],
+        json={"token": token},
+    )
+    assert accept.status_code in (400, 404)
+
+
+def test_caregiver_sqlite_uses_the_same_auth_db_path(tmp_path, monkeypatch):
+    db_file = tmp_path / "shared-auth.db"
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("AUTH_DB_PATH", str(db_file))
+    monkeypatch.setenv("CONSUMER_DB_PATH", str(tmp_path / "other-consumer.db"))
+    from caregiver_store import _get_conn
+
+    conn = _get_conn()
+    conn.execute("CREATE TABLE IF NOT EXISTS path_probe (id INTEGER)")
+    conn.commit()
+    conn.close()
+    assert db_file.exists()
+    assert not (tmp_path / "other-consumer.db").exists()

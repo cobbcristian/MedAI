@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,6 +22,41 @@ from services.caregiver.reconciler import DISCLAIMER as LIST_DISCLAIMER
 from services.caregiver.reconciler import find_flags
 
 ROLE_RANK = {"OWNER": 3, "CAREGIVER": 2, "HELPER": 1}
+MAX_UPLOAD_BYTES = 8 * 1024 * 1024
+MAX_EXTRACTED_TEXT_CHARS = 200_000
+UPLOAD_RATE_LIMIT = 20
+UPLOAD_RATE_WINDOW_SECONDS = 60
+_upload_hits: Dict[str, List[float]] = {}
+ALLOWED_UPLOAD_TYPES = {
+    "application/pdf",
+    "text/plain",
+    "text/csv",
+    "application/csv",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+}
+ALLOWED_UPLOAD_EXTENSIONS = {
+    ".pdf",
+    ".txt",
+    ".csv",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".heic",
+    ".heif",
+}
+FLAG_ACTIONS = {
+    "POSSIBLE_DUPLICATE": "CONFIRM_SAME",
+    "DOSE_CHANGE": "CONFIRM_DOSE_CHANGE",
+    "POSSIBLE_REPLACEMENT": "CONFIRM_REPLACEMENT",
+}
 
 
 def list_profiles(user: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -148,6 +184,9 @@ def accept_invite(user: Dict[str, Any], token: Optional[str]) -> Dict[str, Any]:
             raise HTTPException(status_code=403, detail="This invite was sent to a different email")
         if store.list_active_memberships(conn, membership["profile_id"], user["id"]):
             raise HTTPException(status_code=400, detail="You already have access to this profile")
+        inviter_id = membership.get("invited_by_user_id")
+        if inviter_id and not _can_manage(conn, {"id": inviter_id}, membership["profile_id"]):
+            raise HTTPException(status_code=400, detail="Invite is no longer pending")
         store.update_membership(
             conn,
             membership["id"],
@@ -177,6 +216,12 @@ def revoke_member(user: Dict[str, Any], profile_id: str, membership_id: str) -> 
             revoked_at = store._now()
             for link in store.list_active_share_links_for_creator(conn, profile_id, member_user_id):
                 store.update_share_link(conn, link["id"], {"revoked_at": revoked_at})
+            for pending in store.list_pending_invites_by_inviter(conn, profile_id, member_user_id):
+                store.update_membership(
+                    conn,
+                    pending["id"],
+                    {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+                )
 
     store.with_connection(work)
 
@@ -264,8 +309,15 @@ def upload_document(
     data: bytes,
     supplied_text: Optional[str],
 ) -> Dict[str, Any]:
+    _enforce_upload_rate(str(user.get("id") or ""))
     if not data:
         raise HTTPException(status_code=400, detail="A document or photo is required")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is larger than 8 MB.")
+    if supplied_text and len(supplied_text) > MAX_EXTRACTED_TEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Pasted document text is too large.")
+    if not _upload_allowed(filename, content_type):
+        raise HTTPException(status_code=400, detail="Upload a PDF, text, CSV, or photo.")
 
     def work(conn):
         _require_access(conn, user, profile_id)
@@ -347,6 +399,9 @@ def resolve_flag(user: Dict[str, Any], profile_id: str, flag_id: str, request: D
             other = _require_medication(conn, profile_id, other_id)
             if keep.get("status") != "ACTIVE" or other.get("status") != "ACTIVE":
                 raise HTTPException(status_code=400, detail="Both flagged entries must still be active")
+            expected = FLAG_ACTIONS.get(str(flag.get("kind") or "").upper())
+            if action != expected:
+                raise HTTPException(status_code=400, detail="That resolution does not match this list comparison")
             store.update_medication(conn, keep["id"], {"review_status": "CONFIRMED", "status": "ACTIVE"})
             if action == "CONFIRM_SAME":
                 store.update_medication(conn, other["id"], {"status": "STOPPED", "review_status": "CONFIRMED"})
@@ -630,6 +685,25 @@ def _store_file(profile_id: str, filename: Optional[str], data: bytes) -> str:
     return str(target)
 
 
+def _enforce_upload_rate(user_id: str) -> None:
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    now = time.time()
+    recent = [stamp for stamp in _upload_hits.get(user_id, []) if now - stamp < UPLOAD_RATE_WINDOW_SECONDS]
+    if len(recent) >= UPLOAD_RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Too many document uploads. Try again in a minute.")
+    recent.append(now)
+    _upload_hits[user_id] = recent
+
+
+def _upload_allowed(filename: Optional[str], content_type: Optional[str]) -> bool:
+    content = (content_type or "").split(";")[0].strip().lower()
+    name = (filename or "").strip().lower()
+    if content in ALLOWED_UPLOAD_TYPES or content.startswith("image/"):
+        return True
+    return any(name.endswith(ext) for ext in ALLOWED_UPLOAD_EXTENSIONS)
+
+
 def _require_access(conn, user: Dict[str, Any], profile_id: str) -> None:
     profile = _require_profile(conn, profile_id)
     allowed = bool(store.list_active_memberships(conn, profile_id, user["id"])) or profile.get("owner_user_id") == user["id"]
@@ -689,6 +763,66 @@ def _require_active_link(conn, token: str) -> Dict[str, Any]:
     if not store.share_link_is_active(link):
         raise HTTPException(status_code=404, detail="This family update link is not available")
     return link
+
+
+def delete_user_caregiver_data(user_id: str) -> Dict[str, int]:
+    def work(conn):
+        counts = {
+            "caregiver_profiles": 0,
+            "caregiver_memberships": 0,
+            "caregiver_share_links": 0,
+        }
+        owned_ids = {row["id"] for row in store.list_owned_profiles(conn, user_id)}
+        self_profile = store.find_self_profile(conn, user_id)
+        if self_profile:
+            owned_ids.add(self_profile["id"])
+        file_paths: List[str] = []
+        for profile_id in owned_ids:
+            file_paths.extend(store.delete_profile_cascade(conn, profile_id))
+            counts["caregiver_profiles"] += 1
+        revoked_at = store._now()
+        record = get_user_record(user_id)
+        email = str((record or {}).get("email") or "")
+        if email:
+            for invite in store.list_pending_invites_for_email(conn, email):
+                if invite.get("profile_id") in owned_ids:
+                    continue
+                store.update_membership(
+                    conn,
+                    invite["id"],
+                    {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+                )
+                counts["caregiver_memberships"] += 1
+        for membership in store.list_memberships_for_user(conn, user_id):
+            if membership.get("profile_id") in owned_ids:
+                continue
+            if membership.get("status") in ("PENDING", "ACTIVE"):
+                store.update_membership(
+                    conn,
+                    membership["id"],
+                    {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+                )
+                counts["caregiver_memberships"] += 1
+            profile_id = membership.get("profile_id")
+            if profile_id and not store.list_active_memberships(conn, profile_id, user_id):
+                for link in store.list_active_share_links_for_creator(conn, profile_id, user_id):
+                    store.update_share_link(conn, link["id"], {"revoked_at": revoked_at})
+                    counts["caregiver_share_links"] += 1
+                for pending in store.list_pending_invites_by_inviter(conn, profile_id, user_id):
+                    store.update_membership(
+                        conn,
+                        pending["id"],
+                        {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+                    )
+        return {"counts": counts, "file_paths": file_paths}
+
+    result = store.with_connection(work)
+    for path in result.get("file_paths") or []:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except Exception:
+            pass
+    return result["counts"]
 
 
 def _require_verified_email(user: Dict[str, Any]) -> None:

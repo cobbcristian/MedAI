@@ -23,7 +23,7 @@ def _get_conn():
         return psycopg2.connect(os.environ["DATABASE_URL"])
     import sqlite3
 
-    db_path = os.environ.get("AUTH_DB_PATH") or os.environ.get("CONSUMER_DB_PATH") or "auth.db"
+    db_path = os.environ.get("AUTH_DB_PATH", "auth.db")
     conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
@@ -282,6 +282,35 @@ def get_profile(conn, profile_id: str) -> Optional[Dict[str, Any]]:
 
 def list_owned_profiles(conn, user_id: str) -> List[Dict[str, Any]]:
     return _fetchall(conn, "SELECT * FROM care_profiles WHERE owner_user_id = ?", (user_id,))
+
+
+def list_memberships_for_user(conn, user_id: str) -> List[Dict[str, Any]]:
+    return _fetchall(conn, "SELECT * FROM profile_memberships WHERE user_id = ?", (user_id,))
+
+
+def list_pending_invites_by_inviter(conn, profile_id: str, user_id: str) -> List[Dict[str, Any]]:
+    return _fetchall(
+        conn,
+        """
+        SELECT * FROM profile_memberships
+        WHERE profile_id = ? AND invited_by_user_id = ? AND status = 'PENDING'
+        """,
+        (profile_id, user_id),
+    )
+
+
+def delete_profile_cascade(conn, profile_id: str) -> List[str]:
+    documents = list_documents(conn, profile_id)
+    paths = [row.get("storage_path") for row in documents if row.get("storage_path")]
+    _execute(conn, "DELETE FROM family_update_share_links WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM family_updates WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM care_visits WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM medication_review_flags WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM profile_medications WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM medication_source_documents WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM profile_memberships WHERE profile_id = ?", (profile_id,))
+    _execute(conn, "DELETE FROM care_profiles WHERE id = ?", (profile_id,))
+    return paths
 
 
 def insert_membership(conn, payload: Dict[str, Any]) -> Dict[str, Any]:

@@ -55,8 +55,19 @@ api.interceptors.request.use((config) => {
   if (useBackend && AI_BACKEND_URL !== API_URL) {
     config.baseURL = AI_BACKEND_URL;
   }
+  if (typeof FormData !== 'undefined' && config.data instanceof FormData && config.headers) {
+    if (typeof config.headers.delete === 'function') {
+      config.headers.delete('Content-Type');
+    } else {
+      delete config.headers['Content-Type'];
+    }
+  }
   return config;
 });
+
+export function getBackendBaseUrl() {
+  return AI_BACKEND_URL;
+}
 
 api.interceptors.response.use(
   (response) => response,

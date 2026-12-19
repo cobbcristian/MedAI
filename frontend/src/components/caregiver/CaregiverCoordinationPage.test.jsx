@@ -4,8 +4,10 @@ import userEvent from '@testing-library/user-event';
 import CaregiverCoordinationPage from './CaregiverCoordinationPage';
 import { caregiver } from '../../services/caregiverApi';
 
+let mockUser = { email: 'alex@care.test', emailVerified: true, name: 'Alex Caregiver' };
+
 jest.mock('../../context/AuthContext', () => ({
-  useAuth: () => ({ user: { email: 'alex@care.test', emailVerified: true, name: 'Alex Caregiver' } }),
+  useAuth: () => ({ user: mockUser }),
 }));
 
 jest.mock('../../services/caregiverApi', () => ({
@@ -18,12 +20,15 @@ jest.mock('../../services/caregiverApi', () => ({
     listUpdates: jest.fn(),
     createProfile: jest.fn(),
     verifyEmail: jest.fn(),
+    resendVerification: jest.fn(),
+    addMedication: jest.fn(),
     listShares: jest.fn(),
     generateVisitPrep: jest.fn(),
   },
 }));
 
 beforeEach(() => {
+  mockUser = { email: 'alex@care.test', emailVerified: true, name: 'Alex Caregiver' };
   localStorage.removeItem('medai.activeCareProfileId');
   caregiver.listProfiles.mockResolvedValue([
     { id: '1', displayName: 'Alex Caregiver', kind: 'SELF', relationship: 'Self', role: 'OWNER' },
@@ -108,5 +113,54 @@ test('ignores a failed load for a profile that is no longer active', async () =>
   rejectFirst({ response: { data: { message: 'Old profile failed' } } });
   await waitFor(() => {
     expect(screen.queryByText(/Old profile failed/i)).not.toBeInTheDocument();
+  });
+});
+
+test('keeps the newly selected profile after a slow save on the previous profile', async () => {
+  let finishAdd;
+  caregiver.addMedication.mockImplementation(() => new Promise((resolve) => {
+    finishAdd = resolve;
+  }));
+  caregiver.medicationBoard.mockImplementation((profileId) => Promise.resolve({
+    medications: String(profileId) === '2'
+      ? [{ id: 'm2', name: 'Margaret Med', dosage: '5 mg', reviewStatus: 'CONFIRMED', sourceKind: 'MANUAL' }]
+      : [{ id: 'm1', name: 'Alex Med', dosage: '10 mg', reviewStatus: 'CONFIRMED', sourceKind: 'MANUAL' }],
+    flags: [],
+    documents: [],
+    disclaimer: 'This check only compares names and dosages on the list. It is not medical advice.',
+  }));
+
+  render(<CaregiverCoordinationPage />);
+  await waitFor(() => {
+    expect(screen.getByLabelText('Active profile')).toBeInTheDocument();
+  });
+
+  await userEvent.click(screen.getByRole('tab', { name: /medication list/i }));
+  expect(await screen.findByText(/Alex Med/i)).toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText('Name'), 'Vitamin D');
+  await userEvent.click(screen.getByRole('button', { name: /add to list/i }));
+
+  await userEvent.click(screen.getByLabelText('Active profile'));
+  await userEvent.click(await screen.findByRole('option', { name: /Margaret Chen/i }));
+  await waitFor(() => {
+    expect(localStorage.getItem('medai.activeCareProfileId')).toBe('2');
+  });
+
+  finishAdd({ id: 'm3' });
+  expect(await screen.findByText(/Margaret Med/i)).toBeInTheDocument();
+  expect(screen.queryByText(/Alex Med/i)).not.toBeInTheDocument();
+});
+
+test('lets an unverified account resend a verification email', async () => {
+  mockUser = { email: 'alex@care.test', emailVerified: false, name: 'Alex Caregiver' };
+  caregiver.resendVerification.mockResolvedValue({ verificationToken: 'fresh-token' });
+  render(<CaregiverCoordinationPage />);
+
+  await userEvent.click(await screen.findByRole('button', { name: /resend verification email/i }));
+  await waitFor(() => {
+    expect(caregiver.resendVerification).toHaveBeenCalled();
+  });
+  await waitFor(() => {
+    expect(screen.getByLabelText('Verification token')).toHaveValue('fresh-token');
   });
 });

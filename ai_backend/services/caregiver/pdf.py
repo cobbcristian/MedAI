@@ -1,6 +1,7 @@
 """Minimal PDF writer for printable family updates. No ads, logos, or donation prompts."""
 from __future__ import annotations
 
+import unicodedata
 from typing import List
 
 LINES_PER_PAGE = 48
@@ -88,10 +89,23 @@ def _escape(value: str) -> str:
     for char in value:
         if char in "()\\":
             escaped.append("\\" + char)
-        elif ord(char) < 32 or ord(char) > 126:
+        elif ord(char) < 32:
             escaped.append("?")
         else:
-            escaped.append(char)
+            try:
+                char.encode("latin-1")
+                escaped.append(char)
+            except UnicodeEncodeError:
+                fallback = "".join(
+                    part
+                    for part in unicodedata.normalize("NFKD", char)
+                    if not unicodedata.combining(part)
+                )
+                try:
+                    fallback.encode("latin-1")
+                    escaped.append(fallback or "?")
+                except UnicodeEncodeError:
+                    escaped.append("?")
     return "".join(escaped)
 
 

@@ -15,8 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 import json
+import logging
 from dotenv import load_dotenv
 from contextlib import asynccontextmanager
+
+logger = logging.getLogger("medai")
 
 from copilot_router import router as copilot_router
 from meds_router import router as meds_router
@@ -581,20 +584,17 @@ async def auth_register(request: Request, req: RegisterRequest):
         from auth import get_verification_token, is_dev_environment
         token = get_verification_token(result["user"]["id"])
         if token:
-            if os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL"):
-                try:
-                    from services.outreach_email import send_resend_email
-                    verify_url = (os.environ.get("PUBLIC_WEB_URL") or "https://medai-rho.vercel.app").rstrip("/")
-                    await send_resend_email(
-                        result["user"]["email"],
-                        "Verify your MedAI email",
-                        f"Confirm this email before accepting a family caregiver invite: {verify_url}/login?verify={token}",
-                    )
-                except Exception:
-                    pass
+            sent = await _send_verification_email(result["user"]["email"], token)
+            payload["verificationEmailSent"] = sent
+            if sent:
+                payload["message"] = "Account created. Verify the email address before accepting a family invite."
+            else:
+                payload["message"] = (
+                    "Account created. The verification email could not be sent. "
+                    "Sign in and resend the verification email before accepting a family invite."
+                )
             if is_dev_environment():
                 payload["verificationToken"] = token
-                payload["message"] = "Account created. Verify the email address before accepting a family invite."
         return payload
     except HTTPException:
         raise
@@ -628,6 +628,54 @@ async def auth_verify_email(req: VerifyEmailRequest):
     if not user:
         raise HTTPException(status_code=400, detail="Verification link is invalid or expired")
     return {"user": user, "emailVerified": True}
+
+
+async def _send_verification_email(email: str, token: str) -> bool:
+    if not (os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL")):
+        logger.warning("Verification email was not sent because mail delivery is not configured")
+        return False
+    try:
+        from services.outreach_email import send_resend_email
+        verify_url = (os.environ.get("PUBLIC_WEB_URL") or "https://medai-rho.vercel.app").rstrip("/")
+        await send_resend_email(
+            email,
+            "Verify your MedAI email",
+            f"Confirm this email before accepting a family caregiver invite: {verify_url}/login?verify={token}",
+        )
+        return True
+    except Exception:
+        logger.exception("Verification email send failed")
+        return False
+
+
+@app.post("/api/auth/resend-verification")
+@limiter.limit("5/minute")
+async def auth_resend_verification(request: Request, authorization: Optional[str] = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Authentication required")
+    from auth import get_user_by_token, is_email_verified, issue_verification_token, is_dev_environment
+    result = get_user_by_token(authorization.replace("Bearer ", ""))
+    if not result:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = result["user"]
+    if is_email_verified(user.get("id")):
+        return {"emailVerified": True, "message": "Email is already verified."}
+    token = issue_verification_token(user["id"])
+    if not token:
+        raise HTTPException(status_code=500, detail="Could not create a verification link")
+    sent = await _send_verification_email(user["email"], token)
+    payload = {
+        "emailVerified": False,
+        "verificationEmailSent": sent,
+        "message": (
+            "A new verification email was sent."
+            if sent
+            else "A new verification link was created, but the email could not be sent. Try again in a few minutes."
+        ),
+    }
+    if is_dev_environment():
+        payload["verificationToken"] = token
+    return payload
 
 
 @app.post("/api/auth/refresh")
@@ -724,8 +772,17 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
         revoke_stored_smart_grants(uid)
     except Exception:
         pass
+    try:
+        from caregiver_service import delete_user_caregiver_data
+        caregiver_counts = delete_user_caregiver_data(uid)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Caregiver records could not be deleted. The account was kept so you can retry.",
+        )
     consumer_counts = delete_all_consumer_data(uid)
     consumer_counts.update(meds_counts)
+    consumer_counts.update(caregiver_counts)
     chat_deleted = delete_user_messages(uid)
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)

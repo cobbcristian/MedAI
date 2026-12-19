@@ -73,6 +73,8 @@ const CaregiverCoordinationPage = () => {
   const [selectedVisitId, setSelectedVisitId] = useState('');
   const [selectedUpdateId, setSelectedUpdateId] = useState(null);
   const loadSeq = useRef(0);
+  const profilesSeq = useRef(0);
+  const activeProfileIdRef = useRef(activeProfileId);
 
   const activeProfile = useMemo(
     () => profiles.find((profile) => String(profile.id) === String(activeProfileId)),
@@ -104,6 +106,8 @@ const CaregiverCoordinationPage = () => {
   };
 
   const loadProfiles = useCallback(async () => {
+    const seq = profilesSeq.current + 1;
+    profilesSeq.current = seq;
     const profileList = await caregiver.listProfiles();
     let inviteList = [];
     try {
@@ -111,14 +115,22 @@ const CaregiverCoordinationPage = () => {
     } catch (err) {
       inviteList = [];
     }
+    if (seq !== profilesSeq.current) {
+      return;
+    }
     setProfiles(profileList);
     setInvites(inviteList);
     const stored = localStorage.getItem(PROFILE_KEY);
-    const nextId = profileList.some((profile) => String(profile.id) === String(stored))
-      ? stored
+    const current = activeProfileIdRef.current;
+    const preferred = [current, stored].find((id) =>
+      id && profileList.some((profile) => String(profile.id) === String(id))
+    );
+    const nextId = preferred
+      ? String(preferred)
       : profileList[0]
         ? String(profileList[0].id)
         : '';
+    activeProfileIdRef.current = nextId;
     setActiveProfileId(nextId);
     if (nextId) {
       localStorage.setItem(PROFILE_KEY, nextId);
@@ -151,6 +163,9 @@ const CaregiverCoordinationPage = () => {
     if (seq !== loadSeq.current) {
       return;
     }
+    if (String(profileId) !== String(activeProfileIdRef.current)) {
+      return;
+    }
     setMembers(memberList);
     setBoard(medicationBoard);
     setVisits(visitList);
@@ -176,10 +191,15 @@ const CaregiverCoordinationPage = () => {
 
   const switchProfile = (profileId) => {
     resetProfileScopedState();
+    activeProfileIdRef.current = String(profileId);
     setActiveProfileId(String(profileId));
     localStorage.setItem(PROFILE_KEY, String(profileId));
     setNotice(`Switched to ${profiles.find((profile) => String(profile.id) === String(profileId))?.displayName || 'profile'}.`);
   };
+
+  useEffect(() => {
+    activeProfileIdRef.current = activeProfileId;
+  }, [activeProfileId]);
 
   const run = async (work, success) => {
     setError('');
@@ -189,10 +209,12 @@ const CaregiverCoordinationPage = () => {
         setNotice(success);
       }
       await loadProfiles();
-      const profileId = result?.id && result?.kind ? String(result.id) : activeProfileId;
-      if (result?.id && result?.kind) {
-        setActiveProfileId(String(result.id));
-        localStorage.setItem(PROFILE_KEY, String(result.id));
+      const createdId = result?.id && result?.kind ? String(result.id) : '';
+      const profileId = createdId || activeProfileIdRef.current;
+      if (createdId) {
+        activeProfileIdRef.current = createdId;
+        setActiveProfileId(createdId);
+        localStorage.setItem(PROFILE_KEY, createdId);
       }
       if (profileId) {
         await loadProfileData(profileId);
@@ -231,6 +253,20 @@ const CaregiverCoordinationPage = () => {
               }, 'Email verified.')}
             >
               Verify email
+            </Button>
+            <Button
+              variant="outlined"
+              onClick={() => run(async () => {
+                const result = await caregiver.resendVerification();
+                if (result?.verificationToken) {
+                  setVerifyToken(result.verificationToken);
+                }
+                if (result?.message) {
+                  setNotice(result.message);
+                }
+              })}>
+            >
+              Resend verification email
             </Button>
           </Stack>
         </Alert>
@@ -554,8 +590,12 @@ const CaregiverCoordinationPage = () => {
                   </Typography>
                   {canManageHelpers && (
                     <Button size="small" onClick={() => run(async () => {
-                      const link = await caregiver.shareUpdate(activeProfileId, update.id);
-                      const listed = await caregiver.listShares(activeProfileId, update.id);
+                      const profileId = activeProfileIdRef.current;
+                      const link = await caregiver.shareUpdate(profileId, update.id);
+                      const listed = await caregiver.listShares(profileId, update.id);
+                      if (String(profileId) !== String(activeProfileIdRef.current)) {
+                        return;
+                      }
                       setSelectedUpdateId(update.id);
                       setShares(listed);
                       setNotice(`Private link ready: ${window.location.origin}${link.path}`);
@@ -572,8 +612,12 @@ const CaregiverCoordinationPage = () => {
                   </Typography>
                   {share.active && canManageHelpers && (
                     <Button size="small" color="error" onClick={() => run(async () => {
-                      await caregiver.revokeShare(activeProfileId, share.id);
-                      setShares(await caregiver.listShares(activeProfileId, selectedUpdateId));
+                      const profileId = activeProfileIdRef.current;
+                      await caregiver.revokeShare(profileId, share.id);
+                      const listed = await caregiver.listShares(profileId, selectedUpdateId);
+                      if (String(profileId) === String(activeProfileIdRef.current)) {
+                        setShares(listed);
+                      }
                     }, 'Share link revoked.')}>
                       Revoke link
                     </Button>

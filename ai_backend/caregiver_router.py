@@ -139,7 +139,11 @@ async def upload_document(
     extractedText: Optional[str] = Form(None),
     user: Dict[str, Any] = Depends(get_current_user),
 ):
-    data = await file.read()
+    data = await file.read(service.MAX_UPLOAD_BYTES + 1)
+    if len(data) > service.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is larger than 8 MB.")
+    if extractedText and len(extractedText) > service.MAX_EXTRACTED_TEXT_CHARS:
+        raise HTTPException(status_code=413, detail="Pasted document text is too large.")
     return service.upload_document(user, profile_id, file.filename, file.content_type, data, extractedText)
 
 
