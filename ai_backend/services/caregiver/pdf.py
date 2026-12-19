@@ -85,28 +85,30 @@ def _page_content(lines: List[str]) -> str:
 
 
 def _escape(value: str) -> str:
-    escaped = []
-    for char in value:
-        if char in "()\\":
-            escaped.append("\\" + char)
-        elif ord(char) < 32:
-            escaped.append("?")
-        else:
-            try:
-                char.encode("latin-1")
-                escaped.append(char)
-            except UnicodeEncodeError:
-                fallback = "".join(
-                    part
-                    for part in unicodedata.normalize("NFKD", char)
-                    if not unicodedata.combining(part)
-                )
-                try:
-                    fallback.encode("latin-1")
-                    escaped.append(fallback or "?")
-                except UnicodeEncodeError:
-                    escaped.append("?")
-    return "".join(escaped)
+    return "".join(_escape_char(char) for char in value)
+
+
+def _escape_char(char: str, depth: int = 0) -> str:
+    if char in "()\\":
+        return "\\" + char
+    if ord(char) < 32:
+        return "?"
+    try:
+        char.encode("latin-1")
+        return char
+    except UnicodeEncodeError:
+        if depth >= 4:
+            return "?"
+        fallback = "".join(
+            part
+            for part in unicodedata.normalize("NFKD", char)
+            if not unicodedata.combining(part)
+        )
+        if not fallback or fallback == char:
+            return "?"
+        # Escape the folded text too. Compatibility punctuation such as
+        # fullwidth parentheses becomes (, ), or \ and must stay inside the PDF string.
+        return "".join(_escape_char(part, depth + 1) for part in fallback)
 
 
 def _safe(value: str | None) -> str:

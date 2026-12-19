@@ -765,64 +765,89 @@ def _require_active_link(conn, token: str) -> Dict[str, Any]:
     return link
 
 
-def delete_user_caregiver_data(user_id: str) -> Dict[str, int]:
-    def work(conn):
-        counts = {
-            "caregiver_profiles": 0,
-            "caregiver_memberships": 0,
-            "caregiver_share_links": 0,
-        }
-        owned_ids = {row["id"] for row in store.list_owned_profiles(conn, user_id)}
-        self_profile = store.find_self_profile(conn, user_id)
-        if self_profile:
-            owned_ids.add(self_profile["id"])
-        file_paths: List[str] = []
-        for profile_id in owned_ids:
-            file_paths.extend(store.delete_profile_cascade(conn, profile_id))
-            counts["caregiver_profiles"] += 1
-        revoked_at = store._now()
-        record = get_user_record(user_id)
-        email = str((record or {}).get("email") or "")
-        if email:
-            for invite in store.list_pending_invites_for_email(conn, email):
-                if invite.get("profile_id") in owned_ids:
-                    continue
-                store.update_membership(
-                    conn,
-                    invite["id"],
-                    {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
-                )
-                counts["caregiver_memberships"] += 1
-        for membership in store.list_memberships_for_user(conn, user_id):
-            if membership.get("profile_id") in owned_ids:
+def _purge_caregiver_data(conn, user_id: str) -> Dict[str, Any]:
+    counts = {
+        "caregiver_profiles": 0,
+        "caregiver_memberships": 0,
+        "caregiver_share_links": 0,
+    }
+    owned_ids = {row["id"] for row in store.list_owned_profiles(conn, user_id)}
+    self_profile = store.find_self_profile(conn, user_id)
+    if self_profile:
+        owned_ids.add(self_profile["id"])
+    file_paths: List[str] = []
+    for profile_id in owned_ids:
+        file_paths.extend(store.delete_profile_cascade(conn, profile_id))
+        counts["caregiver_profiles"] += 1
+    revoked_at = store._now()
+    record = get_user_record(user_id)
+    email = str((record or {}).get("email") or "")
+    if email:
+        for invite in store.list_pending_invites_for_email(conn, email):
+            if invite.get("profile_id") in owned_ids:
                 continue
-            if membership.get("status") in ("PENDING", "ACTIVE"):
+            store.update_membership(
+                conn,
+                invite["id"],
+                {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+            )
+            counts["caregiver_memberships"] += 1
+    for membership in store.list_memberships_for_user(conn, user_id):
+        if membership.get("profile_id") in owned_ids:
+            continue
+        if membership.get("status") in ("PENDING", "ACTIVE"):
+            store.update_membership(
+                conn,
+                membership["id"],
+                {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
+            )
+            counts["caregiver_memberships"] += 1
+        profile_id = membership.get("profile_id")
+        if profile_id and not store.list_active_memberships(conn, profile_id, user_id):
+            for link in store.list_active_share_links_for_creator(conn, profile_id, user_id):
+                store.update_share_link(conn, link["id"], {"revoked_at": revoked_at})
+                counts["caregiver_share_links"] += 1
+            for pending in store.list_pending_invites_by_inviter(conn, profile_id, user_id):
                 store.update_membership(
                     conn,
-                    membership["id"],
+                    pending["id"],
                     {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
                 )
-                counts["caregiver_memberships"] += 1
-            profile_id = membership.get("profile_id")
-            if profile_id and not store.list_active_memberships(conn, profile_id, user_id):
-                for link in store.list_active_share_links_for_creator(conn, profile_id, user_id):
-                    store.update_share_link(conn, link["id"], {"revoked_at": revoked_at})
-                    counts["caregiver_share_links"] += 1
-                for pending in store.list_pending_invites_by_inviter(conn, profile_id, user_id):
-                    store.update_membership(
-                        conn,
-                        pending["id"],
-                        {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
-                    )
-        return {"counts": counts, "file_paths": file_paths}
+    return {"counts": counts, "file_paths": file_paths}
 
-    result = store.with_connection(work)
-    for path in result.get("file_paths") or []:
+
+def _unlink_caregiver_files(file_paths: List[str]) -> None:
+    for path in file_paths:
         try:
             Path(path).unlink(missing_ok=True)
         except Exception:
             pass
+
+
+def delete_user_caregiver_data(user_id: str) -> Dict[str, int]:
+    result = store.with_connection(lambda conn: _purge_caregiver_data(conn, user_id))
+    _unlink_caregiver_files(result.get("file_paths") or [])
     return result["counts"]
+
+
+def delete_user_caregiver_data_and_account(user_id: str) -> Dict[str, Any]:
+    """Remove caregiver rows and the user row in one transaction.
+
+    Account deletion calls this last so a failed earlier step leaves profiles,
+    memberships, and share links in place for a retry.
+    """
+
+    def work(conn):
+        payload = _purge_caregiver_data(conn, user_id)
+        cursor = store._execute(conn, "DELETE FROM users WHERE id = ?", (user_id,))
+        if (cursor.rowcount or 0) <= 0:
+            raise RuntimeError("Account row could not be deleted")
+        payload["user_deleted"] = True
+        return payload
+
+    result = store.with_connection(work)
+    _unlink_caregiver_files(result.get("file_paths") or [])
+    return {"counts": result["counts"], "user_deleted": True}
 
 
 def _require_verified_email(user: Dict[str, Any]) -> None:
