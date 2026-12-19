@@ -25,6 +25,7 @@ import java.util.Map;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -298,6 +299,62 @@ class CaregiverCoordinationIntegrationTest {
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING"));
+    }
+
+    @Test
+    void helperCannotPublishAShareLinkAndRevokingAMemberRevokesTheirLinks() throws Exception {
+        MvcResult created = mockMvc.perform(post("/api/caregiver/profiles")
+                        .header("Authorization", bearer(ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "displayName", "Link Parent",
+                                "relationship", "Parent"
+                        ))))
+                .andExpect(status().isOk())
+                .andReturn();
+        long profileId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asLong();
+        User helper = userRepository.findByUsername("carehelper").orElseThrow();
+
+        ProfileMembership caregiverRow = new ProfileMembership();
+        caregiverRow.setProfileId(profileId);
+        caregiverRow.setUserId(helper.getId());
+        caregiverRow.setInviteEmail(helper.getEmail());
+        caregiverRow.setRole("CAREGIVER");
+        caregiverRow.setStatus("ACTIVE");
+        caregiverRow = membershipRepository.save(caregiverRow);
+
+        MvcResult update = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/visit-prep")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        long updateId = objectMapper.readTree(update.getResponse().getContentAsString()).get("id").asLong();
+
+        MvcResult link = mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isOk())
+                .andReturn();
+        String token = objectMapper.readTree(link.getResponse().getContentAsString()).get("token").asText();
+
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/caregiver/profiles/" + profileId + "/members/" + caregiverRow.getId())
+                        .header("Authorization", bearer(ownerToken)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get("/api/public/family-updates/" + token))
+                .andExpect(status().isNotFound());
+
+        ProfileMembership helperRow = new ProfileMembership();
+        helperRow.setProfileId(profileId);
+        helperRow.setUserId(helper.getId());
+        helperRow.setInviteEmail(helper.getEmail());
+        helperRow.setRole("HELPER");
+        helperRow.setStatus("ACTIVE");
+        membershipRepository.save(helperRow);
+
+        mockMvc.perform(post("/api/caregiver/profiles/" + profileId + "/updates/" + updateId + "/share")
+                        .header("Authorization", bearer(helperToken)))
+                .andExpect(status().isForbidden());
     }
 
     private void saveUser(String username, String email, String firstName, String lastName) {

@@ -254,6 +254,14 @@ public class CaregiverCoordinationService {
         membership.setStatus("REVOKED");
         membership.setRevokedAt(LocalDateTime.now());
         membershipRepository.save(membership);
+        if (membership.getUserId() != null) {
+            LocalDateTime revokedAt = LocalDateTime.now();
+            for (FamilyUpdateShareLink link : shareLinkRepository.findByProfileIdAndCreatedByUserIdAndRevokedAtIsNull(
+                    profileId, membership.getUserId())) {
+                link.setRevokedAt(revokedAt);
+                shareLinkRepository.save(link);
+            }
+        }
     }
 
     @Transactional(readOnly = true)
@@ -521,7 +529,7 @@ public class CaregiverCoordinationService {
 
     @Transactional
     public Map<String, Object> createShareLink(User user, Long profileId, Long updateId) {
-        requireAccess(user, profileId);
+        requireManager(user, profileId);
         FamilyUpdate update = requireUpdate(profileId, updateId);
         FamilyUpdateShareLink link = new FamilyUpdateShareLink();
         link.setProfileId(profileId);
@@ -541,7 +549,7 @@ public class CaregiverCoordinationService {
 
     @Transactional
     public Map<String, Object> revokeShareLink(User user, Long profileId, Long linkId) {
-        requireAccess(user, profileId);
+        requireManager(user, profileId);
         FamilyUpdateShareLink link = shareLinkRepository.findById(linkId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Share link not found"));
         if (!Objects.equals(link.getProfileId(), profileId)) {

@@ -9,4 +9,6 @@ public interface FamilyUpdateShareLinkRepository extends JpaRepository<FamilyUpd
     Optional<FamilyUpdateShareLink> findByToken(String token);
 
     List<FamilyUpdateShareLink> findByUpdateIdOrderByCreatedAtDesc(Long updateId);
+
+    List<FamilyUpdateShareLink> findByProfileIdAndCreatedByUserIdAndRevokedAtIsNull(Long profileId, Long createdByUserId);
 }

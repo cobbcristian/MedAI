@@ -565,15 +565,17 @@ const CaregiverCoordinationPage = () => {
                   <Typography component="pre" sx={{ whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
                     {String(update.body || '').startsWith(update.title) ? String(update.body).slice(update.title.length).replace(/^\n+/, '') : update.body}
                   </Typography>
-                  <Button size="small" onClick={() => run(async () => {
-                    const link = await caregiver.shareUpdate(activeProfileId, update.id);
-                    const listed = await caregiver.listShares(activeProfileId, update.id);
-                    setSelectedUpdateId(update.id);
-                    setShares(listed);
-                    setNotice(`Private link ready: ${window.location.origin}${link.path}`);
-                  })}>
-                    Create private link
-                  </Button>
+                  {canManageHelpers && (
+                    <Button size="small" onClick={() => run(async () => {
+                      const link = await caregiver.shareUpdate(activeProfileId, update.id);
+                      const listed = await caregiver.listShares(activeProfileId, update.id);
+                      setSelectedUpdateId(update.id);
+                      setShares(listed);
+                      setNotice(`Private link ready: ${window.location.origin}${link.path}`);
+                    })}>
+                      Create private link
+                    </Button>
+                  )}
                 </Box>
               ))}
               {selectedUpdateId && shares.map((share) => (
@@ -581,7 +583,7 @@ const CaregiverCoordinationPage = () => {
                   <Typography variant="body2">
                     {share.active ? 'Active' : 'Revoked'} link: {window.location.origin}{share.path}
                   </Typography>
-                  {share.active && (
+                  {share.active && canManageHelpers && (
                     <Button size="small" color="error" onClick={() => run(async () => {
                       await caregiver.revokeShare(activeProfileId, share.id);
                       setShares(await caregiver.listShares(activeProfileId, selectedUpdateId));

@@ -47,7 +47,7 @@ spring:
 
 app:
   jwt:
-    secret: your-super-secret-jwt-key-that-is-at-least-512-bits-long-hs512!!
+    secret: ${JWT_SECRET}
     expiration: 3600000 # 1 hour in milliseconds
     refresh-expiration: 86400000 # 24 hours in milliseconds
   
