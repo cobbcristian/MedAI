@@ -89,6 +89,8 @@ const FLORIDA_COUNTIES = [
   'Volusia', 'Wakulla', 'Walton', 'Washington'
 ];
 
+const REFERRAL_DISCOUNT = 15;
+
 const BaseIntakeForm = ({
   category,
   title,
@@ -128,6 +130,18 @@ const BaseIntakeForm = ({
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [storedReferralCode, setStoredReferralCode] = useState(null);
+
+  // Load referral code from localStorage on mount
+  React.useEffect(() => {
+    const code = localStorage.getItem('medai_referral_code');
+    if (code) {
+      setStoredReferralCode(code);
+    }
+  }, []);
+
+  // Calculate display price based on referral
+  const displayPrice = storedReferralCode ? Math.max(0, visitPrice - REFERRAL_DISCOUNT) : visitPrice;
 
   const steps = ['Personal Info', 'Medical Questions', 'Pharmacy Selection', 'Review & Pay'];
 
@@ -226,8 +240,7 @@ const BaseIntakeForm = ({
         }
       };
 
-      // Read referral code from localStorage if present
-      const storedReferralCode = localStorage.getItem('medai_referral_code');
+      // Add referral code if present
       if (storedReferralCode) {
         payload.referralCode = storedReferralCode;
       }
@@ -235,6 +248,8 @@ const BaseIntakeForm = ({
       const response = await api.post('/api/intake/submit', payload);
       
       if (response.data.success) {
+        // Clear referral code after successful submit to prevent reuse on same browser
+        localStorage.removeItem('medai_referral_code');
         navigate(`/intake/confirmation/${response.data.intakeId}`);
       } else {
         setError(response.data.message || 'Failed to submit intake');
@@ -539,13 +554,31 @@ const BaseIntakeForm = ({
                     </Typography>
                   </Box>
                   <Divider sx={{ my: 2 }} />
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Typography variant="h6">Visit Fee</Typography>
-                    <Chip 
-                      label={`$${visitPrice}`} 
-                      color="primary" 
-                      sx={{ fontWeight: 'bold', fontSize: '1rem' }}
-                    />
+                    <Box sx={{ textAlign: 'right' }}>
+                      {storedReferralCode ? (
+                        <>
+                          <Typography variant="body2" sx={{ textDecoration: 'line-through', color: 'text.secondary' }}>
+                            ${visitPrice}
+                          </Typography>
+                          <Chip 
+                            label={`$${displayPrice}`} 
+                            color="success" 
+                            sx={{ fontWeight: 'bold', fontSize: '1rem' }}
+                          />
+                          <Typography variant="caption" color="success.main" sx={{ display: 'block' }}>
+                            $15 referral discount applied!
+                          </Typography>
+                        </>
+                      ) : (
+                        <Chip 
+                          label={`$${visitPrice}`} 
+                          color="primary" 
+                          sx={{ fontWeight: 'bold', fontSize: '1rem' }}
+                        />
+                      )}
+                    </Box>
                   </Box>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
                     Medication cost paid separately at your chosen pharmacy
@@ -600,11 +633,23 @@ const BaseIntakeForm = ({
         <Typography variant="body1" color="text.secondary">
           {subtitle}
         </Typography>
-        <Chip 
-          label={`$${visitPrice} flat fee`} 
-          color="primary" 
-          sx={{ mt: 1 }}
-        />
+        {storedReferralCode ? (
+          <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Chip 
+              label={`$${displayPrice} flat fee`} 
+              color="success" 
+            />
+            <Typography variant="caption" color="success.main">
+              (was ${visitPrice} - $15 referral discount)
+            </Typography>
+          </Box>
+        ) : (
+          <Chip 
+            label={`$${visitPrice} flat fee`} 
+            color="primary" 
+            sx={{ mt: 1 }}
+          />
+        )}
       </Box>
 
       <Stepper activeStep={activeStep} sx={{ mb: 4 }}>
@@ -640,7 +685,7 @@ const BaseIntakeForm = ({
               activeStep === steps.length - 1 ? <CheckCircle /> : <ArrowForward />
             )}
           >
-            {activeStep === steps.length - 1 ? `Pay $${visitPrice} & Submit` : 'Continue'}
+            {activeStep === steps.length - 1 ? `Pay $${displayPrice} & Submit` : 'Continue'}
           </Button>
         </Box>
       </Paper>

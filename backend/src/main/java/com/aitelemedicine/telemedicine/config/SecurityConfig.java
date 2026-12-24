@@ -66,6 +66,7 @@ public class SecurityConfig {
                 
                 // Public async Rx intake endpoints (no auth required for new patients)
                 .requestMatchers("/api/intake/submit").permitAll()
+                .requestMatchers("/api/intake/**").permitAll()
                 .requestMatchers("/api/pricing").permitAll()
                 .requestMatchers("/api/referrals/validate/**").permitAll()
                 
