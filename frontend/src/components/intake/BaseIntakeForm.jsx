@@ -138,18 +138,20 @@ const BaseIntakeForm = ({
     const validateReferral = async () => {
       const code = localStorage.getItem('medai_referral_code');
       if (code) {
+        setStoredReferralCode(code); // Keep code for submit regardless of validation
         try {
           const response = await api.get(`/api/referrals/validate/${code}`);
           if (response.data.valid) {
-            setStoredReferralCode(code);
             setReferralValidated(true);
           } else {
-            // Invalid code - clear it
+            // API explicitly said invalid - clear it
             localStorage.removeItem('medai_referral_code');
+            setStoredReferralCode(null);
           }
         } catch (err) {
-          // API error - clear potentially invalid code
-          localStorage.removeItem('medai_referral_code');
+          // Network error - keep the code, let backend validate at submit time
+          // Don't show discount in UI but still send code with submit
+          console.warn('Could not validate referral code, will validate at submit');
         }
       }
     };
