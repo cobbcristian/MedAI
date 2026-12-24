@@ -23,8 +23,8 @@ const ImagingPage = () => (
         ],
       },
       {
-        title: 'Premier imaging benefit',
-        body: 'MedAI Premier can include an imaging benefit where clinically appropriate and commercially feasible after partner contracts.',
+        title: 'Imaging and MedAI Pass',
+        body: 'Imaging is coordinated as a separately priced service. Optional MedAI Pass does not replace visit fees, and async Rx visits stay flat-fee.',
       },
       {
         title: 'AI imaging tools',
@@ -81,7 +81,7 @@ const ImagingPage = () => (
         },
       ],
     }}
-    primaryCta={{ label: 'Explore Premier', path: '/memberships' }}
+    primaryCta={{ label: 'View flat-fee pricing', path: '/memberships' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Imaging services require licensed radiologists and imaging-center partnerships. MedAI does not operate MRI facilities and does not promise that scans prevent or detect every disease."
   />

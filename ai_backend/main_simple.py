@@ -26,6 +26,8 @@ from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
 from caregiver_router import router as caregiver_router
 from async_rx_router import router as async_rx_router
+from async_rx_store import delete_intakes_for_email
+from auth import get_user_record
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -793,9 +795,13 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             detail="Chat records could not be deleted. The account was kept so you can retry.",
         )
     try:
-        from async_rx_store import delete_intakes_for_email
         account_email = str(current_user.get("email") or "").strip()
-        async_rx_deleted = delete_intakes_for_email(account_email) if account_email else 0
+        if not account_email:
+            record = get_user_record(uid) or {}
+            account_email = str(record.get("email") or "").strip()
+        if not account_email:
+            raise RuntimeError("Account email is required to delete async Rx records")
+        async_rx_deleted = delete_intakes_for_email(account_email)
     except Exception:
         raise HTTPException(
             status_code=500,

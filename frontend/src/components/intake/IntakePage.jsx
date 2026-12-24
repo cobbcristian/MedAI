@@ -35,38 +35,55 @@ const categoryMapping = {
   multi_med: 'multi_med',
 };
 
+const SHARED_HISTORY_QUESTIONS = [
+  { key: 'medical_history', label: 'Relevant medical history', type: 'text', required: true },
+  { key: 'current_medications', label: 'Current medications (or none)', type: 'text', required: true },
+  { key: 'allergies', label: 'Allergies (or none)', type: 'text', required: true },
+];
+
 const QUESTIONNAIRES = {
   glp1: [
     { key: 'weight_lbs', label: 'Current weight (lbs)', type: 'number', required: true },
     { key: 'height_in', label: 'Height (inches)', type: 'number', required: true },
     { key: 'diabetes', label: 'Have you been diagnosed with diabetes?', type: 'yesno', required: true },
     { key: 'thyroid_history', label: 'Personal or family history of medullary thyroid cancer or MEN2?', type: 'yesno', required: true },
+    { key: 'pancreatitis_history', label: 'History of pancreatitis?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
   hair_loss: [
     { key: 'duration', label: 'How long have you noticed hair loss?', type: 'text', required: true },
     { key: 'prior_treatment', label: 'Any prior hair-loss treatment?', type: 'text', required: true },
+    { key: 'scalp_condition', label: 'Any scalp condition, sudden shedding, or contraindication?', type: 'text', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
   ed: [
     { key: 'nitrate_use', label: 'Do you take nitrate medications?', type: 'yesno', required: true },
     { key: 'heart_condition', label: 'Any heart condition or chest pain with activity?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
   acne: [
     { key: 'current_treatment', label: 'Current acne treatments', type: 'text', required: true },
     { key: 'pregnant_or_planning', label: 'Pregnant, breastfeeding, or planning pregnancy?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
   refill: [
     { key: 'medication_name', label: 'Medication name and strength', type: 'text', required: true },
     { key: 'last_fill', label: 'Approximate date of last fill', type: 'text', required: true },
+    { key: 'condition_changed', label: 'Has your condition or medication list changed since the last fill?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
   multi_med: [
     { key: 'medications', label: 'Medications requested', type: 'text', required: true },
     { key: 'reason', label: 'Reason for this visit', type: 'text', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
   ],
 };
 
 const referralMessage = (validation) => {
   if (!validation) return '';
-  if (validation.valid) return `Code applied! ${validation.discount_display} will be deducted.`;
+  if (validation.valid) {
+    return `Code looks valid. ${validation.discount_display} applies only to a first async Rx visit and is confirmed when you submit.`;
+  }
   if (validation.reason === 'self_referral') return 'You cannot use your own referral code.';
   if (validation.reason === 'already_used') return 'You have already used a referral code.';
   if (validation.reason === 'not_first_visit') return 'Referral discounts apply to a first async Rx visit only.';
@@ -153,11 +170,17 @@ const IntakePage = () => {
     return !question.required || (value !== undefined && String(value).trim() !== '');
   });
   const medicationRequired = (pricing?.medications || []).length > 0;
+  const derivedMedication =
+    formData.medicationCategory ||
+    formData.medicalAnswers.medication_name ||
+    formData.medicalAnswers.medications ||
+    '';
   const canSubmit =
     formData.floridaResidentConfirmed &&
     formData.consentGiven &&
     questionnaireComplete &&
-    (!medicationRequired || Boolean(formData.medicationCategory));
+    (!medicationRequired || Boolean(formData.medicationCategory)) &&
+    Boolean(String(derivedMedication).trim());
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -170,7 +193,7 @@ const IntakePage = () => {
         phone: formData.phone || null,
         state: formData.state,
         category: category,
-        medication_category: formData.medicationCategory || formData.medicalAnswers.medication_name || null,
+        medication_category: derivedMedication || null,
         pharmacy_preference: formData.selectedPharmacy || null,
         selected_pharmacy: formData.selectedPharmacy || null,
         florida_resident_confirmed: formData.floridaResidentConfirmed,
@@ -213,7 +236,7 @@ const IntakePage = () => {
             Request Submitted
           </Typography>
           <Typography color="text.secondary" sx={{ mb: 3 }}>
-            Your {result.category_name} async Rx request has been submitted.
+            Your {result.category_name} async Rx request is queued for clinician review.
             A Florida-licensed clinician will review your information.
           </Typography>
 
@@ -267,10 +290,8 @@ const IntakePage = () => {
           </Card>
 
           <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
-            <strong>Payment:</strong> ${(result.final_price_cents / 100).toFixed(2)} will be collected upon review approval.
-            {result.email_sent
-              ? " You'll receive an email with payment instructions."
-              : ' Keep this confirmation for your records.'}
+            <strong>Queued for review.</strong> Payment of ${(result.final_price_cents / 100).toFixed(2)} is
+            collected only after clinician approval. Keep this confirmation for your records.
           </Alert>
 
           <Button variant="contained" onClick={() => navigate('/')}>
@@ -354,10 +375,10 @@ const IntakePage = () => {
               <Typography variant="h6" sx={{ mb: 2 }}>Clinical Questionnaire</Typography>
               {medicationRequired && (
                 <FormControl fullWidth required sx={{ mb: 2 }}>
-                  <InputLabel>Medication</InputLabel>
+                  <InputLabel>Preferred medication</InputLabel>
                   <Select
                     value={formData.medicationCategory}
-                    label="Medication"
+                    label="Preferred medication"
                     onChange={(e) => setFormData((prev) => ({ ...prev, medicationCategory: e.target.value }))}
                   >
                     {pricing.medications.map((med) => (
@@ -437,9 +458,12 @@ const IntakePage = () => {
                 label="Referral Code"
                 value={formData.referralCode}
                 onChange={(e) => handleReferralCodeChange(e.target.value)}
-                placeholder="Enter code for $15 off"
+                placeholder="Enter code for $15 off a first visit"
                 inputProps={{ style: { textTransform: 'uppercase' } }}
               />
+              <FormHelperText>
+                The $15 referral discount applies only to a first async Rx visit. The confirmation page shows the final server price.
+              </FormHelperText>
               {referralValidation && (
                 <Alert
                   severity={referralValidation.valid ? 'success' : 'warning'}
@@ -500,7 +524,7 @@ const IntakePage = () => {
 
               <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 2, mt: 2 }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
-                  <Typography variant="h6">Total Due</Typography>
+                  <Typography variant="h6">Estimated Total</Typography>
                   <Typography variant="h5" color="primary.main">
                     ${(finalPrice / 100).toFixed(2)}
                   </Typography>
@@ -518,7 +542,7 @@ const IntakePage = () => {
               </Button>
 
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
-                Payment collected upon clinician review approval
+                Referral discounts are subject to first-visit eligibility. Payment is collected only after clinician approval.
               </Typography>
             </Card>
           </Grid>

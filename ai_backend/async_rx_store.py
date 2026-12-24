@@ -130,6 +130,17 @@ def init_async_rx_schema() -> None:
                 created_at TEXT NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS patient_credits (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                source_intake_id TEXT UNIQUE,
+                referred_email TEXT,
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for statement in statements:
             _execute(conn, statement)
@@ -138,6 +149,7 @@ def init_async_rx_schema() -> None:
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_usages_code ON async_rx_referral_usages (referral_code_id)")
         _execute(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_usages_email ON async_rx_referral_usages (used_by_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_credits_referrer ON async_rx_referral_credits (referrer_email)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_patient_credits_email ON patient_credits (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_email ON async_rx_intakes (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_lookup ON async_rx_intakes (lookup_token)")
         conn.commit()
@@ -155,6 +167,131 @@ ASYNC_RX_PRICING = {
 }
 
 REFERRAL_DISCOUNT_CENTS = 1500
+
+CATEGORY_MEDICATIONS = {
+    "glp1": {"semaglutide", "tirzepatide"},
+    "hair_loss": {"finasteride", "minoxidil"},
+    "ed": {"tadalafil", "sildenafil"},
+    "acne": {"tretinoin"},
+}
+
+REQUIRED_CLINICAL_ANSWERS = {
+    "glp1": (
+        "weight_lbs",
+        "height_in",
+        "diabetes",
+        "thyroid_history",
+        "pancreatitis_history",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+    "hair_loss": (
+        "duration",
+        "prior_treatment",
+        "scalp_condition",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+    "ed": (
+        "nitrate_use",
+        "heart_condition",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+    "acne": (
+        "current_treatment",
+        "pregnant_or_planning",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+    "refill": (
+        "medication_name",
+        "last_fill",
+        "condition_changed",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+    "multi_med": (
+        "medications",
+        "reason",
+        "medical_history",
+        "current_medications",
+        "allergies",
+    ),
+}
+
+YES_NO_ANSWERS = {
+    "diabetes",
+    "thyroid_history",
+    "pancreatitis_history",
+    "nitrate_use",
+    "heart_condition",
+    "pregnant_or_planning",
+    "condition_changed",
+}
+
+
+def _answer_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    return str(value).strip()
+
+
+def validate_clinical_intake(
+    category: str,
+    medication_category: Optional[str],
+    medical_answers: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Require category-specific clinical answers and a medication choice."""
+    answers = medical_answers if isinstance(medical_answers, dict) else {}
+    missing = [
+        key
+        for key in REQUIRED_CLINICAL_ANSWERS.get(category, ())
+        if not _answer_text(answers.get(key))
+    ]
+    if missing:
+        return {
+            "success": False,
+            "error": "clinical_answers_required",
+            "message": "Clinical questionnaire answers are required before review.",
+        }
+
+    for key in YES_NO_ANSWERS:
+        if key in REQUIRED_CLINICAL_ANSWERS.get(category, ()):
+            value = _answer_text(answers.get(key)).lower()
+            if value not in {"yes", "no", "true", "false"}:
+                return {
+                    "success": False,
+                    "error": "clinical_answers_invalid",
+                    "message": "Yes/no clinical answers must be yes or no.",
+                }
+
+    medication = (medication_category or "").strip().lower()
+    if not medication:
+        medication = _answer_text(answers.get("medication_name") or answers.get("medications")).lower()
+    if not medication:
+        return {
+            "success": False,
+            "error": "medication_required",
+            "message": "A preferred medication is required.",
+        }
+
+    allowed = CATEGORY_MEDICATIONS.get(category)
+    if allowed and medication not in allowed:
+        return {
+            "success": False,
+            "error": "invalid_medication",
+            "message": "Choose a medication offered for this visit type.",
+        }
+
+    return {"success": True, "medication_category": medication}
 
 CASH_PHARMACIES = [
     {"id": "costplus", "name": "Cost Plus Drugs", "description": "Mark Cuban's transparent pharmacy pricing"},
@@ -374,6 +511,11 @@ def submit_intake(
     
     if not consent_given:
         return {"success": False, "error": "consent_required", "message": "Patient consent is required to proceed."}
+
+    clinical = validate_clinical_intake(category, medication_category, medical_answers)
+    if not clinical.get("success"):
+        return clinical
+    medication_category = clinical["medication_category"]
     
     email = email.strip().lower()
     if not email or "@" not in email:
@@ -473,6 +615,23 @@ def submit_intake(
                             now,
                         ),
                     )
+                    _execute(
+                        conn,
+                        """
+                        INSERT INTO patient_credits (
+                            id, email, amount_cents, reason, source_intake_id, referred_email, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            _new_id(),
+                            referrer_email,
+                            REFERRAL_DISCOUNT_CENTS,
+                            "referral_reward",
+                            intake_id,
+                            email,
+                            now,
+                        ),
+                    )
                 _execute(conn, "RELEASE SAVEPOINT referral_usage")
             except Exception as exc:
                 if not _is_unique_violation(exc):
@@ -555,10 +714,18 @@ def get_referral_credit_cents(email: str) -> int:
     try:
         row = _fetchone(
             conn,
+            "SELECT COALESCE(SUM(amount_cents), 0) AS total FROM patient_credits WHERE lower(email) = ?",
+            (email,),
+        )
+        total = int((row or {}).get("total") or 0)
+        if total:
+            return total
+        legacy = _fetchone(
+            conn,
             "SELECT COALESCE(SUM(credit_cents), 0) AS total FROM async_rx_referral_credits WHERE lower(referrer_email) = ?",
             (email,),
         )
-        return int((row or {}).get("total") or 0)
+        return int((legacy or {}).get("total") or 0)
     finally:
         conn.close()
 
@@ -576,6 +743,11 @@ def delete_intakes_for_email(email: str) -> int:
         _execute(
             conn,
             "DELETE FROM async_rx_referral_credits WHERE lower(referrer_email) = ? OR lower(referred_email) = ?",
+            (email, email),
+        )
+        _execute(
+            conn,
+            "DELETE FROM patient_credits WHERE lower(email) = ? OR lower(referred_email) = ?",
             (email, email),
         )
         conn.commit()

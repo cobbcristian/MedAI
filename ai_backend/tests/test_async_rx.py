@@ -13,6 +13,79 @@ from main_simple import app
 
 client = TestClient(app)
 
+CLINICAL_ANSWERS = {
+    "glp1": {
+        "weight_lbs": "200",
+        "height_in": "70",
+        "diabetes": "no",
+        "thyroid_history": "no",
+        "pancreatitis_history": "no",
+        "medical_history": "none",
+        "current_medications": "none",
+        "allergies": "none",
+    },
+    "hair_loss": {
+        "duration": "2 years",
+        "prior_treatment": "none",
+        "scalp_condition": "none",
+        "medical_history": "none",
+        "current_medications": "none",
+        "allergies": "none",
+    },
+    "ed": {
+        "nitrate_use": "no",
+        "heart_condition": "no",
+        "medical_history": "none",
+        "current_medications": "none",
+        "allergies": "none",
+    },
+    "acne": {
+        "current_treatment": "none",
+        "pregnant_or_planning": "no",
+        "medical_history": "none",
+        "current_medications": "none",
+        "allergies": "none",
+    },
+    "refill": {
+        "medication_name": "atorvastatin 20mg",
+        "last_fill": "2026-10-01",
+        "condition_changed": "no",
+        "medical_history": "none",
+        "current_medications": "atorvastatin",
+        "allergies": "none",
+    },
+    "multi_med": {
+        "medications": "lisinopril, metformin",
+        "reason": "maintenance",
+        "medical_history": "none",
+        "current_medications": "lisinopril, metformin",
+        "allergies": "none",
+    },
+}
+
+CATEGORY_MEDICATION = {
+    "glp1": "semaglutide",
+    "hair_loss": "finasteride",
+    "ed": "tadalafil",
+    "acne": "tretinoin",
+    "refill": "atorvastatin 20mg",
+    "multi_med": "lisinopril, metformin",
+}
+
+
+def intake_payload(email, category="glp1", **extra):
+    payload = {
+        "email": email,
+        "state": "FL",
+        "category": category,
+        "medication_category": CATEGORY_MEDICATION[category],
+        "florida_resident_confirmed": True,
+        "consent_given": True,
+        "medical_answers": dict(CLINICAL_ANSWERS[category]),
+    }
+    payload.update(extra)
+    return payload
+
 
 class TestAsyncRxPricing:
     """Test public pricing endpoint."""
@@ -69,13 +142,7 @@ class TestReferralValidation:
     def test_validate_with_email_blocks_self_referral(self):
         import uuid
         email = f"self-preview-{uuid.uuid4().hex[:8]}@example.com"
-        created = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        created = client.post("/api/intake/submit", json=intake_payload(email))
         assert created.status_code == 200
         code = created.json()["your_referral_code"]
         r = client.get(f"/api/referrals/validate/{code}", params={"email": email})
@@ -121,6 +188,17 @@ class TestIntakeSubmission:
         assert r.status_code == 400
         assert "consent" in r.json()["detail"].lower()
 
+    def test_submit_requires_clinical_answers(self):
+        r = client.post("/api/intake/submit", json={
+            "email": "clinical@example.com",
+            "state": "FL",
+            "category": "glp1",
+            "florida_resident_confirmed": True,
+            "consent_given": True,
+        })
+        assert r.status_code == 400
+        assert "clinical" in r.json()["detail"].lower() or "medication" in r.json()["detail"].lower()
+
     def test_submit_validates_category(self):
         r = client.post("/api/intake/submit", json={
             "email": "test@example.com",
@@ -134,18 +212,12 @@ class TestIntakeSubmission:
     def test_submit_success_glp1(self):
         import uuid
         email = f"glp1-{uuid.uuid4().hex[:8]}@example.com"
-        r = client.post("/api/intake/submit", json={
-            "email": email,
-            "phone": "555-123-4567",
-            "state": "FL",
-            "category": "glp1",
-            "medication_category": "semaglutide",
-            "pharmacy_preference": "lillydirect",
-            "selected_pharmacy": "lillydirect",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "medical_answers": {"weight": 200, "height": 70, "diabetes": False},
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(
+            email,
+            phone="555-123-4567",
+            pharmacy_preference="lillydirect",
+            selected_pharmacy="lillydirect",
+        ))
         assert r.status_code == 200
         data = r.json()
         assert data["success"] is True
@@ -162,13 +234,7 @@ class TestIntakeSubmission:
     def test_submit_success_refill_correct_price(self):
         import uuid
         email = f"refill-{uuid.uuid4().hex[:8]}@example.com"
-        r = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "refill",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(email, "refill"))
         assert r.status_code == 200
         data = r.json()
         assert data["success"] is True
@@ -180,13 +246,7 @@ class TestIntakeSubmission:
         """Server must compute price from category, ignoring any client-supplied price."""
         import uuid
         email = f"price-{uuid.uuid4().hex[:8]}@example.com"
-        r = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(email, client_price_cents=1))
         assert r.status_code == 200
         data = r.json()
         assert data["base_price_cents"] == 4900
@@ -200,25 +260,12 @@ class TestReferralDiscounts:
         import uuid
         referrer_email = f"referrer-{uuid.uuid4().hex[:8]}@example.com"
         
-        r1 = client.post("/api/intake/submit", json={
-            "email": referrer_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(referrer_email))
         assert r1.status_code == 200
         referrer_code = r1.json()["your_referral_code"]
         
         patient_email = f"patient-{uuid.uuid4().hex[:8]}@example.com"
-        r2 = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": referrer_code,
-        })
+        r2 = client.post("/api/intake/submit", json=intake_payload(patient_email, referral_code=referrer_code))
         assert r2.status_code == 200
         data = r2.json()
         assert data["referral_applied"] is True
@@ -229,24 +276,11 @@ class TestReferralDiscounts:
         import uuid
         email = f"selfreferral-{uuid.uuid4().hex[:8]}@example.com"
         
-        r1 = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(email))
         assert r1.status_code == 200
         own_code = r1.json()["your_referral_code"]
         
-        r2 = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "refill",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": own_code,
-        })
+        r2 = client.post("/api/intake/submit", json=intake_payload(email, "refill", referral_code=own_code))
         assert r2.status_code == 200
         data = r2.json()
         assert data["referral_applied"] is False
@@ -257,35 +291,15 @@ class TestReferralDiscounts:
         import uuid
         referrer_email = f"referrer2-{uuid.uuid4().hex[:8]}@example.com"
         
-        r1 = client.post("/api/intake/submit", json={
-            "email": referrer_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(referrer_email))
         referrer_code = r1.json()["your_referral_code"]
         
         patient_email = f"patient2-{uuid.uuid4().hex[:8]}@example.com"
-        r2 = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": referrer_code,
-        })
+        r2 = client.post("/api/intake/submit", json=intake_payload(patient_email, referral_code=referrer_code))
         assert r2.json()["referral_applied"] is True
         assert r2.json()["discount_cents"] == 1500
         
-        r3 = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "refill",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": referrer_code,
-        })
+        r3 = client.post("/api/intake/submit", json=intake_payload(patient_email, "refill", referral_code=referrer_code))
         assert r3.status_code == 200
         data = r3.json()
         assert data["referral_applied"] is False
@@ -294,34 +308,15 @@ class TestReferralDiscounts:
     def test_referral_discount_first_visit_only(self):
         import uuid
         referrer_email = f"referrer3-{uuid.uuid4().hex[:8]}@example.com"
-        r1 = client.post("/api/intake/submit", json={
-            "email": referrer_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(referrer_email))
         referrer_code = r1.json()["your_referral_code"]
 
         patient_email = f"returning-{uuid.uuid4().hex[:8]}@example.com"
-        first = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        first = client.post("/api/intake/submit", json=intake_payload(patient_email))
         assert first.status_code == 200
         assert first.json()["discount_cents"] == 0
 
-        second = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "refill",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": referrer_code,
-        })
+        second = client.post("/api/intake/submit", json=intake_payload(patient_email, "refill", referral_code=referrer_code))
         assert second.status_code == 200
         data = second.json()
         assert data["referral_applied"] is False
@@ -333,25 +328,12 @@ class TestReferralDiscounts:
         from async_rx_store import get_referral_credit_cents
 
         referrer_email = f"credit-{uuid.uuid4().hex[:8]}@example.com"
-        r1 = client.post("/api/intake/submit", json={
-            "email": referrer_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(referrer_email))
         referrer_code = r1.json()["your_referral_code"]
         assert get_referral_credit_cents(referrer_email) == 0
 
         patient_email = f"credit-patient-{uuid.uuid4().hex[:8]}@example.com"
-        r2 = client.post("/api/intake/submit", json={
-            "email": patient_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "referral_code": referrer_code,
-        })
+        r2 = client.post("/api/intake/submit", json=intake_payload(patient_email, referral_code=referrer_code))
         assert r2.status_code == 200
         assert r2.json()["referral_applied"] is True
         assert get_referral_credit_cents(referrer_email) == 1500
@@ -362,13 +344,7 @@ class TestReferralDiscounts:
         from async_rx_store import submit_intake
 
         referrer_email = f"race-referrer-{uuid.uuid4().hex[:8]}@example.com"
-        created = client.post("/api/intake/submit", json={
-            "email": referrer_email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        created = client.post("/api/intake/submit", json=intake_payload(referrer_email))
         referrer_code = created.json()["your_referral_code"]
         patient_email = f"race-patient-{uuid.uuid4().hex[:8]}@example.com"
 
@@ -378,12 +354,12 @@ class TestReferralDiscounts:
                 phone=None,
                 state="FL",
                 category="glp1",
-                medication_category=None,
+                medication_category="semaglutide",
                 pharmacy_preference=None,
                 selected_pharmacy=None,
                 florida_resident_confirmed=True,
                 consent_given=True,
-                medical_answers=None,
+                medical_answers=dict(CLINICAL_ANSWERS["glp1"]),
                 referral_code=referrer_code,
             )
 
@@ -418,13 +394,7 @@ class TestPIIProtection:
         import uuid
         email = f"pii-{uuid.uuid4().hex[:8]}@example.com"
         
-        r1 = client.post("/api/intake/submit", json={
-            "email": email,
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r1 = client.post("/api/intake/submit", json=intake_payload(email))
         assert r1.status_code == 200
         lookup_token = r1.json().get("lookup_token")
         
@@ -444,52 +414,25 @@ class TestAllIntakeCategories:
 
     def test_hair_loss_intake(self):
         import uuid
-        r = client.post("/api/intake/submit", json={
-            "email": f"hair-{uuid.uuid4().hex[:8]}@example.com",
-            "state": "FL",
-            "category": "hair_loss",
-            "medication_category": "finasteride",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(f"hair-{uuid.uuid4().hex[:8]}@example.com", "hair_loss"))
         assert r.status_code == 200
         assert r.json()["base_price_cents"] == 4900
 
     def test_ed_intake(self):
         import uuid
-        r = client.post("/api/intake/submit", json={
-            "email": f"ed-{uuid.uuid4().hex[:8]}@example.com",
-            "state": "FL",
-            "category": "ed",
-            "medication_category": "tadalafil",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(f"ed-{uuid.uuid4().hex[:8]}@example.com", "ed"))
         assert r.status_code == 200
         assert r.json()["base_price_cents"] == 4900
 
     def test_acne_intake(self):
         import uuid
-        r = client.post("/api/intake/submit", json={
-            "email": f"acne-{uuid.uuid4().hex[:8]}@example.com",
-            "state": "FL",
-            "category": "acne",
-            "medication_category": "tretinoin",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(f"acne-{uuid.uuid4().hex[:8]}@example.com", "acne"))
         assert r.status_code == 200
         assert r.json()["base_price_cents"] == 4900
 
     def test_multi_med_intake(self):
         import uuid
-        r = client.post("/api/intake/submit", json={
-            "email": f"multi-{uuid.uuid4().hex[:8]}@example.com",
-            "state": "FL",
-            "category": "multi_med",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-        })
+        r = client.post("/api/intake/submit", json=intake_payload(f"multi-{uuid.uuid4().hex[:8]}@example.com", "multi_med"))
         assert r.status_code == 200
         assert r.json()["base_price_cents"] == 6900
 
@@ -517,15 +460,7 @@ class TestAccountDeletion:
             token = login.json().get("accessToken")
         headers = {"Authorization": f"Bearer {token}"}
 
-        submitted = client.post("/api/intake/submit", json={
-            "email": email,
-            "phone": "555-0100",
-            "state": "FL",
-            "category": "glp1",
-            "florida_resident_confirmed": True,
-            "consent_given": True,
-            "medical_answers": {"weight_lbs": "180"},
-        })
+        submitted = client.post("/api/intake/submit", json=intake_payload(email, phone="555-0100"))
         assert submitted.status_code == 200
 
         deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
@@ -535,6 +470,10 @@ class TestAccountDeletion:
         conn = _get_conn()
         try:
             leftover = _fetchone(conn, "SELECT id FROM async_rx_intakes WHERE lower(email) = ?", (email,))
+            leftover_code = _fetchone(conn, "SELECT id FROM async_rx_referral_codes WHERE lower(owner_email) = ?", (email,))
+            leftover_usage = _fetchone(conn, "SELECT id FROM async_rx_referral_usages WHERE lower(used_by_email) = ?", (email,))
         finally:
             conn.close()
         assert leftover is None
+        assert leftover_code is None
+        assert leftover_usage is None
