@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Card,
-  CardContent,
   Checkbox,
   Container,
   FormControl,
@@ -18,13 +17,17 @@ import {
   Typography,
 } from '@mui/material';
 import { Check, LocalPharmacy, Share } from '@mui/icons-material';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ASYNC_RX_PRICING, CASH_PHARMACIES } from '../../data/memberships';
 import api, { getApiErrorMessage } from '../../services/api';
+import { appPath, appUrl } from '../../utils/appPaths';
+
+const REFERRAL_STORAGE_KEY = 'medai_referral_code';
 
 const categoryMapping = {
   glp1: 'glp1',
   hair: 'hair_loss',
+  hair_loss: 'hair_loss',
   ed: 'ed',
   acne: 'acne',
   refill: 'refill',
@@ -32,25 +35,53 @@ const categoryMapping = {
   multi_med: 'multi_med',
 };
 
+const QUESTIONNAIRES = {
+  glp1: [
+    { key: 'weight_lbs', label: 'Current weight (lbs)', type: 'number', required: true },
+    { key: 'height_in', label: 'Height (inches)', type: 'number', required: true },
+    { key: 'diabetes', label: 'Have you been diagnosed with diabetes?', type: 'yesno', required: true },
+    { key: 'thyroid_history', label: 'Personal or family history of medullary thyroid cancer or MEN2?', type: 'yesno', required: true },
+  ],
+  hair_loss: [
+    { key: 'duration', label: 'How long have you noticed hair loss?', type: 'text', required: true },
+    { key: 'prior_treatment', label: 'Any prior hair-loss treatment?', type: 'text', required: true },
+  ],
+  ed: [
+    { key: 'nitrate_use', label: 'Do you take nitrate medications?', type: 'yesno', required: true },
+    { key: 'heart_condition', label: 'Any heart condition or chest pain with activity?', type: 'yesno', required: true },
+  ],
+  acne: [
+    { key: 'current_treatment', label: 'Current acne treatments', type: 'text', required: true },
+    { key: 'pregnant_or_planning', label: 'Pregnant, breastfeeding, or planning pregnancy?', type: 'yesno', required: true },
+  ],
+  refill: [
+    { key: 'medication_name', label: 'Medication name and strength', type: 'text', required: true },
+    { key: 'last_fill', label: 'Approximate date of last fill', type: 'text', required: true },
+  ],
+  multi_med: [
+    { key: 'medications', label: 'Medications requested', type: 'text', required: true },
+    { key: 'reason', label: 'Reason for this visit', type: 'text', required: true },
+  ],
+};
+
+const referralMessage = (validation) => {
+  if (!validation) return '';
+  if (validation.valid) return `Code applied! ${validation.discount_display} will be deducted.`;
+  if (validation.reason === 'self_referral') return 'You cannot use your own referral code.';
+  if (validation.reason === 'already_used') return 'You have already used a referral code.';
+  if (validation.reason === 'not_first_visit') return 'Referral discounts apply to a first async Rx visit only.';
+  return 'Invalid referral code.';
+};
+
 const IntakePage = () => {
   const { category: urlCategory } = useParams();
-  const location = useLocation();
   const navigate = useNavigate();
-  
+
   const category = categoryMapping[urlCategory] || urlCategory;
   const pricing = ASYNC_RX_PRICING[category];
-  
-  const [storedReferralCode, setStoredReferralCode] = useState('');
+  const questions = QUESTIONNAIRES[category] || [];
+
   const [referralValidation, setReferralValidation] = useState(null);
-  
-  useEffect(() => {
-    const stored = sessionStorage.getItem('medai_referral_code');
-    if (stored) {
-      setStoredReferralCode(stored);
-      validateReferralCode(stored);
-    }
-  }, []);
-  
   const [formData, setFormData] = useState({
     email: '',
     phone: '',
@@ -58,66 +89,99 @@ const IntakePage = () => {
     floridaResidentConfirmed: false,
     consentGiven: false,
     selectedPharmacy: '',
+    medicationCategory: '',
     referralCode: '',
     medicalAnswers: {},
   });
-  
+
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
-  
-  const validateReferralCode = async (code) => {
+
+  const validateReferralCode = async (code, email) => {
     if (!code || code.length < 4) {
       setReferralValidation(null);
       return;
     }
     try {
-      const { data } = await api.get(`/api/referrals/validate/${code}`);
+      const params = email && email.includes('@') ? { email } : undefined;
+      const { data } = await api.get(`/api/referrals/validate/${code}`, { params });
       setReferralValidation(data);
+      if (!data.valid) {
+        sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+      }
     } catch (e) {
       setReferralValidation({ valid: false, reason: 'error' });
+      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
     }
   };
-  
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
+    if (stored) {
+      setFormData((prev) => ({ ...prev, referralCode: stored }));
+      validateReferralCode(stored);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (formData.referralCode && formData.email.includes('@')) {
+      validateReferralCode(formData.referralCode, formData.email);
+    }
+  }, [formData.email, formData.referralCode]);
+
   const handleReferralCodeChange = (code) => {
-    setFormData((prev) => ({ ...prev, referralCode: code }));
-    if (code.length >= 4) {
-      validateReferralCode(code);
+    const next = code.toUpperCase();
+    setFormData((prev) => ({ ...prev, referralCode: next }));
+    if (next) {
+      sessionStorage.setItem(REFERRAL_STORAGE_KEY, next);
     } else {
+      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
       setReferralValidation(null);
     }
   };
-  
+
   const calculateFinalPrice = () => {
     if (!pricing) return 0;
     const base = pricing.priceCents;
     const discount = referralValidation?.valid ? (referralValidation.discount_cents || 1500) : 0;
     return Math.max(0, base - discount);
   };
-  
+
+  const questionnaireComplete = questions.every((question) => {
+    const value = formData.medicalAnswers[question.key];
+    return !question.required || (value !== undefined && String(value).trim() !== '');
+  });
+  const medicationRequired = (pricing?.medications || []).length > 0;
+  const canSubmit =
+    formData.floridaResidentConfirmed &&
+    formData.consentGiven &&
+    questionnaireComplete &&
+    (!medicationRequired || Boolean(formData.medicationCategory));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
-    
+
     try {
       const payload = {
         email: formData.email,
         phone: formData.phone || null,
         state: formData.state,
         category: category,
-        medication_category: null,
+        medication_category: formData.medicationCategory || formData.medicalAnswers.medication_name || null,
         pharmacy_preference: formData.selectedPharmacy || null,
         selected_pharmacy: formData.selectedPharmacy || null,
         florida_resident_confirmed: formData.floridaResidentConfirmed,
         consent_given: formData.consentGiven,
         medical_answers: formData.medicalAnswers,
-        referral_code: formData.referralCode || storedReferralCode || null,
+        referral_code: formData.referralCode || null,
       };
-      
+
       const { data } = await api.post('/api/intake/submit', payload);
       setResult(data);
-      sessionStorage.removeItem('medai_referral_code');
+      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
     } catch (e) {
       const msg = getApiErrorMessage(e);
       setError(msg);
@@ -125,7 +189,7 @@ const IntakePage = () => {
       setSubmitting(false);
     }
   };
-  
+
   if (!pricing) {
     return (
       <Container maxWidth="md" sx={{ py: 8 }}>
@@ -139,7 +203,7 @@ const IntakePage = () => {
       </Container>
     );
   }
-  
+
   if (result?.success) {
     return (
       <Container maxWidth="md" sx={{ py: 8 }}>
@@ -152,7 +216,7 @@ const IntakePage = () => {
             Your {result.category_name} async Rx request has been submitted.
             A Florida-licensed clinician will review your information.
           </Typography>
-          
+
           <Card sx={{ bgcolor: 'primary.light', p: 3, mb: 3, textAlign: 'left' }}>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>Visit Summary</Typography>
             <Grid container spacing={2}>
@@ -178,14 +242,14 @@ const IntakePage = () => {
               </Grid>
             </Grid>
           </Card>
-          
+
           <Card sx={{ bgcolor: 'secondary.light', p: 3, mb: 3 }}>
             <Share sx={{ mb: 1 }} />
             <Typography variant="h6" sx={{ mb: 1 }}>
               Give $15, Get $15
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Share your referral code with friends. They get $15 off their first visit, and you'll receive $15 credit.
+              Share your referral code with friends. They get $15 off their first visit, and $15 credit is recorded for you.
             </Typography>
             <Box sx={{ bgcolor: 'background.paper', p: 2, borderRadius: 1, mb: 2 }}>
               <Typography variant="h4" sx={{ fontFamily: 'monospace', letterSpacing: 2 }}>
@@ -195,19 +259,20 @@ const IntakePage = () => {
             <Button
               variant="outlined"
               onClick={() => {
-                const url = `${window.location.origin}/r/${result.your_referral_code}`;
-                navigator.clipboard?.writeText(url);
+                navigator.clipboard?.writeText(appUrl(`/r/${result.your_referral_code}`));
               }}
             >
               Copy Referral Link
             </Button>
           </Card>
-          
+
           <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
             <strong>Payment:</strong> ${(result.final_price_cents / 100).toFixed(2)} will be collected upon review approval.
-            You'll receive an email with payment instructions.
+            {result.email_sent
+              ? " You'll receive an email with payment instructions."
+              : ' Keep this confirmation for your records.'}
           </Alert>
-          
+
           <Button variant="contained" onClick={() => navigate('/')}>
             Return to Home
           </Button>
@@ -215,9 +280,9 @@ const IntakePage = () => {
       </Container>
     );
   }
-  
+
   const finalPrice = calculateFinalPrice();
-  
+
   return (
     <Container maxWidth="md" sx={{ py: { xs: 4, md: 8 } }}>
       <Typography
@@ -237,13 +302,13 @@ const IntakePage = () => {
       <Typography color="text.secondary" sx={{ mb: 4 }}>
         {pricing.description}
       </Typography>
-      
+
       {error && (
         <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError(null)}>
           {error}
         </Alert>
       )}
-      
+
       <form onSubmit={handleSubmit}>
         <Grid container spacing={3}>
           <Grid item xs={12} md={8}>
@@ -284,7 +349,65 @@ const IntakePage = () => {
                 </Grid>
               </Grid>
             </Card>
-            
+
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Clinical Questionnaire</Typography>
+              {medicationRequired && (
+                <FormControl fullWidth required sx={{ mb: 2 }}>
+                  <InputLabel>Medication</InputLabel>
+                  <Select
+                    value={formData.medicationCategory}
+                    label="Medication"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, medicationCategory: e.target.value }))}
+                  >
+                    {pricing.medications.map((med) => (
+                      <MenuItem key={med} value={med.toLowerCase()}>
+                        {med}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              <Grid container spacing={2}>
+                {questions.map((question) => (
+                  <Grid item xs={12} key={question.key}>
+                    {question.type === 'yesno' ? (
+                      <FormControl fullWidth required={question.required}>
+                        <InputLabel>{question.label}</InputLabel>
+                        <Select
+                          value={formData.medicalAnswers[question.key] || ''}
+                          label={question.label}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              medicalAnswers: { ...prev.medicalAnswers, [question.key]: e.target.value },
+                            }))
+                          }
+                        >
+                          <MenuItem value="yes">Yes</MenuItem>
+                          <MenuItem value="no">No</MenuItem>
+                        </Select>
+                      </FormControl>
+                    ) : (
+                      <TextField
+                        fullWidth
+                        required={question.required}
+                        type={question.type === 'number' ? 'number' : 'text'}
+                        label={question.label}
+                        value={formData.medicalAnswers[question.key] || ''}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            medicalAnswers: { ...prev.medicalAnswers, [question.key]: e.target.value },
+                          }))
+                        }
+                      />
+                    )}
+                  </Grid>
+                ))}
+              </Grid>
+            </Card>
+
             <Card sx={{ p: 3, mb: 3 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>
                 <LocalPharmacy sx={{ mr: 1, verticalAlign: 'middle' }} />
@@ -306,14 +429,14 @@ const IntakePage = () => {
                 <FormHelperText>Your prescription will be routed to this cash pharmacy</FormHelperText>
               </FormControl>
             </Card>
-            
+
             <Card sx={{ p: 3, mb: 3 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>Referral Code (Optional)</Typography>
               <TextField
                 fullWidth
                 label="Referral Code"
-                value={formData.referralCode || storedReferralCode}
-                onChange={(e) => handleReferralCodeChange(e.target.value.toUpperCase())}
+                value={formData.referralCode}
+                onChange={(e) => handleReferralCodeChange(e.target.value)}
                 placeholder="Enter code for $15 off"
                 inputProps={{ style: { textTransform: 'uppercase' } }}
               />
@@ -322,17 +445,11 @@ const IntakePage = () => {
                   severity={referralValidation.valid ? 'success' : 'warning'}
                   sx={{ mt: 2 }}
                 >
-                  {referralValidation.valid
-                    ? `Code applied! ${referralValidation.discount_display} will be deducted.`
-                    : referralValidation.reason === 'self_referral'
-                    ? 'You cannot use your own referral code.'
-                    : referralValidation.reason === 'already_used'
-                    ? 'You have already used this referral code.'
-                    : 'Invalid referral code.'}
+                  {referralMessage(referralValidation)}
                 </Alert>
               )}
             </Card>
-            
+
             <Card sx={{ p: 3, mb: 3 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>Required Confirmations</Typography>
               <FormControlLabel
@@ -357,30 +474,30 @@ const IntakePage = () => {
                   <Typography variant="body2">
                     I consent to an async clinical review and understand this is not a substitute
                     for in-person medical care. I agree to the{' '}
-                    <a href="/terms" target="_blank" rel="noopener">Terms of Service</a> and{' '}
-                    <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.
+                    <a href={appPath('/terms')} target="_blank" rel="noopener">Terms of Service</a> and{' '}
+                    <a href={appPath('/privacy')} target="_blank" rel="noopener">Privacy Policy</a>.
                   </Typography>
                 }
               />
             </Card>
           </Grid>
-          
+
           <Grid item xs={12} md={4}>
             <Card sx={{ p: 3, position: 'sticky', top: 100 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>Order Summary</Typography>
-              
+
               <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
                 <Typography>{pricing.name}</Typography>
                 <Typography>${(pricing.priceCents / 100).toFixed(2)}</Typography>
               </Box>
-              
+
               {referralValidation?.valid && (
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, color: 'success.main' }}>
                   <Typography>Referral Discount</Typography>
                   <Typography>-${(referralValidation.discount_cents / 100).toFixed(2)}</Typography>
                 </Box>
               )}
-              
+
               <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 2, mt: 2 }}>
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
                   <Typography variant="h6">Total Due</Typography>
@@ -389,17 +506,17 @@ const IntakePage = () => {
                   </Typography>
                 </Box>
               </Box>
-              
+
               <Button
                 type="submit"
                 variant="contained"
                 fullWidth
                 size="large"
-                disabled={submitting || !formData.floridaResidentConfirmed || !formData.consentGiven}
+                disabled={submitting || !canSubmit}
               >
                 {submitting ? 'Submitting...' : `Submit Async Rx Request ($${(finalPrice / 100).toFixed(2)} due upon review)`}
               </Button>
-              
+
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
                 Payment collected upon clinician review approval
               </Typography>

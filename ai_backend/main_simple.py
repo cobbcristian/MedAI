@@ -792,6 +792,15 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             status_code=500,
             detail="Chat records could not be deleted. The account was kept so you can retry.",
         )
+    try:
+        from async_rx_store import delete_intakes_for_email
+        account_email = str(current_user.get("email") or "").strip()
+        async_rx_deleted = delete_intakes_for_email(account_email) if account_email else 0
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Async Rx records could not be deleted. The account was kept so you can retry.",
+        )
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)
     _insurance_store.get("claims", {}).pop(uid, None)
@@ -814,7 +823,7 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     return {
         "success": True,
         "deleted": user_deleted,
-        "removed": {**consumer_counts, "chat_messages": chat_deleted},
+        "removed": {**consumer_counts, "chat_messages": chat_deleted, "async_rx_intakes": async_rx_deleted},
         "message": "Your MedAI account and associated health records have been permanently deleted.",
     }
 

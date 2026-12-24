@@ -9,10 +9,12 @@ import {
   Grid,
   Typography,
 } from '@mui/material';
-import { CardGiftcard, Check } from '@mui/icons-material';
+import { CardGiftcard } from '@mui/icons-material';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ASYNC_RX_PRICING } from '../../data/memberships';
 import api from '../../services/api';
+
+const REFERRAL_STORAGE_KEY = 'medai_referral_code';
 
 const ReferralLandingPage = () => {
   const { referralCode } = useParams();
@@ -23,6 +25,7 @@ const ReferralLandingPage = () => {
   useEffect(() => {
     const validateCode = async () => {
       if (!referralCode) {
+        sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
         setValidation({ valid: false, reason: 'no_code' });
         setLoading(false);
         return;
@@ -32,9 +35,12 @@ const ReferralLandingPage = () => {
         const { data } = await api.get(`/api/referrals/validate/${referralCode}`);
         setValidation(data);
         if (data.valid) {
-          sessionStorage.setItem('medai_referral_code', referralCode.toUpperCase());
+          sessionStorage.setItem(REFERRAL_STORAGE_KEY, referralCode.toUpperCase());
+        } else {
+          sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
         }
       } catch (e) {
+        sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
         setValidation({ valid: false, reason: 'error' });
       } finally {
         setLoading(false);

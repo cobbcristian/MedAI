@@ -120,12 +120,24 @@ def init_async_rx_schema() -> None:
                 updated_at TEXT NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS async_rx_referral_credits (
+                id TEXT PRIMARY KEY,
+                referrer_email TEXT NOT NULL,
+                referred_email TEXT NOT NULL,
+                intake_id TEXT NOT NULL UNIQUE,
+                credit_cents INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
         ]
         for statement in statements:
             _execute(conn, statement)
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_code ON async_rx_referral_codes (code)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_email ON async_rx_referral_codes (owner_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_usages_code ON async_rx_referral_usages (referral_code_id)")
+        _execute(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_usages_email ON async_rx_referral_usages (used_by_email)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_credits_referrer ON async_rx_referral_credits (referrer_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_email ON async_rx_intakes (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_lookup ON async_rx_intakes (lookup_token)")
         conn.commit()
@@ -168,20 +180,24 @@ def get_pricing_catalog() -> Dict[str, Any]:
     }
 
 
-def validate_referral_code(code: str) -> Dict[str, Any]:
-    """Validate a referral code. Returns {valid: bool, ...}"""
+def validate_referral_code(code: str, patient_email: Optional[str] = None) -> Dict[str, Any]:
+    """Validate a referral code. Returns {valid: bool, ...}
+
+    When patient_email is provided, also apply self-referral, reuse, and first-visit rules
+    so the intake form can preview the same price the server will charge.
+    """
     if not code or not isinstance(code, str):
         return {"valid": False, "reason": "empty_code"}
     code = code.strip().upper()
     if len(code) < 4:
         return {"valid": False, "reason": "invalid_format"}
-    
+
     conn = _get_conn()
     try:
         row = _fetchone(conn, "SELECT * FROM async_rx_referral_codes WHERE code = ?", (code,))
         if not row:
             return {"valid": False, "reason": "not_found"}
-        return {
+        result = {
             "valid": True,
             "code": row["code"],
             "discount_cents": REFERRAL_DISCOUNT_CENTS,
@@ -189,6 +205,17 @@ def validate_referral_code(code: str) -> Dict[str, Any]:
         }
     finally:
         conn.close()
+
+    email = (patient_email or "").strip().lower()
+    if email and "@" in email:
+        eligibility = check_referral_eligibility(code, email)
+        if not eligibility.get("eligible"):
+            return {
+                "valid": False,
+                "reason": eligibility.get("reason") or "not_eligible",
+                "code": code,
+            }
+    return result
 
 
 def get_or_create_referral_code(email: str) -> Dict[str, Any]:
@@ -219,15 +246,23 @@ def get_or_create_referral_code(email: str) -> Dict[str, Any]:
         conn.close()
 
 
-def check_referral_eligibility(referrer_code: str, patient_email: str) -> Dict[str, Any]:
-    """Check if patient can use this referral code (no self-referral, no repeat use)."""
+def check_referral_eligibility(
+    referrer_code: str,
+    patient_email: str,
+    conn=None,
+) -> Dict[str, Any]:
+    """Check if patient can use this referral code.
+
+    Blocks self-referral, reuse, and any discount after the patient's first intake.
+    """
     if not referrer_code:
         return {"eligible": True, "discount_cents": 0, "reason": "no_code"}
-    
+
     referrer_code = referrer_code.strip().upper()
     patient_email = patient_email.strip().lower()
-    
-    conn = _get_conn()
+    owns_conn = conn is None
+    if owns_conn:
+        conn = _get_conn()
     try:
         code_row = _fetchone(
             conn,
@@ -236,21 +271,29 @@ def check_referral_eligibility(referrer_code: str, patient_email: str) -> Dict[s
         )
         if not code_row:
             return {"eligible": False, "discount_cents": 0, "reason": "invalid_code"}
-        
+
         if code_row["owner_email"].lower() == patient_email:
             return {"eligible": False, "discount_cents": 0, "reason": "self_referral"}
-        
+
         existing_use = _fetchone(
             conn,
             """
             SELECT id FROM async_rx_referral_usages
-            WHERE referral_code_id = ? AND lower(used_by_email) = ?
+            WHERE lower(used_by_email) = ?
             """,
-            (code_row["id"], patient_email),
+            (patient_email,),
         )
         if existing_use:
             return {"eligible": False, "discount_cents": 0, "reason": "already_used"}
-        
+
+        prior_intake = _fetchone(
+            conn,
+            "SELECT id FROM async_rx_intakes WHERE lower(email) = ?",
+            (patient_email,),
+        )
+        if prior_intake:
+            return {"eligible": False, "discount_cents": 0, "reason": "not_first_visit"}
+
         return {
             "eligible": True,
             "discount_cents": REFERRAL_DISCOUNT_CENTS,
@@ -258,7 +301,8 @@ def check_referral_eligibility(referrer_code: str, patient_email: str) -> Dict[s
             "referrer_email": code_row["owner_email"],
         }
     finally:
-        conn.close()
+        if owns_conn:
+            conn.close()
 
 
 def calculate_visit_price(
@@ -284,7 +328,7 @@ def calculate_visit_price(
     eligibility = check_referral_eligibility(referral_code, patient_email)
     discount = eligibility.get("discount_cents", 0) if eligibility.get("eligible") else 0
     final = max(0, base_price - discount)
-    
+
     return {
         "valid": True,
         "base_price_cents": base_price,
@@ -293,6 +337,14 @@ def calculate_visit_price(
         "referral_applied": discount > 0,
         "referral_eligibility": eligibility,
     }
+
+
+def _is_unique_violation(exc: Exception) -> bool:
+    name = type(exc).__name__
+    if name in {"IntegrityError", "UniqueViolation"}:
+        return True
+    message = str(exc).lower()
+    return "unique" in message or "duplicate" in message
 
 
 def submit_intake(
@@ -327,18 +379,29 @@ def submit_intake(
     if not email or "@" not in email:
         return {"success": False, "error": "invalid_email"}
     
-    pricing = calculate_visit_price(category, referral_code, email)
-    if not pricing.get("valid"):
-        return {"success": False, "error": pricing.get("error", "pricing_error")}
-    
+    if category not in ASYNC_RX_PRICING:
+        return {"success": False, "error": "invalid_category"}
+
     patient_referral = get_or_create_referral_code(email)
-    
+    base_price = ASYNC_RX_PRICING[category]["price_cents"]
+
     conn = _get_conn()
     try:
+        if not _use_pg():
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+
+        eligibility = {"eligible": False, "discount_cents": 0, "reason": "no_code"}
+        if referral_code:
+            eligibility = check_referral_eligibility(referral_code, email, conn=conn)
+        discount = eligibility.get("discount_cents", 0) if eligibility.get("eligible") else 0
+        final_price = max(0, base_price - discount)
+        referral_applied = discount > 0
+
         intake_id = _new_id()
         lookup_token = secrets.token_urlsafe(32)
         now = _now()
-        
+
         _execute(
             conn,
             """
@@ -360,9 +423,9 @@ def submit_intake(
                 medication_category,
                 pharmacy_preference,
                 selected_pharmacy,
-                pricing["base_price_cents"],
-                pricing["discount_cents"],
-                pricing["final_price_cents"],
+                base_price,
+                discount,
+                final_price,
                 referral_code.strip().upper() if referral_code else None,
                 patient_referral["code"],
                 1 if florida_resident_confirmed else 0,
@@ -373,40 +436,83 @@ def submit_intake(
                 now,
             ),
         )
-        
-        if pricing.get("referral_applied") and pricing.get("referral_eligibility", {}).get("referral_code_id"):
-            _execute(
-                conn,
-                """
-                INSERT INTO async_rx_referral_usages (id, referral_code_id, used_by_email, intake_id, discount_cents, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    _new_id(),
-                    pricing["referral_eligibility"]["referral_code_id"],
-                    email,
-                    intake_id,
-                    pricing["discount_cents"],
-                    now,
-                ),
-            )
-        
+
+        if referral_applied and eligibility.get("referral_code_id"):
+            _execute(conn, "SAVEPOINT referral_usage")
+            try:
+                _execute(
+                    conn,
+                    """
+                    INSERT INTO async_rx_referral_usages (id, referral_code_id, used_by_email, intake_id, discount_cents, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        _new_id(),
+                        eligibility["referral_code_id"],
+                        email,
+                        intake_id,
+                        discount,
+                        now,
+                    ),
+                )
+                referrer_email = (eligibility.get("referrer_email") or "").strip().lower()
+                if referrer_email:
+                    _execute(
+                        conn,
+                        """
+                        INSERT INTO async_rx_referral_credits (
+                            id, referrer_email, referred_email, intake_id, credit_cents, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            _new_id(),
+                            referrer_email,
+                            email,
+                            intake_id,
+                            REFERRAL_DISCOUNT_CENTS,
+                            now,
+                        ),
+                    )
+                _execute(conn, "RELEASE SAVEPOINT referral_usage")
+            except Exception as exc:
+                if not _is_unique_violation(exc):
+                    raise
+                _execute(conn, "ROLLBACK TO SAVEPOINT referral_usage")
+                discount = 0
+                final_price = base_price
+                referral_applied = False
+                _execute(
+                    conn,
+                    """
+                    UPDATE async_rx_intakes
+                    SET discount_cents = ?, final_price_cents = ?, referral_code_used = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (0, base_price, None, now, intake_id),
+                )
+
         conn.commit()
-        
+
         return {
             "success": True,
             "intake_id": intake_id,
             "lookup_token": lookup_token,
             "category": category,
             "category_name": ASYNC_RX_PRICING[category]["name"],
-            "base_price_cents": pricing["base_price_cents"],
-            "discount_cents": pricing["discount_cents"],
-            "final_price_cents": pricing["final_price_cents"],
-            "referral_applied": pricing.get("referral_applied", False),
+            "base_price_cents": base_price,
+            "discount_cents": discount,
+            "final_price_cents": final_price,
+            "referral_applied": referral_applied,
             "your_referral_code": patient_referral["code"],
             "status": "pending_review",
-            "message": f"Your async Rx request has been submitted. Payment of ${pricing['final_price_cents'] / 100:.2f} will be collected upon review.",
+            "message": f"Your async Rx request has been submitted. Payment of ${final_price / 100:.2f} will be collected upon review.",
         }
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
 
@@ -440,15 +546,38 @@ def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
+def get_referral_credit_cents(email: str) -> int:
+    """Return unused recorded referral credit for a referrer email."""
+    email = (email or "").strip().lower()
+    if not email:
+        return 0
+    conn = _get_conn()
+    try:
+        row = _fetchone(
+            conn,
+            "SELECT COALESCE(SUM(credit_cents), 0) AS total FROM async_rx_referral_credits WHERE lower(referrer_email) = ?",
+            (email,),
+        )
+        return int((row or {}).get("total") or 0)
+    finally:
+        conn.close()
+
+
 def delete_intakes_for_email(email: str) -> int:
     """Delete all intakes for an email (for account deletion). Returns count deleted."""
     email = email.strip().lower()
+    init_async_rx_schema()
     conn = _get_conn()
     try:
         result = _execute(conn, "DELETE FROM async_rx_intakes WHERE lower(email) = ?", (email,))
         count = result.rowcount if hasattr(result, "rowcount") else 0
         _execute(conn, "DELETE FROM async_rx_referral_codes WHERE lower(owner_email) = ?", (email,))
         _execute(conn, "DELETE FROM async_rx_referral_usages WHERE lower(used_by_email) = ?", (email,))
+        _execute(
+            conn,
+            "DELETE FROM async_rx_referral_credits WHERE lower(referrer_email) = ? OR lower(referred_email) = ?",
+            (email, email),
+        )
         conn.commit()
         return count
     finally:

@@ -2,7 +2,10 @@
 
 Public endpoints with rate limiting, designed to NOT trigger 401 redirects on the frontend.
 """
-from fastapi import APIRouter, HTTPException, Request
+import logging
+import os
+
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +21,8 @@ from async_rx_store import (
     submit_intake,
     validate_referral_code,
 )
+
+logger = logging.getLogger("medai")
 
 router = APIRouter(prefix="/api", tags=["async-rx"])
 
@@ -74,9 +79,16 @@ async def get_pricing(request: Request):
 
 @router.get("/referrals/validate/{code}")
 @limiter.limit("30/minute")
-async def validate_referral(request: Request, code: str):
-    """Validate a referral code. Returns {valid: bool, ...}. Never errors on invalid codes."""
-    result = validate_referral_code(code)
+async def validate_referral(
+    request: Request,
+    code: str,
+    email: Optional[str] = Query(None),
+):
+    """Validate a referral code. Returns {valid: bool, ...}. Never errors on invalid codes.
+
+    Pass email to preview self-referral, reuse, and first-visit eligibility.
+    """
+    result = validate_referral_code(code, email)
     return result
 
 
@@ -111,8 +123,29 @@ async def intake_submit(request: Request, req: IntakeSubmitRequest):
             status_code=400,
             detail=result.get("message") or result.get("error", "Submission failed"),
         )
-    
+
+    result["email_sent"] = await _send_intake_confirmation_email(req.email, result)
     return result
+
+
+async def _send_intake_confirmation_email(email: str, result: Dict[str, Any]) -> bool:
+    if not (os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL")):
+        return False
+    try:
+        from services.outreach_email import send_resend_email
+        amount = (result.get("final_price_cents") or 0) / 100
+        sent = await send_resend_email(
+            email,
+            "MedAI async Rx request received",
+            (
+                f"Your {result.get('category_name') or 'async Rx'} request is pending clinician review. "
+                f"Payment of ${amount:.2f} will be collected upon review approval."
+            ),
+        )
+        return not bool((sent or {}).get("dry_run"))
+    except Exception:
+        logger.exception("Async Rx confirmation email send failed")
+        return False
 
 
 @router.get("/intake/confirm/{lookup_token}")
