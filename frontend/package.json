@@ -2,7 +2,7 @@
   "name": "medai-healthcare-platform",
   "version": "2.0.0",
   "description": "MedAI — consumer preventive health platform: bloodwork, imaging, personalized treatments, and AI insights",
-  "homepage": ".",
+  "homepage": "/",
   "private": true,
   "dependencies": {
     "@emotion/react": "^11.11.1",

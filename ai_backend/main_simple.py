@@ -25,6 +25,7 @@ from copilot_router import router as copilot_router
 from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
 from caregiver_router import router as caregiver_router
+from async_rx_router import router as async_rx_router
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -189,6 +190,11 @@ async def lifespan(app):
         init_caregiver_schema()
     except Exception:
         pass
+    try:
+        from async_rx_store import init_async_rx_schema
+        init_async_rx_schema()
+    except Exception:
+        pass
     _cleanup_old_uploads()
     yield
 
@@ -233,6 +239,7 @@ app.include_router(copilot_router)
 app.include_router(meds_router)
 app.include_router(records_router)
 app.include_router(caregiver_router)
+app.include_router(async_rx_router)
 
 # Security headers
 @app.middleware("http")

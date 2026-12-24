@@ -20,12 +20,24 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from auth import seed_demo_users
 from main_simple import _login_failures, limiter
+from async_rx_store import init_async_rx_schema
+from async_rx_router import limiter as async_rx_limiter
 
 
 @pytest.fixture(scope="session", autouse=True)
 def _seed_test_users():
     """Seed demo accounts explicitly (dev/test only) so tests do not depend on a pre-existing DB."""
     seed_demo_users()
+    init_async_rx_schema()
+
+
+def _clear_limiter(lim):
+    """Clear a slowapi limiter's primary window and fallback storage."""
+    lim.reset()
+    fallback = getattr(lim, "_fallback_storage", None)
+    if fallback is not None and hasattr(fallback, "reset"):
+        fallback.reset()
+    lim._storage_dead = False
 
 
 def _clear_rate_limits() -> None:
@@ -35,11 +47,8 @@ def _clear_rate_limits() -> None:
     the fallback. ``Limiter.reset`` does not touch that fallback, so later
     tests would share one 10/minute register budget.
     """
-    limiter.reset()
-    fallback = getattr(limiter, "_fallback_storage", None)
-    if fallback is not None and hasattr(fallback, "reset"):
-        fallback.reset()
-    limiter._storage_dead = False
+    _clear_limiter(limiter)
+    _clear_limiter(async_rx_limiter)
     _login_failures.clear()
 
 

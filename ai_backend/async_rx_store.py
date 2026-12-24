@@ -1,0 +1,455 @@
+"""Async Rx visit intake and referral storage.
+
+Uses PostgreSQL when DATABASE_URL starts with postgresql, otherwise the same
+SQLite file as auth. Schema init is idempotent: CREATE TABLE IF NOT EXISTS.
+"""
+from __future__ import annotations
+
+import os
+import secrets
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Sequence
+
+
+def _use_pg() -> bool:
+    return os.environ.get("DATABASE_URL", "").startswith("postgresql")
+
+
+def _get_conn():
+    if _use_pg():
+        import psycopg2
+        return psycopg2.connect(os.environ["DATABASE_URL"])
+    import sqlite3
+    db_path = os.environ.get("AUTH_DB_PATH", "auth.db")
+    conn = sqlite3.connect(db_path, timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _sql(sql: str) -> str:
+    return sql.replace("?", "%s") if _use_pg() else sql
+
+
+def _execute(conn, sql: str, params: Sequence[Any] = ()):
+    cur = conn.cursor()
+    cur.execute(_sql(sql), tuple(params))
+    return cur
+
+
+def _fetchone(conn, sql: str, params: Sequence[Any] = ()) -> Optional[Dict[str, Any]]:
+    cur = _execute(conn, sql, params)
+    row = cur.fetchone()
+    return _row_to_dict(cur, row)
+
+
+def _fetchall(conn, sql: str, params: Sequence[Any] = ()) -> List[Dict[str, Any]]:
+    cur = _execute(conn, sql, params)
+    return [_row_to_dict(cur, row) for row in cur.fetchall() if row is not None]
+
+
+def _row_to_dict(cur, row) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return dict(row)
+    if hasattr(row, "keys"):
+        return {key: row[key] for key in row.keys()}
+    columns = [desc[0] for desc in (cur.description or [])]
+    return {columns[i]: row[i] for i in range(len(columns))}
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+def _new_referral_code() -> str:
+    return secrets.token_urlsafe(8).upper()[:10]
+
+
+def init_async_rx_schema() -> None:
+    """Create async Rx tables and indexes if they are missing. Safe to rerun."""
+    conn = _get_conn()
+    try:
+        statements = [
+            """
+            CREATE TABLE IF NOT EXISTS async_rx_referral_codes (
+                id TEXT PRIMARY KEY,
+                code TEXT NOT NULL UNIQUE,
+                owner_email TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS async_rx_referral_usages (
+                id TEXT PRIMARY KEY,
+                referral_code_id TEXT NOT NULL,
+                used_by_email TEXT NOT NULL,
+                intake_id TEXT NOT NULL,
+                discount_cents INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                UNIQUE(referral_code_id, used_by_email)
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS async_rx_intakes (
+                id TEXT PRIMARY KEY,
+                lookup_token TEXT UNIQUE,
+                email TEXT NOT NULL,
+                phone TEXT,
+                state TEXT NOT NULL,
+                category TEXT NOT NULL,
+                medication_category TEXT,
+                pharmacy_preference TEXT,
+                selected_pharmacy TEXT,
+                base_price_cents INTEGER NOT NULL,
+                discount_cents INTEGER NOT NULL,
+                final_price_cents INTEGER NOT NULL,
+                referral_code_used TEXT,
+                patient_referral_code TEXT NOT NULL,
+                florida_resident_confirmed INTEGER NOT NULL,
+                consent_given INTEGER NOT NULL,
+                medical_answers TEXT,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ]
+        for statement in statements:
+            _execute(conn, statement)
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_code ON async_rx_referral_codes (code)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_email ON async_rx_referral_codes (owner_email)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_usages_code ON async_rx_referral_usages (referral_code_id)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_email ON async_rx_intakes (email)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_lookup ON async_rx_intakes (lookup_token)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+ASYNC_RX_PRICING = {
+    "glp1": {"name": "Branded Self-Pay GLP-1", "price_cents": 4900, "description": "LillyDirect/NovoCare GLP-1 async visit"},
+    "hair_loss": {"name": "Hair Loss", "price_cents": 4900, "description": "Finasteride/Minoxidil async visit"},
+    "ed": {"name": "Erectile Dysfunction", "price_cents": 4900, "description": "Tadalafil/Sildenafil async visit"},
+    "acne": {"name": "Acne Treatment", "price_cents": 4900, "description": "Tretinoin async visit"},
+    "refill": {"name": "90-Day Maintenance Refill", "price_cents": 3900, "description": "Simple refill for existing prescriptions"},
+    "multi_med": {"name": "Multi-Medication Bundle", "price_cents": 6900, "description": "Bundle multiple medications in one visit"},
+}
+
+REFERRAL_DISCOUNT_CENTS = 1500
+
+CASH_PHARMACIES = [
+    {"id": "costplus", "name": "Cost Plus Drugs", "description": "Mark Cuban's transparent pharmacy pricing"},
+    {"id": "amazon", "name": "Amazon Pharmacy / RxPass", "description": "$5/month for eligible generics"},
+    {"id": "healthwarehouse", "name": "HealthWarehouse", "description": "Licensed, low-cost online pharmacy"},
+    {"id": "lillydirect", "name": "LillyDirect Zepbound", "description": "Direct from Lilly for branded GLP-1 vials"},
+    {"id": "novocare", "name": "NovoCare Wegovy", "description": "Novo Nordisk patient savings program"},
+    {"id": "local", "name": "Local Florida Pharmacy", "description": "Your preferred local pharmacy"},
+]
+
+
+def get_pricing_catalog() -> Dict[str, Any]:
+    return {
+        "categories": ASYNC_RX_PRICING,
+        "referral_discount_cents": REFERRAL_DISCOUNT_CENTS,
+        "cash_pharmacies": CASH_PHARMACIES,
+        "medai_pass": {
+            "price_cents": 900,
+            "interval": "month",
+            "features": ["AI lab interpretation", "Apple Health/Hume sync", "Refill reminders", "Caregiver sharing"],
+            "cancel_policy": "1-click cancel anytime",
+        },
+    }
+
+
+def validate_referral_code(code: str) -> Dict[str, Any]:
+    """Validate a referral code. Returns {valid: bool, ...}"""
+    if not code or not isinstance(code, str):
+        return {"valid": False, "reason": "empty_code"}
+    code = code.strip().upper()
+    if len(code) < 4:
+        return {"valid": False, "reason": "invalid_format"}
+    
+    conn = _get_conn()
+    try:
+        row = _fetchone(conn, "SELECT * FROM async_rx_referral_codes WHERE code = ?", (code,))
+        if not row:
+            return {"valid": False, "reason": "not_found"}
+        return {
+            "valid": True,
+            "code": row["code"],
+            "discount_cents": REFERRAL_DISCOUNT_CENTS,
+            "discount_display": f"${REFERRAL_DISCOUNT_CENTS / 100:.0f} off",
+        }
+    finally:
+        conn.close()
+
+
+def get_or_create_referral_code(email: str) -> Dict[str, Any]:
+    """Get existing or create new referral code for an email."""
+    email = email.strip().lower()
+    conn = _get_conn()
+    try:
+        existing = _fetchone(
+            conn,
+            "SELECT * FROM async_rx_referral_codes WHERE lower(owner_email) = ?",
+            (email,),
+        )
+        if existing:
+            return {"code": existing["code"], "created": False}
+        
+        code = _new_referral_code()
+        while _fetchone(conn, "SELECT id FROM async_rx_referral_codes WHERE code = ?", (code,)):
+            code = _new_referral_code()
+        
+        _execute(
+            conn,
+            "INSERT INTO async_rx_referral_codes (id, code, owner_email, created_at) VALUES (?, ?, ?, ?)",
+            (_new_id(), code, email, _now()),
+        )
+        conn.commit()
+        return {"code": code, "created": True}
+    finally:
+        conn.close()
+
+
+def check_referral_eligibility(referrer_code: str, patient_email: str) -> Dict[str, Any]:
+    """Check if patient can use this referral code (no self-referral, no repeat use)."""
+    if not referrer_code:
+        return {"eligible": True, "discount_cents": 0, "reason": "no_code"}
+    
+    referrer_code = referrer_code.strip().upper()
+    patient_email = patient_email.strip().lower()
+    
+    conn = _get_conn()
+    try:
+        code_row = _fetchone(
+            conn,
+            "SELECT * FROM async_rx_referral_codes WHERE code = ?",
+            (referrer_code,),
+        )
+        if not code_row:
+            return {"eligible": False, "discount_cents": 0, "reason": "invalid_code"}
+        
+        if code_row["owner_email"].lower() == patient_email:
+            return {"eligible": False, "discount_cents": 0, "reason": "self_referral"}
+        
+        existing_use = _fetchone(
+            conn,
+            """
+            SELECT id FROM async_rx_referral_usages
+            WHERE referral_code_id = ? AND lower(used_by_email) = ?
+            """,
+            (code_row["id"], patient_email),
+        )
+        if existing_use:
+            return {"eligible": False, "discount_cents": 0, "reason": "already_used"}
+        
+        return {
+            "eligible": True,
+            "discount_cents": REFERRAL_DISCOUNT_CENTS,
+            "referral_code_id": code_row["id"],
+            "referrer_email": code_row["owner_email"],
+        }
+    finally:
+        conn.close()
+
+
+def calculate_visit_price(
+    category: str,
+    referral_code: Optional[str],
+    patient_email: str,
+) -> Dict[str, Any]:
+    """Calculate the final price for a visit, applying referral discount if eligible."""
+    if category not in ASYNC_RX_PRICING:
+        return {"error": "invalid_category", "valid": False}
+    
+    base_price = ASYNC_RX_PRICING[category]["price_cents"]
+    
+    if not referral_code:
+        return {
+            "valid": True,
+            "base_price_cents": base_price,
+            "discount_cents": 0,
+            "final_price_cents": base_price,
+            "referral_applied": False,
+        }
+    
+    eligibility = check_referral_eligibility(referral_code, patient_email)
+    discount = eligibility.get("discount_cents", 0) if eligibility.get("eligible") else 0
+    final = max(0, base_price - discount)
+    
+    return {
+        "valid": True,
+        "base_price_cents": base_price,
+        "discount_cents": discount,
+        "final_price_cents": final,
+        "referral_applied": discount > 0,
+        "referral_eligibility": eligibility,
+    }
+
+
+def submit_intake(
+    email: str,
+    phone: Optional[str],
+    state: str,
+    category: str,
+    medication_category: Optional[str],
+    pharmacy_preference: Optional[str],
+    selected_pharmacy: Optional[str],
+    florida_resident_confirmed: bool,
+    consent_given: bool,
+    medical_answers: Optional[Dict[str, Any]],
+    referral_code: Optional[str],
+) -> Dict[str, Any]:
+    """Submit an async Rx intake. Server computes price from category."""
+    import json
+    
+    if category not in ASYNC_RX_PRICING:
+        return {"success": False, "error": "invalid_category"}
+    
+    if state.upper() != "FL":
+        return {"success": False, "error": "florida_only", "message": "MedAI Async Rx is currently available only in Florida."}
+    
+    if not florida_resident_confirmed:
+        return {"success": False, "error": "residency_required", "message": "Florida residency confirmation is required."}
+    
+    if not consent_given:
+        return {"success": False, "error": "consent_required", "message": "Patient consent is required to proceed."}
+    
+    email = email.strip().lower()
+    if not email or "@" not in email:
+        return {"success": False, "error": "invalid_email"}
+    
+    pricing = calculate_visit_price(category, referral_code, email)
+    if not pricing.get("valid"):
+        return {"success": False, "error": pricing.get("error", "pricing_error")}
+    
+    patient_referral = get_or_create_referral_code(email)
+    
+    conn = _get_conn()
+    try:
+        intake_id = _new_id()
+        lookup_token = secrets.token_urlsafe(32)
+        now = _now()
+        
+        _execute(
+            conn,
+            """
+            INSERT INTO async_rx_intakes (
+                id, lookup_token, email, phone, state, category, medication_category,
+                pharmacy_preference, selected_pharmacy, base_price_cents, discount_cents,
+                final_price_cents, referral_code_used, patient_referral_code,
+                florida_resident_confirmed, consent_given, medical_answers, status,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                intake_id,
+                lookup_token,
+                email,
+                phone,
+                state.upper(),
+                category,
+                medication_category,
+                pharmacy_preference,
+                selected_pharmacy,
+                pricing["base_price_cents"],
+                pricing["discount_cents"],
+                pricing["final_price_cents"],
+                referral_code.strip().upper() if referral_code else None,
+                patient_referral["code"],
+                1 if florida_resident_confirmed else 0,
+                1 if consent_given else 0,
+                json.dumps(medical_answers) if medical_answers else None,
+                "pending_review",
+                now,
+                now,
+            ),
+        )
+        
+        if pricing.get("referral_applied") and pricing.get("referral_eligibility", {}).get("referral_code_id"):
+            _execute(
+                conn,
+                """
+                INSERT INTO async_rx_referral_usages (id, referral_code_id, used_by_email, intake_id, discount_cents, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    _new_id(),
+                    pricing["referral_eligibility"]["referral_code_id"],
+                    email,
+                    intake_id,
+                    pricing["discount_cents"],
+                    now,
+                ),
+            )
+        
+        conn.commit()
+        
+        return {
+            "success": True,
+            "intake_id": intake_id,
+            "lookup_token": lookup_token,
+            "category": category,
+            "category_name": ASYNC_RX_PRICING[category]["name"],
+            "base_price_cents": pricing["base_price_cents"],
+            "discount_cents": pricing["discount_cents"],
+            "final_price_cents": pricing["final_price_cents"],
+            "referral_applied": pricing.get("referral_applied", False),
+            "your_referral_code": patient_referral["code"],
+            "status": "pending_review",
+            "message": f"Your async Rx request has been submitted. Payment of ${pricing['final_price_cents'] / 100:.2f} will be collected upon review.",
+        }
+    finally:
+        conn.close()
+
+
+def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
+    """Get intake by lookup token (used for confirmation page)."""
+    if not lookup_token:
+        return None
+    conn = _get_conn()
+    try:
+        row = _fetchone(
+            conn,
+            """
+            SELECT id, category, final_price_cents, patient_referral_code, status, created_at
+            FROM async_rx_intakes WHERE lookup_token = ?
+            """,
+            (lookup_token,),
+        )
+        if not row:
+            return None
+        return {
+            "intake_id": row["id"],
+            "category": row["category"],
+            "category_name": ASYNC_RX_PRICING.get(row["category"], {}).get("name", row["category"]),
+            "final_price_cents": row["final_price_cents"],
+            "your_referral_code": row["patient_referral_code"],
+            "status": row["status"],
+            "submitted_at": row["created_at"],
+        }
+    finally:
+        conn.close()
+
+
+def delete_intakes_for_email(email: str) -> int:
+    """Delete all intakes for an email (for account deletion). Returns count deleted."""
+    email = email.strip().lower()
+    conn = _get_conn()
+    try:
+        result = _execute(conn, "DELETE FROM async_rx_intakes WHERE lower(email) = ?", (email,))
+        count = result.rowcount if hasattr(result, "rowcount") else 0
+        _execute(conn, "DELETE FROM async_rx_referral_codes WHERE lower(owner_email) = ?", (email,))
+        _execute(conn, "DELETE FROM async_rx_referral_usages WHERE lower(used_by_email) = ?", (email,))
+        conn.commit()
+        return count
+    finally:
+        conn.close()

@@ -103,6 +103,9 @@ import LongevityPage from './components/consumer/services/LongevityPage';
 import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTermsPage';
 import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinationPage';
 import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
+import IntakePage from './components/intake/IntakePage';
+import ReferralLandingPage from './components/intake/ReferralLandingPage';
+import ComparePage from './components/compare/ComparePage';
 import { isNativeEmbed } from './utils/nativeEmbed';
 import { useAuth } from './context/AuthContext';
 
@@ -406,7 +409,10 @@ const Dashboard = () => {
 };
 
 const routerBasename =
-  (process.env.PUBLIC_URL && process.env.PUBLIC_URL.replace(/\/$/, '')) || undefined;
+  (process.env.PUBLIC_URL &&
+    process.env.PUBLIC_URL.startsWith('/') &&
+    process.env.PUBLIC_URL.replace(/\/$/, '')) ||
+  undefined;
 
 function App() {
   return (
@@ -497,6 +503,32 @@ function App() {
               }
             />
             <Route path="/family-update/:token" element={<FamilyUpdatePublicPage />} />
+
+            {/* Async Rx Intake Routes (public, no auth required) */}
+            <Route
+              path="/intake/:category"
+              element={
+                <ConsumerLayout>
+                  <IntakePage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/r/:referralCode"
+              element={
+                <ConsumerLayout>
+                  <ReferralLandingPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/compare/:slug"
+              element={
+                <ConsumerLayout>
+                  <ComparePage />
+                </ConsumerLayout>
+              }
+            />
 
             {/* Authenticated clinical + consumer hub */}
             <Route

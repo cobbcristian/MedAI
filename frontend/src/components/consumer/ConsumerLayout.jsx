@@ -21,12 +21,11 @@ import { useAuth } from '../../context/AuthContext';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
 
 const NAV = [
-  { label: 'Diagnostics', path: '/services/diagnostics' },
-  { label: 'Imaging', path: '/services/imaging' },
-  { label: 'Men', path: '/services/men' },
-  { label: 'Women', path: '/services/women' },
-  { label: 'Longevity', path: '/services/longevity' },
-  { label: 'Memberships', path: '/memberships' },
+  { label: 'GLP-1', path: '/intake/glp1' },
+  { label: 'Hair Loss', path: '/intake/hair' },
+  { label: 'ED', path: '/intake/ed' },
+  { label: 'Refills', path: '/intake/refill' },
+  { label: 'Pricing', path: '/memberships' },
 ];
 
 const ConsumerLayout = ({ children }) => {
