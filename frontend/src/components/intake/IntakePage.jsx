@@ -118,6 +118,8 @@ const IntakePage = () => {
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
   const validationSeq = useRef(0);
+  const submitSeq = useRef(0);
+  const emailForReferral = formData.email.includes('@') ? formData.email.trim().toLowerCase() : '';
 
   const validateReferralCode = async (code, email) => {
     if (!code || code.length < 4) {
@@ -144,6 +146,8 @@ const IntakePage = () => {
   };
 
   useEffect(() => {
+    submitSeq.current += 1;
+    setSubmitting(false);
     setFormData((prev) => ({
       ...prev,
       medicationCategory: '',
@@ -157,18 +161,18 @@ const IntakePage = () => {
     const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
     if (stored) {
       setFormData((prev) => ({ ...prev, referralCode: stored }));
-      validateReferralCode(stored);
     }
   }, []);
 
   useEffect(() => {
-    if (formData.referralCode) {
-      validateReferralCode(
-        formData.referralCode,
-        formData.email.includes('@') ? formData.email : undefined,
-      );
+    if (!formData.referralCode) {
+      return undefined;
     }
-  }, [formData.email, formData.referralCode]);
+    const handle = setTimeout(() => {
+      validateReferralCode(formData.referralCode, emailForReferral || undefined);
+    }, emailForReferral ? 400 : 0);
+    return () => clearTimeout(handle);
+  }, [formData.referralCode, emailForReferral]);
 
   const handleReferralCodeChange = (code) => {
     const next = code.toUpperCase();
@@ -208,6 +212,7 @@ const IntakePage = () => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
+    const seq = ++submitSeq.current;
 
     try {
       const payload = {
@@ -225,13 +230,17 @@ const IntakePage = () => {
       };
 
       const { data } = await api.post('/api/intake/submit', payload);
+      if (seq !== submitSeq.current) return;
       setResult(data);
       sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
     } catch (e) {
+      if (seq !== submitSeq.current) return;
       const msg = getApiErrorMessage(e);
       setError(msg);
     } finally {
-      setSubmitting(false);
+      if (seq === submitSeq.current) {
+        setSubmitting(false);
+      }
     }
   };
 
