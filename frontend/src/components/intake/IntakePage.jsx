@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Alert,
   Box,
@@ -84,9 +84,12 @@ const referralMessage = (validation) => {
   if (validation.valid) {
     return `Code looks valid. ${validation.discount_display} applies only to a first async Rx visit and is confirmed when you submit.`;
   }
-  if (validation.reason === 'self_referral') return 'You cannot use your own referral code.';
-  if (validation.reason === 'already_used') return 'You have already used a referral code.';
-  if (validation.reason === 'not_first_visit') return 'Referral discounts apply to a first async Rx visit only.';
+  if (validation.reason === 'not_eligible') {
+    return 'This referral cannot be applied to this visit. The $15 discount is for a first async Rx visit only.';
+  }
+  if (validation.reason === 'error') {
+    return 'Could not check this referral right now. You can still submit; the confirmation page shows the final server price.';
+  }
   return 'Invalid referral code.';
 };
 
@@ -114,24 +117,41 @@ const IntakePage = () => {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const validationSeq = useRef(0);
 
   const validateReferralCode = async (code, email) => {
     if (!code || code.length < 4) {
+      validationSeq.current += 1;
       setReferralValidation(null);
       return;
     }
+    const seq = ++validationSeq.current;
     try {
       const params = email && email.includes('@') ? { email } : undefined;
       const { data } = await api.get(`/api/referrals/validate/${code}`, { params });
+      if (seq !== validationSeq.current) return;
       setReferralValidation(data);
       if (!data.valid) {
-        sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+        const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
+        if (stored && stored.toUpperCase() === code.toUpperCase() && data.reason !== 'not_eligible') {
+          sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+        }
       }
     } catch (e) {
+      if (seq !== validationSeq.current) return;
       setReferralValidation({ valid: false, reason: 'error' });
-      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
     }
   };
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      medicationCategory: '',
+      medicalAnswers: {},
+    }));
+    setResult(null);
+    setError(null);
+  }, [category]);
 
   useEffect(() => {
     const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
@@ -142,8 +162,11 @@ const IntakePage = () => {
   }, []);
 
   useEffect(() => {
-    if (formData.referralCode && formData.email.includes('@')) {
-      validateReferralCode(formData.referralCode, formData.email);
+    if (formData.referralCode) {
+      validateReferralCode(
+        formData.referralCode,
+        formData.email.includes('@') ? formData.email : undefined,
+      );
     }
   }, [formData.email, formData.referralCode]);
 
@@ -153,6 +176,7 @@ const IntakePage = () => {
     if (next) {
       sessionStorage.setItem(REFERRAL_STORAGE_KEY, next);
     } else {
+      validationSeq.current += 1;
       sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
       setReferralValidation(null);
     }
@@ -170,11 +194,9 @@ const IntakePage = () => {
     return !question.required || (value !== undefined && String(value).trim() !== '');
   });
   const medicationRequired = (pricing?.medications || []).length > 0;
-  const derivedMedication =
-    formData.medicationCategory ||
-    formData.medicalAnswers.medication_name ||
-    formData.medicalAnswers.medications ||
-    '';
+  const derivedMedication = medicationRequired
+    ? formData.medicationCategory
+    : formData.medicalAnswers.medication_name || formData.medicalAnswers.medications || '';
   const canSubmit =
     formData.floridaResidentConfirmed &&
     formData.consentGiven &&

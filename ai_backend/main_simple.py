@@ -196,7 +196,7 @@ async def lifespan(app):
         from async_rx_store import init_async_rx_schema
         init_async_rx_schema()
     except Exception:
-        pass
+        logger.exception("Async Rx schema init failed")
     _cleanup_old_uploads()
     yield
 

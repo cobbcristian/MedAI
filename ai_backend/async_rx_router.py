@@ -2,27 +2,18 @@
 
 Public endpoints with rate limiting, designed to NOT trigger 401 redirects on the frontend.
 """
-import logging
-import os
-
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, field_validator
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from async_rx_store import (
     ASYNC_RX_PRICING,
     CASH_PHARMACIES,
-    REFERRAL_DISCOUNT_CENTS,
-    calculate_visit_price,
     get_intake_by_token,
-    get_or_create_referral_code,
     get_pricing_catalog,
-    init_async_rx_schema,
     submit_intake,
     validate_referral_code,
 )
-
-logger = logging.getLogger("medai")
 
 router = APIRouter(prefix="/api", tags=["async-rx"])
 
@@ -86,7 +77,9 @@ async def validate_referral(
 ):
     """Validate a referral code. Returns {valid: bool, ...}. Never errors on invalid codes.
 
-    Pass email to preview self-referral, reuse, and first-visit eligibility.
+    Pass email to preview whether the discount can apply. Eligibility failures
+    return a generic not_eligible reason so the public endpoint is not a
+    patient-existence oracle.
     """
     result = validate_referral_code(code, email)
     return result
@@ -124,28 +117,10 @@ async def intake_submit(request: Request, req: IntakeSubmitRequest):
             detail=result.get("message") or result.get("error", "Submission failed"),
         )
 
-    result["email_sent"] = await _send_intake_confirmation_email(req.email, result)
+    # Confirmation mail is not sent yet. Returning immediately keeps a slow
+    # mail client from timing out the browser after the intake is already saved.
+    result["email_sent"] = False
     return result
-
-
-async def _send_intake_confirmation_email(email: str, result: Dict[str, Any]) -> bool:
-    if not (os.environ.get("RESEND_API_KEY") and os.environ.get("OUTREACH_FROM_EMAIL")):
-        return False
-    try:
-        from services.outreach_email import send_resend_email
-        amount = (result.get("final_price_cents") or 0) / 100
-        sent = await send_resend_email(
-            email,
-            "MedAI async Rx request received",
-            (
-                f"Your {result.get('category_name') or 'async Rx'} request is pending clinician review. "
-                f"Payment of ${amount:.2f} will be collected upon review approval."
-            ),
-        )
-        return not bool((sent or {}).get("dry_run"))
-    except Exception:
-        logger.exception("Async Rx confirmation email send failed")
-        return False
 
 
 @router.get("/intake/confirm/{lookup_token}")

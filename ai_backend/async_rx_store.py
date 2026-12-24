@@ -5,11 +5,17 @@ SQLite file as auth. Schema init is idempotent: CREATE TABLE IF NOT EXISTS.
 """
 from __future__ import annotations
 
+import json
+import logging
 import os
 import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
+
+logger = logging.getLogger("medai")
+
+MAX_MEDICAL_ANSWERS_CHARS = 8000
 
 
 def _use_pg() -> bool:
@@ -147,12 +153,27 @@ def init_async_rx_schema() -> None:
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_code ON async_rx_referral_codes (code)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_codes_email ON async_rx_referral_codes (owner_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_usages_code ON async_rx_referral_usages (referral_code_id)")
-        _execute(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_usages_email ON async_rx_referral_usages (used_by_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_referral_credits_referrer ON async_rx_referral_credits (referrer_email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_patient_credits_email ON patient_credits (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_email ON async_rx_intakes (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_lookup ON async_rx_intakes (lookup_token)")
         conn.commit()
+        try:
+            _execute(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_usages_email ON async_rx_referral_usages (used_by_email)")
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            logger.warning(
+                "Could not create unique referral-usage email index; falling back to a non-unique lookup index"
+            )
+            _execute(
+                conn,
+                "CREATE INDEX IF NOT EXISTS idx_referral_usages_email_lookup ON async_rx_referral_usages (used_by_email)",
+            )
+            conn.commit()
     finally:
         conn.close()
 
@@ -273,6 +294,21 @@ def validate_clinical_intake(
                     "message": "Yes/no clinical answers must be yes or no.",
                 }
 
+    try:
+        encoded_answers = json.dumps(answers)
+    except (TypeError, ValueError):
+        return {
+            "success": False,
+            "error": "clinical_answers_invalid",
+            "message": "Clinical questionnaire answers could not be stored.",
+        }
+    if len(encoded_answers) > MAX_MEDICAL_ANSWERS_CHARS:
+        return {
+            "success": False,
+            "error": "clinical_answers_too_large",
+            "message": "Clinical questionnaire answers are too large.",
+        }
+
     medication = (medication_category or "").strip().lower()
     if not medication:
         medication = _answer_text(answers.get("medication_name") or answers.get("medications")).lower()
@@ -347,9 +383,10 @@ def validate_referral_code(code: str, patient_email: Optional[str] = None) -> Di
     if email and "@" in email:
         eligibility = check_referral_eligibility(code, email)
         if not eligibility.get("eligible"):
+            # Do not leak whether this email already has an intake, owns a code, or used one.
             return {
                 "valid": False,
-                "reason": eligibility.get("reason") or "not_eligible",
+                "reason": "not_eligible",
                 "code": code,
             }
     return result
@@ -476,6 +513,12 @@ def calculate_visit_price(
     }
 
 
+def _serialize_patient_intake(conn, email: str) -> None:
+    """Serialize first-visit and referral checks for one email on Postgres."""
+    if _use_pg():
+        _execute(conn, "SELECT pg_advisory_xact_lock(hashtext(?))", (email,))
+
+
 def _is_unique_violation(exc: Exception) -> bool:
     name = type(exc).__name__
     if name in {"IntegrityError", "UniqueViolation"}:
@@ -498,8 +541,6 @@ def submit_intake(
     referral_code: Optional[str],
 ) -> Dict[str, Any]:
     """Submit an async Rx intake. Server computes price from category."""
-    import json
-    
     if category not in ASYNC_RX_PRICING:
         return {"success": False, "error": "invalid_category"}
     
@@ -532,6 +573,8 @@ def submit_intake(
         if not _use_pg():
             conn.isolation_level = None
             conn.execute("BEGIN IMMEDIATE")
+        else:
+            _serialize_patient_intake(conn, email)
 
         eligibility = {"eligible": False, "discount_cents": 0, "reason": "no_code"}
         if referral_code:

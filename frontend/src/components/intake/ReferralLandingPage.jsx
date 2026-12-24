@@ -40,7 +40,6 @@ const ReferralLandingPage = () => {
           sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
         }
       } catch (e) {
-        sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
         setValidation({ valid: false, reason: 'error' });
       } finally {
         setLoading(false);

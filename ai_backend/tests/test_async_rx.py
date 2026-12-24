@@ -149,7 +149,8 @@ class TestReferralValidation:
         assert r.status_code == 200
         data = r.json()
         assert data["valid"] is False
-        assert data["reason"] == "self_referral"
+        assert data["reason"] == "not_eligible"
+        assert "self_referral" not in data.values()
 
 
 class TestIntakeSubmission:
@@ -477,3 +478,93 @@ class TestAccountDeletion:
         assert leftover is None
         assert leftover_code is None
         assert leftover_usage is None
+
+
+class TestReviewHardening:
+    """Follow-up review: oracle, payload size, schema upgrades, and no confirmation mail."""
+
+    def test_validate_hides_prior_intake_reason(self):
+        import uuid
+        referrer_email = f"oracle-referrer-{uuid.uuid4().hex[:8]}@example.com"
+        created = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+        code = created.json()["your_referral_code"]
+
+        returning = f"oracle-patient-{uuid.uuid4().hex[:8]}@example.com"
+        first = client.post("/api/intake/submit", json=intake_payload(returning))
+        assert first.status_code == 200
+
+        r = client.get(f"/api/referrals/validate/{code}", params={"email": returning})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["valid"] is False
+        assert data["reason"] == "not_eligible"
+        assert data.get("reason") not in {"not_first_visit", "already_used", "self_referral"}
+
+    def test_submit_rejects_oversized_clinical_answers(self):
+        import uuid
+        email = f"oversize-{uuid.uuid4().hex[:8]}@example.com"
+        answers = dict(CLINICAL_ANSWERS["glp1"])
+        answers["medical_history"] = "x" * 9000
+        r = client.post("/api/intake/submit", json=intake_payload(email, medical_answers=answers))
+        assert r.status_code == 400
+        assert "too large" in r.json()["detail"].lower()
+
+    def test_submit_does_not_send_confirmation_email(self, monkeypatch):
+        import uuid
+
+        async def _fail_if_called(*_args, **_kwargs):
+            raise AssertionError("confirmation email should not be sent")
+
+        monkeypatch.setenv("RESEND_API_KEY", "test-key")
+        monkeypatch.setenv("OUTREACH_FROM_EMAIL", "noreply@example.com")
+        monkeypatch.setattr("services.outreach_email.send_resend_email", _fail_if_called)
+
+        email = f"nomail-{uuid.uuid4().hex[:8]}@example.com"
+        r = client.post("/api/intake/submit", json=intake_payload(email))
+        assert r.status_code == 200
+        assert r.json()["email_sent"] is False
+
+    def test_schema_init_survives_duplicate_referral_usages(self):
+        import uuid
+        from async_rx_store import _execute, _get_conn, init_async_rx_schema
+
+        conn = _get_conn()
+        try:
+            _execute(conn, "DROP INDEX IF EXISTS idx_referral_usages_email")
+            email = f"dup-usage-{uuid.uuid4().hex[:8]}@example.com"
+            for suffix in ("a", "b"):
+                _execute(
+                    conn,
+                    """
+                    INSERT INTO async_rx_referral_usages (
+                        id, referral_code_id, used_by_email, intake_id, discount_cents, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        f"dup-{suffix}-{uuid.uuid4().hex[:8]}",
+                        f"code-{suffix}",
+                        email,
+                        f"intake-{suffix}-{uuid.uuid4().hex[:8]}",
+                        1500,
+                        "2026-12-24T00:00:00+00:00",
+                    ),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+        init_async_rx_schema()
+
+        conn = _get_conn()
+        try:
+            credits = _execute(
+                conn,
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'patient_credits'",
+            ).fetchone()
+            _execute(conn, "DELETE FROM async_rx_referral_usages WHERE used_by_email = ?", (email,))
+            _execute(conn, "DROP INDEX IF EXISTS idx_referral_usages_email_lookup")
+            conn.commit()
+        finally:
+            conn.close()
+        assert credits is not None
+        init_async_rx_schema()
