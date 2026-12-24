@@ -131,17 +131,34 @@ const BaseIntakeForm = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [storedReferralCode, setStoredReferralCode] = useState(null);
+  const [referralValidated, setReferralValidated] = useState(false);
 
-  // Load referral code from localStorage on mount
+  // Load and validate referral code from localStorage on mount
   React.useEffect(() => {
-    const code = localStorage.getItem('medai_referral_code');
-    if (code) {
-      setStoredReferralCode(code);
-    }
+    const validateReferral = async () => {
+      const code = localStorage.getItem('medai_referral_code');
+      if (code) {
+        try {
+          const response = await api.get(`/api/referrals/validate/${code}`);
+          if (response.data.valid) {
+            setStoredReferralCode(code);
+            setReferralValidated(true);
+          } else {
+            // Invalid code - clear it
+            localStorage.removeItem('medai_referral_code');
+          }
+        } catch (err) {
+          // API error - clear potentially invalid code
+          localStorage.removeItem('medai_referral_code');
+        }
+      }
+    };
+    validateReferral();
   }, []);
 
-  // Calculate display price based on referral
-  const displayPrice = storedReferralCode ? Math.max(0, visitPrice - REFERRAL_DISCOUNT) : visitPrice;
+  // Only show discounted price if referral was validated by API
+  const displayPrice = (storedReferralCode && referralValidated) ? Math.max(0, visitPrice - REFERRAL_DISCOUNT) : visitPrice;
+  const hasValidReferral = storedReferralCode && referralValidated;
 
   const steps = ['Personal Info', 'Medical Questions', 'Pharmacy Selection', 'Review & Pay'];
 
@@ -557,7 +574,7 @@ const BaseIntakeForm = ({
                   <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <Typography variant="h6">Visit Fee</Typography>
                     <Box sx={{ textAlign: 'right' }}>
-                      {storedReferralCode ? (
+                      {hasValidReferral ? (
                         <>
                           <Typography variant="body2" sx={{ textDecoration: 'line-through', color: 'text.secondary' }}>
                             ${visitPrice}
@@ -633,7 +650,7 @@ const BaseIntakeForm = ({
         <Typography variant="body1" color="text.secondary">
           {subtitle}
         </Typography>
-        {storedReferralCode ? (
+        {hasValidReferral ? (
           <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
             <Chip 
               label={`$${displayPrice} flat fee`} 

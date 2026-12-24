@@ -133,8 +133,9 @@ public class AsyncRxIntakeService {
         response.put("intakeId", intake.getIntakeId());
         response.put("status", intake.getStatus().name());
         response.put("category", intake.getCategory().name());
-        response.put("patientName", intake.getFirstName() + " " + intake.getLastName());
-        response.put("pharmacy", intake.getPharmacyType().name());
+        // Only show first name initial + last name for minimal PII exposure
+        response.put("patientName", intake.getFirstName().charAt(0) + ". " + intake.getLastName());
+        response.put("pharmacyType", intake.getPharmacyType().name());
         response.put("createdAt", intake.getCreatedAt().toString());
         response.put("estimatedReview", "24 hours");
         
