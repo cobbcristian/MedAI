@@ -55,6 +55,12 @@ import EnhancedDashboard from './components/EnhancedDashboard';
 import AdvancedAIFeaturesV2 from './components/AdvancedAIFeaturesV2';
 import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinationPage';
 import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
+import LandingPage from './components/landing/LandingPage';
+import IntakeRouter from './components/intake/IntakeRouter';
+import ComparisonPage from './components/seo/ComparisonPage';
+import MedAIPassPage from './components/subscription/MedAIPassPage';
+import ReferralPage from './components/referral/ReferralPage';
+import LabsPage from './components/labs/LabsPage';
 
 const theme = createTheme({
   palette: {
@@ -469,7 +475,15 @@ function App() {
       <CssBaseline />
       <Router>
         <Routes>
+          {/* Public routes without layout */}
           <Route path="/family-update/:token" element={<FamilyUpdatePublicPage />} />
+          <Route path="/home" element={<LandingPage />} />
+          <Route path="/intake/*" element={<IntakeRouter />} />
+          <Route path="/compare/:slug" element={<ComparisonPage />} />
+          <Route path="/r/:referralCode" element={<ReferralPage />} />
+          <Route path="/medai-pass" element={<MedAIPassPage />} />
+          <Route path="/labs" element={<LabsPage />} />
+          
           <Route path="*" element={
         <Layout>
           <Routes>
