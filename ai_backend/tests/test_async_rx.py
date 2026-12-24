@@ -339,6 +339,43 @@ class TestReferralDiscounts:
         assert r2.json()["referral_applied"] is True
         assert get_referral_credit_cents(referrer_email) == 1500
 
+    def test_referrer_credit_includes_unmigrated_legacy_balance(self):
+        import uuid
+        from async_rx_store import _execute, _get_conn, get_referral_credit_cents
+
+        referrer_email = f"legacy-credit-{uuid.uuid4().hex[:8]}@example.com"
+        r1 = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+        referrer_code = r1.json()["your_referral_code"]
+
+        conn = _get_conn()
+        try:
+            _execute(
+                conn,
+                """
+                INSERT INTO async_rx_referral_credits (
+                    id, referrer_email, referred_email, intake_id, credit_cents, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    f"legacy-{uuid.uuid4().hex[:8]}",
+                    referrer_email,
+                    f"legacy-referred-{uuid.uuid4().hex[:8]}@example.com",
+                    f"legacy-intake-{uuid.uuid4().hex[:8]}",
+                    1500,
+                    "2026-12-01T00:00:00+00:00",
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        assert get_referral_credit_cents(referrer_email) == 1500
+
+        patient_email = f"legacy-patient-{uuid.uuid4().hex[:8]}@example.com"
+        r2 = client.post("/api/intake/submit", json=intake_payload(patient_email, referral_code=referrer_code))
+        assert r2.status_code == 200
+        assert r2.json()["referral_applied"] is True
+        assert get_referral_credit_cents(referrer_email) == 3000
+
     def test_concurrent_referral_reuse_does_not_500(self):
         import uuid
         from concurrent.futures import ThreadPoolExecutor

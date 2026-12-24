@@ -761,14 +761,23 @@ def get_referral_credit_cents(email: str) -> int:
             (email,),
         )
         total = int((row or {}).get("total") or 0)
-        if total:
-            return total
+        # New rewards are written to both tables. Count legacy rows only when
+        # they were never copied into patient_credits, so mixed balances add up
+        # without double-counting the same intake.
         legacy = _fetchone(
             conn,
-            "SELECT COALESCE(SUM(credit_cents), 0) AS total FROM async_rx_referral_credits WHERE lower(referrer_email) = ?",
+            """
+            SELECT COALESCE(SUM(c.credit_cents), 0) AS total
+            FROM async_rx_referral_credits c
+            WHERE lower(c.referrer_email) = ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM patient_credits p
+                  WHERE p.source_intake_id = c.intake_id
+              )
+            """,
             (email,),
         )
-        return int((legacy or {}).get("total") or 0)
+        return total + int((legacy or {}).get("total") or 0)
     finally:
         conn.close()
 
