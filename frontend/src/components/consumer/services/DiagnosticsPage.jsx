@@ -29,8 +29,8 @@ const DiagnosticsPage = () => (
         ],
       },
       {
-        title: 'Memberships',
-        body: 'Plus and above include defined bloodwork packages. Basic keeps your uploads and AI insights available year-round.',
+        title: 'Pricing',
+        body: 'Bloodwork stays available without a required membership. Optional MedAI Pass is $9/month, and async Rx visits remain flat-fee.',
       },
       {
         title: 'AI that prepares you',
@@ -80,7 +80,7 @@ const DiagnosticsPage = () => (
         },
       ],
     }}
-    primaryCta={{ label: 'See Plus membership', path: '/memberships' }}
+    primaryCta={{ label: 'View flat-fee pricing', path: '/memberships' }}
     secondaryCta={{ label: 'Open health hub', path: '/patient-dashboard' }}
     disclaimer="Laboratory services require CLIA/CAP partner labs and physician relationships for abnormal-result follow-up. MedAI does not operate clinical laboratories."
   />

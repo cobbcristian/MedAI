@@ -25,6 +25,9 @@ from copilot_router import router as copilot_router
 from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
 from caregiver_router import router as caregiver_router
+from async_rx_router import router as async_rx_router
+from async_rx_store import delete_intakes_for_email
+from auth import get_user_record
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -189,6 +192,11 @@ async def lifespan(app):
         init_caregiver_schema()
     except Exception:
         pass
+    try:
+        from async_rx_store import init_async_rx_schema
+        init_async_rx_schema()
+    except Exception:
+        logger.exception("Async Rx schema init failed")
     _cleanup_old_uploads()
     yield
 
@@ -233,6 +241,7 @@ app.include_router(copilot_router)
 app.include_router(meds_router)
 app.include_router(records_router)
 app.include_router(caregiver_router)
+app.include_router(async_rx_router)
 
 # Security headers
 @app.middleware("http")
@@ -785,6 +794,19 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             status_code=500,
             detail="Chat records could not be deleted. The account was kept so you can retry.",
         )
+    try:
+        account_email = str(current_user.get("email") or "").strip()
+        if not account_email:
+            record = get_user_record(uid) or {}
+            account_email = str(record.get("email") or "").strip()
+        if not account_email:
+            raise RuntimeError("Account email is required to delete async Rx records")
+        async_rx_deleted = delete_intakes_for_email(account_email)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Async Rx records could not be deleted. The account was kept so you can retry.",
+        )
     _appointments_store.pop(uid, None)
     _insurance_store.get("info", {}).pop(uid, None)
     _insurance_store.get("claims", {}).pop(uid, None)
@@ -807,7 +829,7 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
     return {
         "success": True,
         "deleted": user_deleted,
-        "removed": {**consumer_counts, "chat_messages": chat_deleted},
+        "removed": {**consumer_counts, "chat_messages": chat_deleted, "async_rx_intakes": async_rx_deleted},
         "message": "Your MedAI account and associated health records have been permanently deleted.",
     }
 

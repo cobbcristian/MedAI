@@ -3,110 +3,179 @@ import {
   Alert,
   Box,
   Button,
+  Card,
+  CardContent,
   Container,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  Grid,
   Slider,
   Typography,
 } from '@mui/material';
-import { Check } from '@mui/icons-material';
+import { Check, LocalPharmacy, TrendingDown } from '@mui/icons-material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
-import { MEMBERSHIP_TIERS, resolveActiveTier, tierDisplayName, tierRank } from '../../data/memberships';
-import api from '../../services/api';
-import { useAuth } from '../../context/AuthContext';
+import {
+  ASYNC_RX_PRICING,
+  CASH_PHARMACIES,
+  MEDAI_PASS,
+} from '../../data/memberships';
 import { isNativeEmbed } from '../../utils/nativeEmbed';
+
+const SavingsCalculator = () => {
+  const [visitsPerYear, setVisitsPerYear] = useState(4);
+  const [glp1MonthsPerYear, setGlp1MonthsPerYear] = useState(12);
+  const [pharmacyCostPerMonth, setPharmacyCostPerMonth] = useState(300);
+
+  const savings = useMemo(() => {
+    const medaiVisitCost = visitsPerYear * 49;
+    const medaiPharmacy = glp1MonthsPerYear * pharmacyCostPerMonth;
+    const medaiTotal = medaiVisitCost + medaiPharmacy;
+
+    const himsTotal = glp1MonthsPerYear * 199;
+    const roTotal = glp1MonthsPerYear * 149;
+    const callondocVisits = visitsPerYear * 69.99;
+    const callondocTotal = callondocVisits + medaiPharmacy;
+
+    return {
+      medai: medaiTotal,
+      hims: himsTotal,
+      ro: roTotal,
+      callondoc: callondocTotal,
+      vsHims: himsTotal - medaiTotal,
+      vsRo: roTotal - medaiTotal,
+      vsCallondoc: callondocTotal - medaiTotal,
+    };
+  }, [visitsPerYear, glp1MonthsPerYear, pharmacyCostPerMonth]);
+
+  return (
+    <Box sx={{ bgcolor: '#0F1C1A', color: '#F4F7F6', py: { xs: 8, md: 10 }, mt: 6 }}>
+      <Container maxWidth="lg">
+        <Typography variant="h3" sx={{ mb: 1, fontSize: { xs: '2rem', md: '2.5rem' } }}>
+          Annual Savings Calculator
+        </Typography>
+        <Typography sx={{ opacity: 0.7, mb: 5, maxWidth: 600 }}>
+          Compare MedAI's true annualized cost vs. subscription-based competitors.
+          12 months vs. 12 months — apples to apples.
+        </Typography>
+
+        <Grid container spacing={4}>
+          <Grid item xs={12} md={5}>
+            <Box sx={{ mb: 4 }}>
+              <Typography gutterBottom>Visits per year: {visitsPerYear}</Typography>
+              <Slider
+                value={visitsPerYear}
+                min={1}
+                max={12}
+                step={1}
+                onChange={(_, v) => setVisitsPerYear(v)}
+                sx={{ color: '#7EC8A3' }}
+              />
+            </Box>
+            <Box sx={{ mb: 4 }}>
+              <Typography gutterBottom>Months on medication: {glp1MonthsPerYear}</Typography>
+              <Slider
+                value={glp1MonthsPerYear}
+                min={1}
+                max={12}
+                step={1}
+                onChange={(_, v) => setGlp1MonthsPerYear(v)}
+                sx={{ color: '#7EC8A3' }}
+              />
+            </Box>
+            <Box sx={{ mb: 4 }}>
+              <Typography gutterBottom>
+                Est. monthly pharmacy cost: ${pharmacyCostPerMonth}
+              </Typography>
+              <Slider
+                value={pharmacyCostPerMonth}
+                min={50}
+                max={800}
+                step={25}
+                onChange={(_, v) => setPharmacyCostPerMonth(v)}
+                sx={{ color: '#7EC8A3' }}
+              />
+              <Typography variant="caption" sx={{ opacity: 0.6, display: 'block', mt: 1 }}>
+                Cash pharmacy prices vary. LillyDirect Zepbound ~$550/mo, compounded semaglutide ~$150–300/mo.
+              </Typography>
+            </Box>
+          </Grid>
+
+          <Grid item xs={12} md={7}>
+            <Grid container spacing={2}>
+              {[
+                { name: 'MedAI', total: savings.medai, highlight: true, savings: 0 },
+                { name: 'Hims', total: savings.hims, highlight: false, savings: savings.vsHims },
+                { name: 'Ro Body', total: savings.ro, highlight: false, savings: savings.vsRo },
+                { name: 'CallOnDoc', total: savings.callondoc, highlight: false, savings: savings.vsCallondoc },
+              ].map((item) => (
+                <Grid item xs={6} sm={3} key={item.name}>
+                  <Card
+                    sx={{
+                      bgcolor: item.highlight ? '#7EC8A3' : 'rgba(255,255,255,0.08)',
+                      color: item.highlight ? '#0F1C1A' : '#F4F7F6',
+                      height: '100%',
+                    }}
+                  >
+                    <CardContent sx={{ textAlign: 'center' }}>
+                      <Typography variant="overline" sx={{ opacity: 0.8 }}>
+                        {item.name}
+                      </Typography>
+                      <Typography
+                        sx={{
+                          fontFamily: '"Instrument Serif", Georgia, serif',
+                          fontSize: '2rem',
+                          lineHeight: 1.2,
+                        }}
+                      >
+                        ${item.total.toLocaleString()}
+                      </Typography>
+                      <Typography variant="caption" sx={{ opacity: 0.7 }}>
+                        / year
+                      </Typography>
+                      {item.savings > 0 && (
+                        <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
+                          <TrendingDown sx={{ fontSize: 16 }} />
+                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+                            Save ${item.savings.toLocaleString()}
+                          </Typography>
+                        </Box>
+                      )}
+                    </CardContent>
+                  </Card>
+                </Grid>
+              ))}
+            </Grid>
+            <Typography variant="caption" sx={{ opacity: 0.5, display: 'block', mt: 2 }}>
+              Estimates based on {visitsPerYear} visits/yr × $49 MedAI + {glp1MonthsPerYear} mo × ${pharmacyCostPerMonth} pharmacy.
+              Hims: $199/mo compound. Ro Body: $149/mo membership. CallOnDoc: $69.99/visit + same pharmacy.
+            </Typography>
+          </Grid>
+        </Grid>
+      </Container>
+    </Box>
+  );
+};
 
 const MembershipPage = () => {
   const navigate = useNavigate();
-  const { isAuthenticated, user } = useAuth();
-  const [subscribing, setSubscribing] = useState(false);
   const [status, setStatus] = useState(null);
   const isNativeApp = isNativeEmbed();
-  const currentId = isAuthenticated ? resolveActiveTier(user) || 'free' : null;
-  const currentTier = MEMBERSHIP_TIERS.find((tier) => tier.id === currentId) || null;
 
-  const [payingMembers, setPayingMembers] = useState(1000);
-  const [basicPct, setBasicPct] = useState(40);
-  const [premierPct, setPremierPct] = useState(10);
-
-  const revenue = useMemo(() => {
-    const basicShare = basicPct / 100;
-    const premierShare = premierPct / 100;
-    const remaining = Math.max(0, 1 - basicShare - premierShare);
-    const plusShare = remaining * 0.65;
-    const completeShare = remaining * 0.35;
-
-    const annual =
-      payingMembers *
-      (basicShare * 19 * 12 +
-        plusShare * 399 +
-        completeShare * 799 +
-        premierShare * 1999);
-
-    return {
-      annual: Math.round(annual),
-      monthly: Math.round(annual / 12),
-      perMember: payingMembers ? Math.round(annual / payingMembers) : 0,
-      plusPct: Math.round(plusShare * 100),
-      completePct: Math.round(completeShare * 100),
-    };
-  }, [payingMembers, basicPct, premierPct]);
-
-  const actionLabel = (tier) => {
-    if (!currentId) return tier.id === 'free' ? 'Start Free' : tier.cta;
-    if (tier.id === currentId) return 'Current Plan';
-    if (tierRank(tier.id) > tierRank(currentId)) return 'Upgrade';
-    return 'Change plan';
-  };
-
-  const handleSubscribe = async (tier) => {
-    setStatus(null);
-    if (currentId && tier.id === currentId) return;
-    if (!isAuthenticated && tier.id === 'free') {
-      navigate('/login');
-      return;
-    }
-    if (isNativeApp) {
-      setStatus({
-        type: 'info',
-        message:
-          tier.id === 'free'
-            ? 'MedAI Free is the default plan in the app. Paid upgrades stay on the MedAI website so this screen does not start checkout.'
-            : `${tier.name} is a paid membership. Checkout stays on the MedAI website so the iOS app does not offer in-app purchase. Open MedAI in a browser to upgrade after partner clinic activation. Your current plan stays ${tierDisplayName(currentId || 'free')}.`,
-      });
-      return;
-    }
-    setSubscribing(true);
-    try {
-      const { data } = await api.post('/payments/create-subscription', {
-        plan_id: tier.id,
-        amount: tier.priceCents,
-        interval: tier.interval,
-      });
-      if (data?.checkout_url) {
-        window.location.href = data.checkout_url;
-        return;
-      }
-      setStatus({
-        type: 'success',
-        message: data?.message || `${tier.name} preview selected. Sign in to open your health hub.`,
-      });
-    } catch (e) {
-      setStatus({
-        type: 'info',
-        message: `${tier.name} preview selected for Florida launch planning. Clinical partner activation is required before live billing.`,
-      });
-    } finally {
-      setSubscribing(false);
-    }
+  const handlePassJoin = () => {
+    setStatus({
+      type: 'info',
+      message:
+        'MedAI Pass is coming soon! Join the waitlist and we\'ll notify you when it launches. ' +
+        'In the meantime, start any $49 async Rx visit — no membership required.',
+    });
   };
 
   return (
     <Box sx={{ pb: 10 }}>
-      <Container maxWidth="lg" sx={{ pt: { xs: isNativeApp ? 3 : 6, md: 10 }, pb: 4, overflow: 'visible' }}>
+      <Container maxWidth="lg" sx={{ pt: { xs: isNativeApp ? 3 : 6, md: 10 }, pb: 4 }}>
         <Typography
           sx={{
             fontSize: 12,
@@ -116,254 +185,175 @@ const MembershipPage = () => {
             mb: 2,
           }}
         >
-          Proposed membership pricing
+          Zero-Membership Async Rx Router
         </Typography>
         <Typography
           variant="h2"
           sx={{
             fontSize: { xs: '2.5rem', md: '3.5rem' },
             lineHeight: 1.25,
-            overflow: 'visible',
-            pt: 0.5,
             mb: 2,
-            maxWidth: 640,
+            maxWidth: 700,
           }}
         >
-          Choose how deep you want to go
+          $0/month membership. Pay only when you need care.
         </Typography>
-        <Typography sx={{ color: 'text.secondary', maxWidth: 560, mb: 4, fontSize: '1.1rem' }}>
-          {currentTier
-            ? 'Your plan is active. Upgrade unlocks full biomarker panels, imaging coordination, unlimited AI insights, and longevity deep-dives.'
-            : 'Start on Free, then move to a paid plan for labs, imaging coordination, and a deeper longevity view. Medical services are billed separately.'}
+        <Typography sx={{ color: 'text.secondary', maxWidth: 600, mb: 5, fontSize: '1.1rem' }}>
+          No subscription. No hidden fees. Florida-licensed clinicians review your async request.
+          Prescriptions routed to ultra-low-cost cash pharmacies.
         </Typography>
 
-        {currentTier && (
-          <Box
-            id="current-plan"
-            sx={{
-              mb: 4,
-              p: { xs: 2.5, sm: 3 },
-              bgcolor: 'background.paper',
-              border: '2px solid',
-              borderColor: 'primary.main',
-              width: '100%',
-              minWidth: 0,
-            }}
-          >
-            <Typography sx={{ fontSize: 12, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'secondary.main', mb: 1 }}>
-              Current plan · Active
-            </Typography>
-            <Typography variant="h4" sx={{ fontSize: { xs: '1.8rem', md: '2.2rem' }, mb: 1 }}>
-              {currentTier.name}
-            </Typography>
-            <Typography sx={{ color: 'text.secondary', mb: 2, maxWidth: 640 }}>
-              {currentTier.priceLabel}
-              {currentTier.periodLabel}. {currentTier.description}
-            </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
-              <Button
-                variant="outlined"
-                onClick={() =>
-                  setStatus({
-                    type: 'info',
-                    message: isNativeApp
-                      ? `${currentTier.name} is active in the app. Paid changes stay on the MedAI website. This screen does not start checkout.`
-                      : `${currentTier.name} is active. Plan changes open when clinical billing is turned on. You can choose an upgrade below.`,
-                  })
-                }
+        {/* Async Rx Pricing Cards */}
+        <Typography variant="h4" sx={{ mb: 3 }}>
+          Async Rx Visit Pricing
+        </Typography>
+        <Grid container spacing={3} sx={{ mb: 6 }}>
+          {Object.values(ASYNC_RX_PRICING).map((item, i) => (
+            <Grid item xs={12} sm={6} md={4} key={item.id}>
+              <Card
+                component={motion.div}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.08, duration: 0.5 }}
+                sx={{
+                  height: '100%',
+                  cursor: 'pointer',
+                  transition: 'transform 0.2s',
+                  '&:hover': { transform: 'translateY(-4px)', boxShadow: 6 },
+                  border: item.id === 'glp1' ? '2px solid' : '1px solid',
+                  borderColor: item.id === 'glp1' ? 'primary.main' : 'divider',
+                }}
+                onClick={() => navigate(`/intake/${item.id === 'hair_loss' ? 'hair' : item.id}`)}
               >
-                Manage
-              </Button>
-              {currentId !== 'premier' && (
-                <Button variant="contained" onClick={() => document.getElementById('membership-plans')?.scrollIntoView({ behavior: 'smooth' })}>
-                  Upgrade
-                </Button>
-              )}
-            </Box>
-          </Box>
-        )}
+                <CardContent>
+                  <Typography variant="overline" color="secondary.main">
+                    {item.id === 'refill' ? 'Maintenance' : item.id === 'multi_med' ? 'Bundle' : 'Async Visit'}
+                  </Typography>
+                  <Typography variant="h5" sx={{ mb: 1 }}>
+                    {item.name}
+                  </Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mb: 2 }}>
+                    <Typography
+                      sx={{
+                        fontFamily: '"Instrument Serif", Georgia, serif',
+                        fontSize: '2.5rem',
+                        lineHeight: 1,
+                        color: 'primary.main',
+                      }}
+                    >
+                      ${item.price}
+                    </Typography>
+                    <Typography sx={{ opacity: 0.7 }}>/ visit</Typography>
+                  </Box>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    {item.description}
+                  </Typography>
+                  <Button variant="outlined" fullWidth>
+                    Start Visit →
+                  </Button>
+                </CardContent>
+              </Card>
+            </Grid>
+          ))}
+        </Grid>
 
-        <Box
-          id="membership-plans"
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: '1fr', md: 'repeat(2, 1fr)', lg: 'repeat(3, 1fr)' },
-            gap: 2.5,
-            width: '100%',
-            minWidth: 0,
-          }}
-        >
-          {MEMBERSHIP_TIERS.map((tier, i) => (
-            <Box
-              key={tier.id}
-              component={motion.div}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: i * 0.08, duration: 0.5 }}
-              sx={{
-                p: 3,
-                bgcolor: tier.highlighted && tier.id !== currentId ? 'primary.main' : 'background.paper',
-                color: tier.highlighted && tier.id !== currentId ? 'primary.contrastText' : 'text.primary',
-                border: '2px solid',
-                borderColor: tier.id === currentId ? 'primary.main' : tier.highlighted ? 'primary.main' : 'divider',
-                minHeight: 420,
-                minWidth: 0,
-                display: 'flex',
-                flexDirection: 'column',
-              }}
-            >
-              {tier.id === currentId ? (
-                <Typography sx={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', mb: 1 }}>
-                  Current plan · Active
+        {/* Cash Pharmacies */}
+        <Typography variant="h4" sx={{ mb: 3 }}>
+          <LocalPharmacy sx={{ mr: 1, verticalAlign: 'middle' }} />
+          Cash Pharmacy Partners
+        </Typography>
+        <Grid container spacing={2} sx={{ mb: 6 }}>
+          {CASH_PHARMACIES.map((pharmacy) => (
+            <Grid item xs={6} sm={4} md={2} key={pharmacy.id}>
+              <Card sx={{ height: '100%', textAlign: 'center', p: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 600, mb: 0.5 }}>
+                  {pharmacy.name}
                 </Typography>
-              ) : null}
-              <Typography sx={{ fontWeight: 700, mb: 1 }}>{tier.name}</Typography>
-              <Box sx={{ display: 'flex', alignItems: 'baseline', gap: 0.5, mb: 1 }}>
-                <Typography
-                  sx={{
-                    fontFamily: '"Instrument Serif", Georgia, serif',
-                    fontSize: '2.6rem',
-                    lineHeight: 1,
-                  }}
-                >
-                  {tier.priceLabel}
+                <Typography variant="caption" color="text.secondary">
+                  {pharmacy.description}
                 </Typography>
-                <Typography sx={{ opacity: 0.7 }}>{tier.periodLabel}</Typography>
-              </Box>
-              <Typography sx={{ mb: 3, opacity: 0.85, fontSize: '0.95rem' }}>
-                {tier.description}
+              </Card>
+            </Grid>
+          ))}
+        </Grid>
+
+        {/* MedAI Pass Optional Add-On */}
+        <Card sx={{ p: 4, bgcolor: 'primary.main', color: 'primary.contrastText', mb: 4 }}>
+          <Grid container spacing={3} alignItems="center">
+            <Grid item xs={12} md={8}>
+              <Typography variant="overline">Optional Add-On</Typography>
+              <Typography variant="h3" sx={{ mb: 1 }}>
+                MedAI Pass — ${MEDAI_PASS.price}/month
               </Typography>
-              <Box sx={{ flexGrow: 1 }}>
-                {tier.features.map((f) => (
-                  <Box key={f} sx={{ display: 'flex', gap: 1, mb: 1.2, alignItems: 'flex-start' }}>
-                    <Check sx={{ fontSize: 18, mt: 0.2, opacity: 0.85 }} />
+              <Typography sx={{ opacity: 0.9, mb: 2 }}>
+                {MEDAI_PASS.cancelPolicy}. {MEDAI_PASS.description}
+              </Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+                {MEDAI_PASS.features.map((f) => (
+                  <Box key={f} sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Check sx={{ fontSize: 18 }} />
                     <Typography variant="body2">{f}</Typography>
                   </Box>
                 ))}
               </Box>
+            </Grid>
+            <Grid item xs={12} md={4} sx={{ textAlign: { xs: 'left', md: 'right' } }}>
               <Button
-                fullWidth
-                variant={tier.id === currentId ? 'contained' : tier.highlighted ? 'contained' : 'outlined'}
-                disabled={subscribing || tier.id === currentId}
-                onClick={() => handleSubscribe(tier)}
-                sx={{
-                  mt: 2,
-                  bgcolor: tier.id === currentId ? 'primary.main' : tier.highlighted && tier.id !== currentId ? '#F4F7F6' : undefined,
-                  color: tier.id === currentId ? 'primary.contrastText' : tier.highlighted && tier.id !== currentId ? '#0F1C1A' : undefined,
-                  borderColor: tier.highlighted && tier.id !== currentId ? 'transparent' : 'primary.main',
-                  '&:hover': tier.highlighted && tier.id !== currentId
-                    ? { bgcolor: '#FFFFFF' }
-                    : { borderColor: 'primary.dark', bgcolor: 'rgba(15,61,56,0.04)' },
-                }}
+                variant="contained"
+                size="large"
+                onClick={handlePassJoin}
+                sx={{ bgcolor: '#F4F7F6', color: '#0F1C1A', '&:hover': { bgcolor: '#FFFFFF' } }}
               >
-                {actionLabel(tier)}
+                Join Launch Waitlist
               </Button>
-            </Box>
-          ))}
-        </Box>
+              <Typography variant="caption" sx={{ display: 'block', mt: 1, opacity: 0.7 }}>
+                Not required for async Rx visits
+              </Typography>
+            </Grid>
+          </Grid>
+        </Card>
+
+        {/* Preventive Labs */}
+        <Card sx={{ p: 3, border: '1px solid', borderColor: 'divider' }}>
+          <Typography variant="h5" sx={{ mb: 1 }}>
+            Preventive Labs — Pick Your Own
+          </Typography>
+          <Typography color="text.secondary" sx={{ mb: 2 }}>
+            Unbundled preventive labs as a clean acquisition wedge. No membership required.
+            Order just the labs you need at transparent prices.
+          </Typography>
+          <Button variant="outlined" onClick={() => navigate('/services/diagnostics')}>
+            View Available Labs →
+          </Button>
+        </Card>
 
         <Alert severity="info" sx={{ mt: 4 }}>
-          Proposed retail prices. Laboratory, physician, and imaging contracts determine real margins.
-          Additional telemedicine visits, weight programs, and prescriptions are billed separately.
+          <Typography variant="body2">
+            <strong>Florida only.</strong> MedAI Async Rx is currently available to Florida residents.
+            Prescriptions are reviewed by Florida-licensed clinicians and routed to your chosen cash pharmacy.
+          </Typography>
         </Alert>
       </Container>
 
-      {/* Revenue calculator (hidden inside iOS mobile WebView for consumer clarity) */}
-      {!isNativeApp && (
-      <Box sx={{ bgcolor: '#0F1C1A', color: '#F4F7F6', py: { xs: 8, md: 10 }, mt: 6 }}>
-        <Container maxWidth="md">
-          <Typography variant="h3" sx={{ mb: 1, fontSize: { xs: '2rem', md: '2.5rem' } }}>
-            MedAI revenue calculator
-          </Typography>
-          <Typography sx={{ opacity: 0.7, mb: 5 }}>
-            Illustrative membership revenue, excluding additional services and medical costs.
-          </Typography>
-
-          <Typography gutterBottom>Paying members: {payingMembers.toLocaleString()}</Typography>
-          <Slider
-            value={payingMembers}
-            min={100}
-            max={20000}
-            step={100}
-            onChange={(_, v) => setPayingMembers(v)}
-            sx={{ color: '#7EC8A3', mb: 3 }}
-          />
-
-          <Typography gutterBottom>Basic members %: {basicPct}%</Typography>
-          <Slider
-            value={basicPct}
-            min={0}
-            max={100 - premierPct}
-            step={5}
-            onChange={(_, v) => setBasicPct(v)}
-            sx={{ color: '#7EC8A3', mb: 3 }}
-          />
-
-          <Typography gutterBottom>Premier members %: {premierPct}%</Typography>
-          <Slider
-            value={premierPct}
-            min={0}
-            max={100 - basicPct}
-            step={5}
-            onChange={(_, v) => setPremierPct(v)}
-            sx={{ color: '#7EC8A3', mb: 3 }}
-          />
-
-          <Typography sx={{ opacity: 0.65, mb: 3 }}>
-            Mix ≈ Basic {basicPct}% · Plus {revenue.plusPct}% · Complete {revenue.completePct}% · Premier{' '}
-            {premierPct}%
-          </Typography>
-
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' },
-              gap: 3,
-              borderTop: '1px solid rgba(244,247,246,0.15)',
-              pt: 4,
-            }}
-          >
-            <Box>
-              <Typography sx={{ opacity: 0.6, fontSize: 13, mb: 0.5 }}>Annual gross revenue</Typography>
-              <Typography sx={{ fontFamily: '"Instrument Serif", Georgia, serif', fontSize: '2rem' }}>
-                ${revenue.annual.toLocaleString()}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography sx={{ opacity: 0.6, fontSize: 13, mb: 0.5 }}>Monthly equivalent</Typography>
-              <Typography sx={{ fontFamily: '"Instrument Serif", Georgia, serif', fontSize: '2rem' }}>
-                ${revenue.monthly.toLocaleString()}
-              </Typography>
-            </Box>
-            <Box>
-              <Typography sx={{ opacity: 0.6, fontSize: 13, mb: 0.5 }}>Revenue per member</Typography>
-              <Typography sx={{ fontFamily: '"Instrument Serif", Georgia, serif', fontSize: '2rem' }}>
-                ${revenue.perMember.toLocaleString()}
-              </Typography>
-            </Box>
-          </Box>
-        </Container>
-      </Box>
-      )}
+      {/* Savings Calculator */}
+      <SavingsCalculator />
 
       <Dialog open={Boolean(status)} onClose={() => setStatus(null)} maxWidth="sm" fullWidth>
-        <DialogTitle>Membership</DialogTitle>
+        <DialogTitle>MedAI Pass</DialogTitle>
         <DialogContent>
           {status && <Alert severity={status.type}>{status.message}</Alert>}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setStatus(null)}>Close</Button>
-          {!isAuthenticated && (
-            <Button
-              variant="contained"
-              onClick={() => {
-                setStatus(null);
-                navigate('/login');
-              }}
-            >
-              Continue to sign in
-            </Button>
-          )}
+          <Button
+            variant="contained"
+            onClick={() => {
+              setStatus(null);
+              navigate('/intake/glp1');
+            }}
+          >
+            Start $49 GLP-1 Visit
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

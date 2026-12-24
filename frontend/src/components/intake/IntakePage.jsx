@@ -1,0 +1,577 @@
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Checkbox,
+  Container,
+  FormControl,
+  FormControlLabel,
+  FormHelperText,
+  Grid,
+  InputLabel,
+  MenuItem,
+  Select,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { Check, LocalPharmacy, Share } from '@mui/icons-material';
+import { useNavigate, useParams } from 'react-router-dom';
+import { ASYNC_RX_PRICING, CASH_PHARMACIES } from '../../data/memberships';
+import api, { getApiErrorMessage } from '../../services/api';
+import { appPath, appUrl } from '../../utils/appPaths';
+
+const REFERRAL_STORAGE_KEY = 'medai_referral_code';
+
+const categoryMapping = {
+  glp1: 'glp1',
+  hair: 'hair_loss',
+  hair_loss: 'hair_loss',
+  ed: 'ed',
+  acne: 'acne',
+  refill: 'refill',
+  'multi-med': 'multi_med',
+  multi_med: 'multi_med',
+};
+
+const SHARED_HISTORY_QUESTIONS = [
+  { key: 'medical_history', label: 'Relevant medical history', type: 'text', required: true },
+  { key: 'current_medications', label: 'Current medications (or none)', type: 'text', required: true },
+  { key: 'allergies', label: 'Allergies (or none)', type: 'text', required: true },
+];
+
+const QUESTIONNAIRES = {
+  glp1: [
+    { key: 'weight_lbs', label: 'Current weight (lbs)', type: 'number', required: true },
+    { key: 'height_in', label: 'Height (inches)', type: 'number', required: true },
+    { key: 'diabetes', label: 'Have you been diagnosed with diabetes?', type: 'yesno', required: true },
+    { key: 'thyroid_history', label: 'Personal or family history of medullary thyroid cancer or MEN2?', type: 'yesno', required: true },
+    { key: 'pancreatitis_history', label: 'History of pancreatitis?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+  hair_loss: [
+    { key: 'duration', label: 'How long have you noticed hair loss?', type: 'text', required: true },
+    { key: 'prior_treatment', label: 'Any prior hair-loss treatment?', type: 'text', required: true },
+    { key: 'scalp_condition', label: 'Any scalp condition, sudden shedding, or contraindication?', type: 'text', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+  ed: [
+    { key: 'nitrate_use', label: 'Do you take nitrate medications?', type: 'yesno', required: true },
+    { key: 'heart_condition', label: 'Any heart condition or chest pain with activity?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+  acne: [
+    { key: 'current_treatment', label: 'Current acne treatments', type: 'text', required: true },
+    { key: 'pregnant_or_planning', label: 'Pregnant, breastfeeding, or planning pregnancy?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+  refill: [
+    { key: 'medication_name', label: 'Medication name and strength', type: 'text', required: true },
+    { key: 'last_fill', label: 'Approximate date of last fill', type: 'text', required: true },
+    { key: 'condition_changed', label: 'Has your condition or medication list changed since the last fill?', type: 'yesno', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+  multi_med: [
+    { key: 'medications', label: 'Medications requested', type: 'text', required: true },
+    { key: 'reason', label: 'Reason for this visit', type: 'text', required: true },
+    ...SHARED_HISTORY_QUESTIONS,
+  ],
+};
+
+const referralMessage = (validation) => {
+  if (!validation) return '';
+  if (validation.valid) {
+    return `Code looks valid. ${validation.discount_display} applies only to a first async Rx visit and is confirmed when you submit.`;
+  }
+  if (validation.reason === 'not_eligible') {
+    return 'This referral cannot be applied to this visit. The $15 discount is for a first async Rx visit only.';
+  }
+  if (validation.reason === 'error') {
+    return 'Could not check this referral right now. You can still submit; the confirmation page shows the final server price.';
+  }
+  return 'Invalid referral code.';
+};
+
+const IntakePage = () => {
+  const { category: urlCategory } = useParams();
+  const navigate = useNavigate();
+
+  const category = categoryMapping[urlCategory] || urlCategory;
+  const pricing = ASYNC_RX_PRICING[category];
+  const questions = QUESTIONNAIRES[category] || [];
+
+  const [referralValidation, setReferralValidation] = useState(null);
+  const [formData, setFormData] = useState({
+    email: '',
+    phone: '',
+    state: 'FL',
+    floridaResidentConfirmed: false,
+    consentGiven: false,
+    selectedPharmacy: '',
+    medicationCategory: '',
+    referralCode: '',
+    medicalAnswers: {},
+  });
+
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const validationSeq = useRef(0);
+
+  const validateReferralCode = async (code, email) => {
+    if (!code || code.length < 4) {
+      validationSeq.current += 1;
+      setReferralValidation(null);
+      return;
+    }
+    const seq = ++validationSeq.current;
+    try {
+      const params = email && email.includes('@') ? { email } : undefined;
+      const { data } = await api.get(`/api/referrals/validate/${code}`, { params });
+      if (seq !== validationSeq.current) return;
+      setReferralValidation(data);
+      if (!data.valid) {
+        const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
+        if (stored && stored.toUpperCase() === code.toUpperCase() && data.reason !== 'not_eligible') {
+          sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+        }
+      }
+    } catch (e) {
+      if (seq !== validationSeq.current) return;
+      setReferralValidation({ valid: false, reason: 'error' });
+    }
+  };
+
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      medicationCategory: '',
+      medicalAnswers: {},
+    }));
+    setResult(null);
+    setError(null);
+  }, [category]);
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem(REFERRAL_STORAGE_KEY);
+    if (stored) {
+      setFormData((prev) => ({ ...prev, referralCode: stored }));
+      validateReferralCode(stored);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (formData.referralCode) {
+      validateReferralCode(
+        formData.referralCode,
+        formData.email.includes('@') ? formData.email : undefined,
+      );
+    }
+  }, [formData.email, formData.referralCode]);
+
+  const handleReferralCodeChange = (code) => {
+    const next = code.toUpperCase();
+    setFormData((prev) => ({ ...prev, referralCode: next }));
+    if (next) {
+      sessionStorage.setItem(REFERRAL_STORAGE_KEY, next);
+    } else {
+      validationSeq.current += 1;
+      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+      setReferralValidation(null);
+    }
+  };
+
+  const calculateFinalPrice = () => {
+    if (!pricing) return 0;
+    const base = pricing.priceCents;
+    const discount = referralValidation?.valid ? (referralValidation.discount_cents || 1500) : 0;
+    return Math.max(0, base - discount);
+  };
+
+  const questionnaireComplete = questions.every((question) => {
+    const value = formData.medicalAnswers[question.key];
+    return !question.required || (value !== undefined && String(value).trim() !== '');
+  });
+  const medicationRequired = (pricing?.medications || []).length > 0;
+  const derivedMedication = medicationRequired
+    ? formData.medicationCategory
+    : formData.medicalAnswers.medication_name || formData.medicalAnswers.medications || '';
+  const canSubmit =
+    formData.floridaResidentConfirmed &&
+    formData.consentGiven &&
+    questionnaireComplete &&
+    (!medicationRequired || Boolean(formData.medicationCategory)) &&
+    Boolean(String(derivedMedication).trim());
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const payload = {
+        email: formData.email,
+        phone: formData.phone || null,
+        state: formData.state,
+        category: category,
+        medication_category: derivedMedication || null,
+        pharmacy_preference: formData.selectedPharmacy || null,
+        selected_pharmacy: formData.selectedPharmacy || null,
+        florida_resident_confirmed: formData.floridaResidentConfirmed,
+        consent_given: formData.consentGiven,
+        medical_answers: formData.medicalAnswers,
+        referral_code: formData.referralCode || null,
+      };
+
+      const { data } = await api.post('/api/intake/submit', payload);
+      setResult(data);
+      sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+    } catch (e) {
+      const msg = getApiErrorMessage(e);
+      setError(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!pricing) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Alert severity="error">
+          Invalid intake category. Please select a valid visit type from the{' '}
+          <Button size="small" onClick={() => navigate('/memberships')}>
+            pricing page
+          </Button>
+          .
+        </Alert>
+      </Container>
+    );
+  }
+
+  if (result?.success) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Card sx={{ p: 4, textAlign: 'center' }}>
+          <Check sx={{ fontSize: 64, color: 'success.main', mb: 2 }} />
+          <Typography variant="h4" sx={{ mb: 2 }}>
+            Request Submitted
+          </Typography>
+          <Typography color="text.secondary" sx={{ mb: 3 }}>
+            Your {result.category_name} async Rx request is queued for clinician review.
+            A Florida-licensed clinician will review your information.
+          </Typography>
+
+          <Card sx={{ bgcolor: 'primary.light', p: 3, mb: 3, textAlign: 'left' }}>
+            <Typography variant="subtitle2" sx={{ mb: 1 }}>Visit Summary</Typography>
+            <Grid container spacing={2}>
+              <Grid item xs={6}>
+                <Typography variant="caption" color="text.secondary">Base Price</Typography>
+                <Typography>${(result.base_price_cents / 100).toFixed(2)}</Typography>
+              </Grid>
+              {result.discount_cents > 0 && (
+                <Grid item xs={6}>
+                  <Typography variant="caption" color="text.secondary">Referral Discount</Typography>
+                  <Typography color="success.main">-${(result.discount_cents / 100).toFixed(2)}</Typography>
+                </Grid>
+              )}
+              <Grid item xs={6}>
+                <Typography variant="caption" color="text.secondary">Amount Due</Typography>
+                <Typography variant="h5" color="primary.main">
+                  ${(result.final_price_cents / 100).toFixed(2)}
+                </Typography>
+              </Grid>
+              <Grid item xs={6}>
+                <Typography variant="caption" color="text.secondary">Status</Typography>
+                <Typography>{result.status === 'pending_review' ? 'Pending Review' : result.status}</Typography>
+              </Grid>
+            </Grid>
+          </Card>
+
+          <Card sx={{ bgcolor: 'secondary.light', p: 3, mb: 3 }}>
+            <Share sx={{ mb: 1 }} />
+            <Typography variant="h6" sx={{ mb: 1 }}>
+              Give $15, Get $15
+            </Typography>
+            <Typography variant="body2" sx={{ mb: 2 }}>
+              Share your referral code with friends. They get $15 off their first visit, and $15 credit is recorded for you.
+            </Typography>
+            <Box sx={{ bgcolor: 'background.paper', p: 2, borderRadius: 1, mb: 2 }}>
+              <Typography variant="h4" sx={{ fontFamily: 'monospace', letterSpacing: 2 }}>
+                {result.your_referral_code}
+              </Typography>
+            </Box>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                navigator.clipboard?.writeText(appUrl(`/r/${result.your_referral_code}`));
+              }}
+            >
+              Copy Referral Link
+            </Button>
+          </Card>
+
+          <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
+            <strong>Queued for review.</strong> Payment of ${(result.final_price_cents / 100).toFixed(2)} is
+            collected only after clinician approval. Keep this confirmation for your records.
+          </Alert>
+
+          <Button variant="contained" onClick={() => navigate('/')}>
+            Return to Home
+          </Button>
+        </Card>
+      </Container>
+    );
+  }
+
+  const finalPrice = calculateFinalPrice();
+
+  return (
+    <Container maxWidth="md" sx={{ py: { xs: 4, md: 8 } }}>
+      <Typography
+        sx={{
+          fontSize: 12,
+          letterSpacing: '0.18em',
+          textTransform: 'uppercase',
+          color: 'secondary.main',
+          mb: 1,
+        }}
+      >
+        Async Rx Visit
+      </Typography>
+      <Typography variant="h3" sx={{ mb: 1 }}>
+        {pricing.name}
+      </Typography>
+      <Typography color="text.secondary" sx={{ mb: 4 }}>
+        {pricing.description}
+      </Typography>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 3 }} onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+
+      <form onSubmit={handleSubmit}>
+        <Grid container spacing={3}>
+          <Grid item xs={12} md={8}>
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Contact Information</Typography>
+              <Grid container spacing={2}>
+                <Grid item xs={12}>
+                  <TextField
+                    fullWidth
+                    required
+                    type="email"
+                    label="Email"
+                    value={formData.email}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, email: e.target.value }))}
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <TextField
+                    fullWidth
+                    type="tel"
+                    label="Phone (optional)"
+                    value={formData.phone}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, phone: e.target.value }))}
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6}>
+                  <FormControl fullWidth required>
+                    <InputLabel>State</InputLabel>
+                    <Select
+                      value={formData.state}
+                      label="State"
+                      onChange={(e) => setFormData((prev) => ({ ...prev, state: e.target.value }))}
+                    >
+                      <MenuItem value="FL">Florida</MenuItem>
+                    </Select>
+                    <FormHelperText>MedAI Async Rx is currently Florida-only</FormHelperText>
+                  </FormControl>
+                </Grid>
+              </Grid>
+            </Card>
+
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Clinical Questionnaire</Typography>
+              {medicationRequired && (
+                <FormControl fullWidth required sx={{ mb: 2 }}>
+                  <InputLabel>Preferred medication</InputLabel>
+                  <Select
+                    value={formData.medicationCategory}
+                    label="Preferred medication"
+                    onChange={(e) => setFormData((prev) => ({ ...prev, medicationCategory: e.target.value }))}
+                  >
+                    {pricing.medications.map((med) => (
+                      <MenuItem key={med} value={med.toLowerCase()}>
+                        {med}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              )}
+              <Grid container spacing={2}>
+                {questions.map((question) => (
+                  <Grid item xs={12} key={question.key}>
+                    {question.type === 'yesno' ? (
+                      <FormControl fullWidth required={question.required}>
+                        <InputLabel>{question.label}</InputLabel>
+                        <Select
+                          value={formData.medicalAnswers[question.key] || ''}
+                          label={question.label}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              medicalAnswers: { ...prev.medicalAnswers, [question.key]: e.target.value },
+                            }))
+                          }
+                        >
+                          <MenuItem value="yes">Yes</MenuItem>
+                          <MenuItem value="no">No</MenuItem>
+                        </Select>
+                      </FormControl>
+                    ) : (
+                      <TextField
+                        fullWidth
+                        required={question.required}
+                        type={question.type === 'number' ? 'number' : 'text'}
+                        label={question.label}
+                        value={formData.medicalAnswers[question.key] || ''}
+                        onChange={(e) =>
+                          setFormData((prev) => ({
+                            ...prev,
+                            medicalAnswers: { ...prev.medicalAnswers, [question.key]: e.target.value },
+                          }))
+                        }
+                      />
+                    )}
+                  </Grid>
+                ))}
+              </Grid>
+            </Card>
+
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>
+                <LocalPharmacy sx={{ mr: 1, verticalAlign: 'middle' }} />
+                Pharmacy Selection
+              </Typography>
+              <FormControl fullWidth>
+                <InputLabel>Preferred Pharmacy</InputLabel>
+                <Select
+                  value={formData.selectedPharmacy}
+                  label="Preferred Pharmacy"
+                  onChange={(e) => setFormData((prev) => ({ ...prev, selectedPharmacy: e.target.value }))}
+                >
+                  {CASH_PHARMACIES.map((p) => (
+                    <MenuItem key={p.id} value={p.id}>
+                      {p.name} — {p.description}
+                    </MenuItem>
+                  ))}
+                </Select>
+                <FormHelperText>Your prescription will be routed to this cash pharmacy</FormHelperText>
+              </FormControl>
+            </Card>
+
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Referral Code (Optional)</Typography>
+              <TextField
+                fullWidth
+                label="Referral Code"
+                value={formData.referralCode}
+                onChange={(e) => handleReferralCodeChange(e.target.value)}
+                placeholder="Enter code for $15 off a first visit"
+                inputProps={{ style: { textTransform: 'uppercase' } }}
+              />
+              <FormHelperText>
+                The $15 referral discount applies only to a first async Rx visit. The confirmation page shows the final server price.
+              </FormHelperText>
+              {referralValidation && (
+                <Alert
+                  severity={referralValidation.valid ? 'success' : 'warning'}
+                  sx={{ mt: 2 }}
+                >
+                  {referralMessage(referralValidation)}
+                </Alert>
+              )}
+            </Card>
+
+            <Card sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Required Confirmations</Typography>
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={formData.floridaResidentConfirmed}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, floridaResidentConfirmed: e.target.checked }))}
+                    required
+                  />
+                }
+                label="I confirm that I am a Florida resident"
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={formData.consentGiven}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, consentGiven: e.target.checked }))}
+                    required
+                  />
+                }
+                label={
+                  <Typography variant="body2">
+                    I consent to an async clinical review and understand this is not a substitute
+                    for in-person medical care. I agree to the{' '}
+                    <a href={appPath('/terms')} target="_blank" rel="noopener">Terms of Service</a> and{' '}
+                    <a href={appPath('/privacy')} target="_blank" rel="noopener">Privacy Policy</a>.
+                  </Typography>
+                }
+              />
+            </Card>
+          </Grid>
+
+          <Grid item xs={12} md={4}>
+            <Card sx={{ p: 3, position: 'sticky', top: 100 }}>
+              <Typography variant="h6" sx={{ mb: 2 }}>Order Summary</Typography>
+
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                <Typography>{pricing.name}</Typography>
+                <Typography>${(pricing.priceCents / 100).toFixed(2)}</Typography>
+              </Box>
+
+              {referralValidation?.valid && (
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, color: 'success.main' }}>
+                  <Typography>Referral Discount</Typography>
+                  <Typography>-${(referralValidation.discount_cents / 100).toFixed(2)}</Typography>
+                </Box>
+              )}
+
+              <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 2, mt: 2 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
+                  <Typography variant="h6">Estimated Total</Typography>
+                  <Typography variant="h5" color="primary.main">
+                    ${(finalPrice / 100).toFixed(2)}
+                  </Typography>
+                </Box>
+              </Box>
+
+              <Button
+                type="submit"
+                variant="contained"
+                fullWidth
+                size="large"
+                disabled={submitting || !canSubmit}
+              >
+                {submitting ? 'Submitting...' : `Submit Async Rx Request ($${(finalPrice / 100).toFixed(2)} due upon review)`}
+              </Button>
+
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
+                Referral discounts are subject to first-visit eligibility. Payment is collected only after clinician approval.
+              </Typography>
+            </Card>
+          </Grid>
+        </Grid>
+      </form>
+    </Container>
+  );
+};
+
+export default IntakePage;
