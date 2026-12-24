@@ -29,19 +29,20 @@ const ReferralPage = () => {
 
   const validateReferralCode = async () => {
     try {
-      const response = await api.get(`/referrals/validate/${referralCode}`);
+      const response = await api.get(`/api/referrals/validate/${referralCode}`);
       setValid(response.data.valid);
       setReferrerName(response.data.referrerName || 'A friend');
     } catch (err) {
-      setValid(true);
-      setReferrerName('A friend');
+      // Network error or endpoint unavailable - mark as invalid, don't assume valid
+      setValid(false);
+      setReferrerName('');
     } finally {
       setLoading(false);
     }
   };
 
   const handleStartVisit = () => {
-    localStorage.setItem('referralCode', referralCode);
+    localStorage.setItem('medai_referral_code', referralCode);
     navigate('/intake');
   };
 

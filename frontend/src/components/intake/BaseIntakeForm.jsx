@@ -161,9 +161,14 @@ const BaseIntakeForm = ({
           formData.confirmFloridaResident
         );
       case 1: // Medical Questions
-        return questions.every(q => 
-          !q.required || formData.answers[q.id] !== undefined
-        );
+        return questions.every(q => {
+          if (!q.required) return true;
+          const answer = formData.answers[q.id];
+          if (answer === undefined || answer === null) return false;
+          if (typeof answer === 'string' && answer.trim() === '') return false;
+          if (Array.isArray(answer) && answer.length === 0) return false;
+          return true;
+        });
       case 2: // Pharmacy Selection
         if (!formData.preferredPharmacy) return false;
         if (formData.preferredPharmacy === 'local') {
@@ -221,7 +226,13 @@ const BaseIntakeForm = ({
         }
       };
 
-      const response = await api.post('/intake/submit', payload);
+      // Read referral code from localStorage if present
+      const storedReferralCode = localStorage.getItem('medai_referral_code');
+      if (storedReferralCode) {
+        payload.referralCode = storedReferralCode;
+      }
+
+      const response = await api.post('/api/intake/submit', payload);
       
       if (response.data.success) {
         navigate(`/intake/confirmation/${response.data.intakeId}`);

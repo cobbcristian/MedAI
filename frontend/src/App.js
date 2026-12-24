@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
+import { HelmetProvider } from 'react-helmet-async';
 import { Box, Typography, Container, Paper, Grid, Card, CardContent, CardActions, Button, Chip, Avatar, List, ListItem, ListItemIcon, ListItemText, LinearProgress, useTheme, AppBar, Toolbar, Drawer, IconButton, Badge, Menu, MenuItem } from '@mui/material';
 import { 
   Dashboard as DashboardIcon, 
@@ -471,6 +472,7 @@ const PlaceholderPage = ({ title, description }) => (
 
 function App() {
   return (
+    <HelmetProvider>
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <Router>
@@ -517,6 +519,7 @@ function App() {
         </Routes>
       </Router>
     </ThemeProvider>
+  </HelmetProvider>
   );
 }
 

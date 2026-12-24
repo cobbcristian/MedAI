@@ -175,7 +175,7 @@ const ComparisonPage = () => {
     return (
       <Container maxWidth="md" sx={{ py: 4, textAlign: 'center' }}>
         <Typography variant="h4">Page not found</Typography>
-        <Button onClick={() => navigate('/')}>Return Home</Button>
+        <Button onClick={() => navigate('/home')}>Return Home</Button>
       </Container>
     );
   }

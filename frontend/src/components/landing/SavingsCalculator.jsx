@@ -39,26 +39,28 @@ const MEDICATION_CATEGORIES = {
       { 
         name: 'Zepbound (tirzepatide) via LillyDirect',
         medaiVisit: 49,
-        medaiMedCost: 549, // LillyDirect vial pricing
+        medaiMedCost: 549, // LillyDirect vial pricing per month
         medaiTotal: 598,
         competitors: {
           'Hims': { visitCost: 0, medCost: 0, bundledMonthly: 299, note: 'Compound only, not brand' },
           'Ro Body': { visitCost: 0, medCost: 0, bundledMonthly: 149, note: 'Compound only, not brand' },
           'CallOnDoc': { visitCost: 69.99, medCost: 850, bundledMonthly: null, note: 'Brand Rx' },
           'TelyRx': { visitCost: 75, medCost: 900, bundledMonthly: null, note: 'Brand Rx' }
-        }
+        },
+        annualComparison: true
       },
       {
         name: 'Wegovy (semaglutide) via NovoCare',
         medaiVisit: 49,
-        medaiMedCost: 500, // NovoCare savings program
+        medaiMedCost: 500, // NovoCare savings program per month
         medaiTotal: 549,
         competitors: {
           'Hims': { visitCost: 0, medCost: 0, bundledMonthly: 299, note: 'Compound only, not brand' },
           'Ro Body': { visitCost: 0, medCost: 0, bundledMonthly: 149, note: 'Compound only, not brand' },
           'CallOnDoc': { visitCost: 69.99, medCost: 800, bundledMonthly: null, note: 'Brand Rx' },
           'TelyRx': { visitCost: 75, medCost: 850, bundledMonthly: null, note: 'Brand Rx' }
-        }
+        },
+        annualComparison: true
       }
     ]
   },

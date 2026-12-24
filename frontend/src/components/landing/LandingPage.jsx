@@ -370,7 +370,8 @@ const LandingPage = () => {
                 category: '90-Day Refills', 
                 meds: ['Maintenance medications', 'Chronic condition refills'],
                 icon: '🔄',
-                path: '/intake/refill'
+                path: '/intake/refill',
+                price: 39
               }
             ].map((item, i) => (
               <Grid item xs={12} sm={6} md={4} key={i}>
@@ -410,7 +411,7 @@ const LandingPage = () => {
                       sx={{ mt: 2 }}
                       endIcon={<ArrowForward />}
                     >
-                      Start $49 Visit
+                      Start ${item.price || 49} Visit
                     </Button>
                   </CardContent>
                 </Card>

@@ -17,6 +17,7 @@ import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -93,8 +94,10 @@ class AsyncRxIntakeServiceTest {
         ReferralCode existingCode = new ReferralCode();
         existingCode.setCode("MEDAIABC123");
         existingCode.setIsActive(true);
+        existingCode.setOwnerEmail("referrer@example.com");
         
         when(referralCodeRepository.findByCodeAndIsActiveTrue("MEDAIABC123")).thenReturn(Optional.of(existingCode));
+        when(intakeRepository.findByEmail("john@example.com")).thenReturn(Collections.emptyList());
         when(objectMapper.writeValueAsString(any())).thenReturn("{}");
         when(intakeRepository.save(any(AsyncRxIntake.class))).thenAnswer(i -> {
             AsyncRxIntake intake = i.getArgument(0);
@@ -121,7 +124,7 @@ class AsyncRxIntakeServiceTest {
             AsyncRxIntake intake = i.getArgument(0);
             intake.setId(1L);
             assertNull(intake.getReferralCodeUsed());
-            assertEquals(new BigDecimal("49"), intake.getVisitPrice());
+            assertEquals(0, new BigDecimal("49.00").compareTo(intake.getVisitPrice()));
             return intake;
         });
         when(referralService.createReferralCodeForPatient(anyString(), anyString())).thenReturn(testReferralCode);

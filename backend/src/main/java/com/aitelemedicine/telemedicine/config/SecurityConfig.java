@@ -64,6 +64,11 @@ public class SecurityConfig {
                 .requestMatchers("/ws/**").permitAll()
                 .requestMatchers("/actuator/**").permitAll()
                 
+                // Public async Rx intake endpoints (no auth required for new patients)
+                .requestMatchers("/api/intake/submit").permitAll()
+                .requestMatchers("/api/pricing").permitAll()
+                .requestMatchers("/api/referrals/validate/**").permitAll()
+                
                 // Swagger/OpenAPI
                 .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                 

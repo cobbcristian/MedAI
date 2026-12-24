@@ -17,6 +17,9 @@ public class AsyncRxIntakeService {
 
     private static final BigDecimal REFERRAL_DISCOUNT = new BigDecimal("15.00");
     private static final BigDecimal REFERRAL_CREDIT = new BigDecimal("15.00");
+    private static final BigDecimal SIMPLE_REFILL_PRICE = new BigDecimal("39.00");
+    private static final BigDecimal STANDARD_VISIT_PRICE = new BigDecimal("49.00");
+    private static final BigDecimal MULTI_MED_PRICE = new BigDecimal("69.00");
 
     @Autowired
     private AsyncRxIntakeRepository intakeRepository;
@@ -68,16 +71,27 @@ public class AsyncRxIntakeService {
                 intake.setLocalPharmacyPhone((String) pharmacyPref.get("phone"));
             }
             
-            BigDecimal visitPrice = new BigDecimal(intakeData.get("visitPrice").toString());
+            BigDecimal visitPrice = determineVisitPrice(intake.getCategory());
             intake.setVisitPrice(visitPrice);
             
             String referralCode = (String) intakeData.getOrDefault("referralCode", null);
+            String patientEmail = intake.getEmail();
+            
             if (referralCode != null && !referralCode.isEmpty()) {
                 Optional<ReferralCode> refCodeOpt = referralCodeRepository.findByCodeAndIsActiveTrue(referralCode);
                 if (refCodeOpt.isPresent()) {
-                    intake.setReferralCodeUsed(referralCode);
-                    intake.setDiscountApplied(REFERRAL_DISCOUNT);
-                    intake.setVisitPrice(visitPrice.subtract(REFERRAL_DISCOUNT));
+                    ReferralCode refCode = refCodeOpt.get();
+                    
+                    if (refCode.getOwnerEmail().equalsIgnoreCase(patientEmail)) {
+                    } else {
+                        List<AsyncRxIntake> existingIntakes = intakeRepository.findByEmail(patientEmail);
+                        if (existingIntakes.isEmpty()) {
+                            intake.setReferralCodeUsed(referralCode);
+                            intake.setDiscountApplied(REFERRAL_DISCOUNT);
+                            BigDecimal discountedPrice = visitPrice.subtract(REFERRAL_DISCOUNT);
+                            intake.setVisitPrice(discountedPrice.compareTo(BigDecimal.ZERO) > 0 ? discountedPrice : BigDecimal.ZERO);
+                        }
+                    }
                 }
             }
             
@@ -159,6 +173,19 @@ public class AsyncRxIntakeService {
             if (newStatus == AsyncRxIntake.IntakeStatus.approved && intake.getReferralCodeUsed() != null) {
                 referralService.completeReferralUsage(intake.getReferralCodeUsed(), intake.getEmail());
             }
+        }
+    }
+
+    private BigDecimal determineVisitPrice(AsyncRxIntake.IntakeCategory category) {
+        switch (category) {
+            case refill:
+                return SIMPLE_REFILL_PRICE;
+            case glp1:
+            case hair_loss:
+            case ed:
+            case skincare:
+            default:
+                return STANDARD_VISIT_PRICE;
         }
     }
 }

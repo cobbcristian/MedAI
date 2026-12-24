@@ -50,21 +50,17 @@ const IntakeConfirmation = () => {
 
   const loadIntakeDetails = async () => {
     try {
-      const response = await api.get(`/intake/${intakeId}`);
+      const response = await api.get(`/api/intake/${intakeId}`);
       setIntakeDetails(response.data);
       setReferralCode(response.data.referralCode);
       setReferralLink(`https://medai.health/r/${response.data.referralCode}`);
     } catch (err) {
+      // Show error state - don't fabricate a successful confirmation
       setIntakeDetails({
-        status: 'pending_review',
-        category: 'Visit',
-        patientName: 'Patient',
-        pharmacy: 'Your Selected Pharmacy',
-        estimatedReview: '24 hours'
+        status: 'error',
+        error: true,
+        message: 'Unable to load intake details. Please check your confirmation email or contact support.'
       });
-      const mockCode = `MEDAI${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-      setReferralCode(mockCode);
-      setReferralLink(`https://medai.health/r/${mockCode}`);
     } finally {
       setLoading(false);
     }
@@ -101,6 +97,24 @@ const IntakeConfirmation = () => {
       <Container maxWidth="md" sx={{ py: 8, textAlign: 'center' }}>
         <CircularProgress />
         <Typography sx={{ mt: 2 }}>Loading your confirmation...</Typography>
+      </Container>
+    );
+  }
+
+  if (intakeDetails?.error) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Paper sx={{ p: 4, textAlign: 'center' }}>
+          <Typography variant="h5" color="error" sx={{ mb: 2 }}>
+            Unable to Load Confirmation
+          </Typography>
+          <Typography color="text.secondary" sx={{ mb: 3 }}>
+            {intakeDetails.message}
+          </Typography>
+          <Button variant="contained" onClick={() => navigate('/home')}>
+            Return to Home
+          </Button>
+        </Paper>
       </Container>
     );
   }
@@ -289,7 +303,7 @@ const IntakeConfirmation = () => {
           <Grid item xs={12} sx={{ textAlign: 'center' }}>
             <Button
               variant="text"
-              onClick={() => navigate('/')}
+              onClick={() => navigate('/home')}
             >
               Return to Home
             </Button>
