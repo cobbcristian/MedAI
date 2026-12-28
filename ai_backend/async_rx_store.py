@@ -455,6 +455,11 @@ def get_or_create_referral_code(email: str) -> Dict[str, Any]:
         conn.close()
 
 
+def stripe_payments_required() -> bool:
+    """True when live card checkout is configured for async Rx visits."""
+    return bool((os.environ.get("STRIPE_SECRET_KEY") or "").strip())
+
+
 def check_referral_eligibility(
     referrer_code: str,
     patient_email: str,
@@ -463,6 +468,7 @@ def check_referral_eligibility(
     """Check if patient can use this referral code.
 
     Blocks self-referral, reuse, and any discount after the patient's first intake.
+    When Stripe checkout is enabled, unpaid intakes do not consume first-visit eligibility.
     """
     if not referrer_code:
         return {"eligible": True, "discount_cents": 0, "reason": "no_code"}
@@ -495,11 +501,22 @@ def check_referral_eligibility(
         if existing_use:
             return {"eligible": False, "discount_cents": 0, "reason": "already_used"}
 
-        prior_intake = _fetchone(
-            conn,
-            "SELECT id FROM async_rx_intakes WHERE lower(email) = ?",
-            (patient_email,),
-        )
+        if stripe_payments_required():
+            prior_intake = _fetchone(
+                conn,
+                """
+                SELECT id FROM async_rx_intakes
+                WHERE lower(email) = ?
+                  AND lower(COALESCE(payment_status, 'unpaid')) IN ('paid', 'refunded', 'partially_refunded')
+                """,
+                (patient_email,),
+            )
+        else:
+            prior_intake = _fetchone(
+                conn,
+                "SELECT id FROM async_rx_intakes WHERE lower(email) = ?",
+                (patient_email,),
+            )
         if prior_intake:
             return {"eligible": False, "discount_cents": 0, "reason": "not_first_visit"}
 
@@ -621,6 +638,8 @@ def submit_intake(
         intake_id = _new_id()
         lookup_token = secrets.token_urlsafe(32)
         now = _now()
+        payments_required = stripe_payments_required()
+        intake_status = "awaiting_payment" if payments_required else "pending_review"
 
         _execute(
             conn,
@@ -651,71 +670,24 @@ def submit_intake(
                 1 if florida_resident_confirmed else 0,
                 1 if consent_given else 0,
                 json.dumps(medical_answers) if medical_answers else None,
-                "pending_review",
+                intake_status,
                 "unpaid",
                 now,
                 now,
             ),
         )
 
-        if referral_applied and eligibility.get("referral_code_id"):
-            _execute(conn, "SAVEPOINT referral_usage")
-            try:
-                _execute(
-                    conn,
-                    """
-                    INSERT INTO async_rx_referral_usages (id, referral_code_id, used_by_email, intake_id, discount_cents, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        _new_id(),
-                        eligibility["referral_code_id"],
-                        email,
-                        intake_id,
-                        discount,
-                        now,
-                    ),
-                )
-                referrer_email = (eligibility.get("referrer_email") or "").strip().lower()
-                if referrer_email:
-                    _execute(
-                        conn,
-                        """
-                        INSERT INTO async_rx_referral_credits (
-                            id, referrer_email, referred_email, intake_id, credit_cents, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            _new_id(),
-                            referrer_email,
-                            email,
-                            intake_id,
-                            REFERRAL_DISCOUNT_CENTS,
-                            now,
-                        ),
-                    )
-                    _execute(
-                        conn,
-                        """
-                        INSERT INTO patient_credits (
-                            id, email, amount_cents, reason, source_intake_id, referred_email, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            _new_id(),
-                            referrer_email,
-                            REFERRAL_DISCOUNT_CENTS,
-                            "referral_reward",
-                            intake_id,
-                            email,
-                            now,
-                        ),
-                    )
-                _execute(conn, "RELEASE SAVEPOINT referral_usage")
-            except Exception as exc:
-                if not _is_unique_violation(exc):
-                    raise
-                _execute(conn, "ROLLBACK TO SAVEPOINT referral_usage")
+        if referral_applied and eligibility.get("referral_code_id") and not payments_required:
+            recorded = _record_referral_usage_and_credit(
+                conn,
+                referral_code_id=eligibility["referral_code_id"],
+                referrer_email=eligibility.get("referrer_email"),
+                patient_email=email,
+                intake_id=intake_id,
+                discount_cents=discount,
+                now=now,
+            )
+            if not recorded:
                 discount = 0
                 final_price = base_price
                 referral_applied = False
@@ -742,7 +714,7 @@ def submit_intake(
             "final_price_cents": final_price,
             "referral_applied": referral_applied,
             "your_referral_code": patient_referral["code"],
-            "status": "pending_review",
+            "status": intake_status,
             "payment_status": "unpaid",
             "message": f"Your async Rx request has been submitted. Complete payment of ${final_price / 100:.2f} to send it for clinician review.",
         }
@@ -814,6 +786,147 @@ def get_intake_for_checkout(intake_id: str, lookup_token: str) -> Optional[Dict[
             "status": row["status"],
             "payment_status": row.get("payment_status") or "unpaid",
         }
+    finally:
+        conn.close()
+
+
+def _record_referral_usage_and_credit(
+    conn,
+    *,
+    referral_code_id: str,
+    referrer_email: Optional[str],
+    patient_email: str,
+    intake_id: str,
+    discount_cents: int,
+    now: str,
+) -> bool:
+    """Insert referral usage and referrer credit. Returns False on unique reuse."""
+    _execute(conn, "SAVEPOINT referral_usage")
+    try:
+        _execute(
+            conn,
+            """
+            INSERT INTO async_rx_referral_usages (id, referral_code_id, used_by_email, intake_id, discount_cents, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                _new_id(),
+                referral_code_id,
+                patient_email,
+                intake_id,
+                discount_cents,
+                now,
+            ),
+        )
+        cleaned_referrer = (referrer_email or "").strip().lower()
+        if cleaned_referrer:
+            existing_credit = _fetchone(
+                conn,
+                "SELECT id FROM async_rx_referral_credits WHERE intake_id = ?",
+                (intake_id,),
+            )
+            if not existing_credit:
+                _execute(
+                    conn,
+                    """
+                    INSERT INTO async_rx_referral_credits (
+                        id, referrer_email, referred_email, intake_id, credit_cents, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        _new_id(),
+                        cleaned_referrer,
+                        patient_email,
+                        intake_id,
+                        REFERRAL_DISCOUNT_CENTS,
+                        now,
+                    ),
+                )
+                _execute(
+                    conn,
+                    """
+                    INSERT INTO patient_credits (
+                        id, email, amount_cents, reason, source_intake_id, referred_email, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        _new_id(),
+                        cleaned_referrer,
+                        REFERRAL_DISCOUNT_CENTS,
+                        "referral_reward",
+                        intake_id,
+                        patient_email,
+                        now,
+                    ),
+                )
+        _execute(conn, "RELEASE SAVEPOINT referral_usage")
+        return True
+    except Exception as exc:
+        if not _is_unique_violation(exc):
+            raise
+        _execute(conn, "ROLLBACK TO SAVEPOINT referral_usage")
+        return False
+
+
+def grant_referral_reward_for_paid_intake(intake_id: str) -> bool:
+    """Idempotently record referral usage and referrer credit after payment succeeds."""
+    if not intake_id:
+        return False
+    init_async_rx_schema()
+    conn = _get_conn()
+    try:
+        intake = _fetchone(
+            conn,
+            """
+            SELECT id, email, discount_cents, referral_code_used, payment_status
+            FROM async_rx_intakes WHERE id = ?
+            """,
+            (intake_id,),
+        )
+        if not intake:
+            return False
+        if (intake.get("payment_status") or "").lower() not in {"paid", "partially_refunded", "refunded"}:
+            return False
+        referral_code = (intake.get("referral_code_used") or "").strip().upper()
+        discount_cents = int(intake.get("discount_cents") or 0)
+        if not referral_code or discount_cents <= 0:
+            return False
+        existing_credit = _fetchone(
+            conn,
+            "SELECT id FROM async_rx_referral_credits WHERE intake_id = ?",
+            (intake_id,),
+        )
+        existing_use = _fetchone(
+            conn,
+            "SELECT id FROM async_rx_referral_usages WHERE intake_id = ?",
+            (intake_id,),
+        )
+        if existing_credit and existing_use:
+            return True
+        code_row = _fetchone(
+            conn,
+            "SELECT * FROM async_rx_referral_codes WHERE code = ?",
+            (referral_code,),
+        )
+        if not code_row:
+            return False
+        recorded = _record_referral_usage_and_credit(
+            conn,
+            referral_code_id=code_row["id"],
+            referrer_email=code_row.get("owner_email"),
+            patient_email=(intake.get("email") or "").strip().lower(),
+            intake_id=intake_id,
+            discount_cents=discount_cents,
+            now=_now(),
+        )
+        conn.commit()
+        return recorded
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
     finally:
         conn.close()
 

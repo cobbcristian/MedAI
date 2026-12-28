@@ -59,7 +59,7 @@ async def create_async_rx_checkout(request: Request, req: CheckoutRequest):
 async def get_checkout_session_status(
     request: Request,
     session_id: str,
-    token: str = Query(..., min_length=8),
+    token: Optional[str] = Query(None),
 ):
     """Return local payment status for a Checkout Session after redirect."""
     result = session_status(session_id, token)

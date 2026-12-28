@@ -36,7 +36,7 @@ const PaymentResultPage = ({ outcome }) => {
   const [searchParams] = useSearchParams();
   const stored = useMemo(() => readStoredCheckout(), []);
   const sessionId = searchParams.get('session_id') || stored?.sessionId || '';
-  const token = searchParams.get('token') || stored?.lookupToken || '';
+  const token = stored?.lookupToken || '';
   const intakeId = searchParams.get('intake_id') || stored?.intakeId || '';
   const category = searchParams.get('category') || stored?.category || '';
 
@@ -50,7 +50,7 @@ const PaymentResultPage = ({ outcome }) => {
       setLoading(false);
       return undefined;
     }
-    if (!sessionId || !token) {
+    if (!sessionId) {
       setLoading(false);
       setError('This payment confirmation link is missing details. Return to your visit form and try again.');
       return undefined;
@@ -62,10 +62,10 @@ const PaymentResultPage = ({ outcome }) => {
     const poll = async () => {
       attempts += 1;
       try {
-        const { data } = await api.get(`/api/payments/session/${sessionId}`, { params: { token } });
+        const { data } = await api.get(`/api/payments/session/${sessionId}`);
         if (cancelled) return;
         setStatus(data);
-        if (data.paid || data.payment_status === 'paid' || data.payment_status === 'refunded') {
+        if (data.paid || data.payment_status === 'paid' || data.payment_status === 'refunded' || data.payment_status === 'partially_refunded') {
           setLoading(false);
           sessionStorage.removeItem(CHECKOUT_STORAGE_KEY);
           return;
@@ -86,7 +86,7 @@ const PaymentResultPage = ({ outcome }) => {
     return () => {
       cancelled = true;
     };
-  }, [outcome, sessionId, token]);
+  }, [outcome, sessionId]);
 
   const retryCheckout = async () => {
     if (!intakeId || !token) {
@@ -114,7 +114,7 @@ const PaymentResultPage = ({ outcome }) => {
         return;
       }
       if (data.already_paid) {
-        navigate(`/intake/payment/success?token=${encodeURIComponent(token)}&intake_id=${encodeURIComponent(intakeId)}`);
+        navigate(`/intake/payment/success?intake_id=${encodeURIComponent(intakeId)}`);
         return;
       }
       setError('Checkout could not be started. Please try again.');

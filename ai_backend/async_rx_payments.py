@@ -13,11 +13,13 @@ from stripe import SignatureVerificationError, StripeClient, Webhook
 from async_rx_store import (
     ASYNC_RX_PRICING,
     _execute,
+    _fetchall,
     _fetchone,
     _get_conn,
     _new_id,
     _now,
     get_intake_for_checkout,
+    grant_referral_reward_for_paid_intake,
     init_async_rx_schema,
 )
 
@@ -71,7 +73,8 @@ HANDLED_WEBHOOK_EVENTS = {
     "charge.refunded",
 }
 
-PAID_STATUSES = {"paid", "refunded"}
+PAID_STATUSES = {"paid", "refunded", "partially_refunded"}
+SETTLED_PAYMENT_STATUSES = {"paid", "refunded", "partially_refunded"}
 
 
 def stripe_secret_key() -> str:
@@ -125,24 +128,22 @@ def _append_query(url: str, params: Dict[str, str]) -> str:
     return urlunparse(parsed._replace(query=urlencode(query, safe="{}")))
 
 
-def checkout_success_url(lookup_token: str, intake_id: str) -> str:
+def checkout_success_url(intake_id: str) -> str:
     base = (os.environ.get("STRIPE_SUCCESS_URL") or f"{frontend_base_url()}/intake/payment/success").strip()
     return _append_query(
         base,
         {
             "session_id": "{CHECKOUT_SESSION_ID}",
-            "token": lookup_token,
             "intake_id": intake_id,
         },
     )
 
 
-def checkout_cancel_url(lookup_token: str, intake_id: str, category: str) -> str:
+def checkout_cancel_url(intake_id: str, category: str) -> str:
     base = (os.environ.get("STRIPE_CANCEL_URL") or f"{frontend_base_url()}/intake/payment/cancel").strip()
     return _append_query(
         base,
         {
-            "token": lookup_token,
             "intake_id": intake_id,
             "category": category,
         },
@@ -228,13 +229,24 @@ def get_latest_payment_for_intake(intake_id: str) -> Optional[Dict[str, Any]]:
         conn.close()
 
 
+def get_payment_by_id(payment_id: str) -> Optional[Dict[str, Any]]:
+    if not payment_id:
+        return None
+    init_async_rx_schema()
+    conn = _get_conn()
+    try:
+        return _fetchone(conn, "SELECT * FROM async_rx_payments WHERE id = ?", (payment_id,))
+    finally:
+        conn.close()
+
+
 def _find_payment(
     conn,
     *,
     session_id: Optional[str] = None,
     payment_intent_id: Optional[str] = None,
     charge_id: Optional[str] = None,
-    intake_id: Optional[str] = None,
+    payment_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     if session_id:
         row = _fetchone(
@@ -245,18 +257,6 @@ def _find_payment(
         if row:
             return row
     if payment_intent_id:
-        if intake_id:
-            row = _fetchone(
-                conn,
-                """
-                SELECT * FROM async_rx_payments
-                WHERE stripe_payment_intent_id = ? AND intake_id = ?
-                ORDER BY created_at DESC
-                """,
-                (payment_intent_id, intake_id),
-            )
-            if row:
-                return row
         row = _fetchone(
             conn,
             """
@@ -269,18 +269,6 @@ def _find_payment(
         if row:
             return row
     if charge_id:
-        if intake_id:
-            row = _fetchone(
-                conn,
-                """
-                SELECT * FROM async_rx_payments
-                WHERE stripe_charge_id = ? AND intake_id = ?
-                ORDER BY created_at DESC
-                """,
-                (charge_id, intake_id),
-            )
-            if row:
-                return row
         row = _fetchone(
             conn,
             """
@@ -292,24 +280,43 @@ def _find_payment(
         )
         if row:
             return row
-    if intake_id:
-        return _fetchone(
-            conn,
-            """
-            SELECT * FROM async_rx_payments
-            WHERE intake_id = ?
-            ORDER BY created_at DESC
-            """,
-            (intake_id,),
-        )
+    if payment_id:
+        return _fetchone(conn, "SELECT * FROM async_rx_payments WHERE id = ?", (payment_id,))
     return None
 
 
 def _set_intake_payment_status(conn, intake_id: str, payment_status: str) -> None:
+    """Update intake payment status without downgrading a settled payment to pending."""
+    now = _now()
+    if payment_status == "pending":
+        _execute(
+            conn,
+            """
+            UPDATE async_rx_intakes
+            SET payment_status = ?, updated_at = ?
+            WHERE id = ?
+              AND lower(COALESCE(payment_status, 'unpaid')) NOT IN ('paid', 'refunded', 'partially_refunded')
+            """,
+            (payment_status, now, intake_id),
+        )
+        return
+    if payment_status in {"paid", "partially_refunded"}:
+        _execute(
+            conn,
+            """
+            UPDATE async_rx_intakes
+            SET payment_status = ?,
+                status = CASE WHEN status = 'awaiting_payment' THEN 'pending_review' ELSE status END,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (payment_status, now, intake_id),
+        )
+        return
     _execute(
         conn,
         "UPDATE async_rx_intakes SET payment_status = ?, updated_at = ? WHERE id = ?",
-        (payment_status, _now(), intake_id),
+        (payment_status, now, intake_id),
     )
 
 
@@ -360,7 +367,14 @@ def _record_payment_row(
                 now,
             ),
         )
-        _set_intake_payment_status(conn, intake_id, "pending")
+        intake = _fetchone(
+            conn,
+            "SELECT payment_status FROM async_rx_intakes WHERE id = ?",
+            (intake_id,),
+        )
+        current_status = ((intake or {}).get("payment_status") or "unpaid").lower()
+        if current_status not in SETTLED_PAYMENT_STATUSES:
+            _set_intake_payment_status(conn, intake_id, "pending")
         conn.commit()
         return _fetchone(conn, "SELECT * FROM async_rx_payments WHERE id = ?", (payment_id,))
     finally:
@@ -374,7 +388,11 @@ def _next_status(current: str, incoming: str) -> str:
         return "refunded"
     if incoming == "refunded":
         return "refunded"
-    if current == "paid" and incoming in {"pending", "failed"}:
+    if current == "partially_refunded" and incoming in {"pending", "failed", "canceled", "paid"}:
+        return "partially_refunded"
+    if incoming == "partially_refunded":
+        return "partially_refunded" if current != "refunded" else "refunded"
+    if current == "paid" and incoming in {"pending", "failed", "canceled"}:
         return "paid"
     return incoming
 
@@ -385,7 +403,7 @@ def apply_payment_update(
     session_id: Optional[str] = None,
     payment_intent_id: Optional[str] = None,
     charge_id: Optional[str] = None,
-    intake_id: Optional[str] = None,
+    payment_id: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Idempotently persist a payment/order status change."""
     init_async_rx_schema()
@@ -396,7 +414,7 @@ def apply_payment_update(
             session_id=session_id,
             payment_intent_id=payment_intent_id,
             charge_id=charge_id,
-            intake_id=intake_id,
+            payment_id=payment_id,
         )
         if not row:
             return None
@@ -423,9 +441,121 @@ def apply_payment_update(
         )
         _set_intake_payment_status(conn, row["intake_id"], next_status)
         conn.commit()
-        return _fetchone(conn, "SELECT * FROM async_rx_payments WHERE id = ?", (row["id"],))
+        updated = _fetchone(conn, "SELECT * FROM async_rx_payments WHERE id = ?", (row["id"],))
     finally:
         conn.close()
+    if updated and next_status in {"paid", "partially_refunded"}:
+        try:
+            grant_referral_reward_for_paid_intake(updated["intake_id"])
+        except Exception:
+            logger.exception("Referral reward could not be recorded after payment")
+    return updated
+
+
+def _open_payments_for_intake(intake_id: str) -> list:
+    init_async_rx_schema()
+    conn = _get_conn()
+    try:
+        return _fetchall(
+            conn,
+            """
+            SELECT * FROM async_rx_payments
+            WHERE intake_id = ?
+            ORDER BY created_at ASC
+            """,
+            (intake_id,),
+        )
+    finally:
+        conn.close()
+
+
+def _mark_payment_expired(payment_id: str) -> None:
+    conn = _get_conn()
+    try:
+        _execute(
+            conn,
+            """
+            UPDATE async_rx_payments
+            SET status = ?, updated_at = ?
+            WHERE id = ?
+              AND lower(COALESCE(status, 'pending')) NOT IN ('paid', 'refunded', 'partially_refunded')
+            """,
+            ("expired", _now(), payment_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _expire_open_checkout_sessions(intake_id: str, client: StripeClient) -> Optional[Dict[str, Any]]:
+    """Expire earlier open Checkout Sessions so a retry cannot be charged twice.
+
+    If an earlier session already completed payment, persist that paid status and
+    return the paid payment row instead of creating another session.
+    """
+    for row in _open_payments_for_intake(intake_id):
+        status = (row.get("status") or "").lower()
+        if status in SETTLED_PAYMENT_STATUSES:
+            return row
+        session_id = row.get("stripe_checkout_session_id")
+        if not session_id or status == "expired":
+            continue
+        try:
+            session = client.v1.checkout.sessions.retrieve(session_id)
+            data = _stripe_dict(session)
+            payment_status = (data.get("payment_status") or getattr(session, "payment_status", "") or "").lower()
+            session_status_value = (data.get("status") or getattr(session, "status", "") or "").lower()
+            if payment_status == "paid":
+                payment_intent_id = data.get("payment_intent") or getattr(session, "payment_intent", None)
+                if isinstance(payment_intent_id, dict):
+                    payment_intent_id = payment_intent_id.get("id")
+                apply_payment_update(
+                    status="paid",
+                    session_id=session_id,
+                    payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
+                )
+                return get_payment_by_session(session_id) or row
+            if session_status_value == "open":
+                client.v1.checkout.sessions.expire(session_id)
+        except Exception:
+            logger.exception("Could not expire earlier Stripe Checkout Session %s", session_id)
+        _mark_payment_expired(row["id"])
+    return None
+
+
+def _persist_session_payment_intent(client: StripeClient, session_id: str, payment_row_id: str, metadata: Dict[str, str]) -> Optional[str]:
+    """Store the Checkout Session PaymentIntent and stamp lookup metadata onto it."""
+    payment_intent_id = None
+    try:
+        session = client.v1.checkout.sessions.retrieve(session_id)
+        data = _stripe_dict(session)
+        payment_intent_id = data.get("payment_intent") or getattr(session, "payment_intent", None)
+        if isinstance(payment_intent_id, dict):
+            payment_intent_id = payment_intent_id.get("id")
+    except Exception:
+        logger.exception("Could not retrieve Checkout Session %s after create", session_id)
+    if not isinstance(payment_intent_id, str) or not payment_intent_id:
+        return None
+    apply_payment_update(
+        status="pending",
+        session_id=session_id,
+        payment_intent_id=payment_intent_id,
+        payment_id=payment_row_id,
+    )
+    try:
+        client.v1.payment_intents.update(
+            payment_intent_id,
+            {
+                "metadata": {
+                    **metadata,
+                    "checkout_session_id": session_id,
+                    "payment_row_id": payment_row_id,
+                }
+            },
+        )
+    except Exception:
+        logger.exception("Could not stamp PaymentIntent metadata for session %s", session_id)
+    return payment_intent_id
 
 
 def create_checkout_session(
@@ -471,6 +601,18 @@ def create_checkout_session(
             "message": "Card payment is not configured.",
         }
 
+    paid_row = _expire_open_checkout_sessions(intake_id, client)
+    if paid_row:
+        latest_intake = get_intake_for_checkout(intake_id, lookup_token) or intake
+        return {
+            "success": True,
+            "already_paid": True,
+            "checkout_url": None,
+            "product_type": expected_product,
+            "amount_cents": latest_intake["final_price_cents"],
+            "payment": _payment_view(paid_row),
+        }
+
     catalog_cents = int(ASYNC_RX_PRICING[intake["category"]]["price_cents"])
     metadata = {
         "intake_id": intake["intake_id"],
@@ -483,8 +625,8 @@ def create_checkout_session(
             {
                 "mode": "payment",
                 "line_items": _line_items(expected_product, amount_cents, catalog_cents),
-                "success_url": checkout_success_url(lookup_token, intake["intake_id"]),
-                "cancel_url": checkout_cancel_url(lookup_token, intake["intake_id"], intake["category"]),
+                "success_url": checkout_success_url(intake["intake_id"]),
+                "cancel_url": checkout_cancel_url(intake["intake_id"], intake["category"]),
                 "customer_email": intake["email"],
                 "client_reference_id": intake["intake_id"],
                 "metadata": metadata,
@@ -522,6 +664,12 @@ def create_checkout_session(
         session_id=session_id,
         payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
     )
+    if payment:
+        metadata["payment_row_id"] = payment["id"]
+        metadata["checkout_session_id"] = session_id
+        persisted_pi = _persist_session_payment_intent(client, session_id, payment["id"], metadata)
+        if persisted_pi:
+            payment = get_payment_by_session(session_id) or payment
     return {
         "success": True,
         "already_paid": False,
@@ -533,20 +681,40 @@ def create_checkout_session(
     }
 
 
-def session_status(session_id: str, lookup_token: str) -> Dict[str, Any]:
+def session_status(session_id: str, lookup_token: Optional[str] = None) -> Dict[str, Any]:
     payment = get_payment_by_session(session_id)
     if not payment:
         return {"success": False, "error": "not_found", "message": "Checkout session not found."}
 
-    intake = get_intake_for_checkout(payment["intake_id"], lookup_token)
-    if not intake:
-        return {"success": False, "error": "not_found", "message": "Checkout session not found."}
+    intake = None
+    if lookup_token:
+        intake = get_intake_for_checkout(payment["intake_id"], lookup_token)
+        if not intake:
+            return {"success": False, "error": "not_found", "message": "Checkout session not found."}
 
-    if (payment.get("status") or "") in {"pending", "unpaid", ""}:
+    current_status = (payment.get("status") or "").lower()
+    if current_status not in SETTLED_PAYMENT_STATUSES:
         _sync_session_from_stripe(session_id)
         payment = get_payment_by_session(session_id) or payment
-        intake = get_intake_for_checkout(payment["intake_id"], lookup_token) or intake
+        if lookup_token:
+            intake = get_intake_for_checkout(payment["intake_id"], lookup_token) or intake
 
+    if intake is None:
+        conn = _get_conn()
+        try:
+            intake_row = _fetchone(
+                conn,
+                "SELECT status, payment_status FROM async_rx_intakes WHERE id = ?",
+                (payment["intake_id"],),
+            )
+        finally:
+            conn.close()
+        intake = {
+            "status": (intake_row or {}).get("status"),
+            "payment_status": (intake_row or {}).get("payment_status"),
+        }
+
+    paid = (payment.get("status") or "") in {"paid", "partially_refunded"}
     return {
         "success": True,
         "session_id": session_id,
@@ -556,7 +724,7 @@ def session_status(session_id: str, lookup_token: str) -> Dict[str, Any]:
         "amount_cents": payment["amount_cents"],
         "payment_status": payment["status"],
         "intake_status": intake.get("status"),
-        "paid": (payment.get("status") or "") == "paid",
+        "paid": paid,
     }
 
 
@@ -581,7 +749,6 @@ def _sync_session_from_stripe(session_id: str) -> None:
         status="paid",
         session_id=session_id,
         payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
-        intake_id=(data.get("metadata") or {}).get("intake_id") or data.get("client_reference_id"),
     )
 
 
@@ -615,14 +782,57 @@ def _mark_event_processed(event_id: str, event_type: str) -> None:
         conn.close()
 
 
-def _metadata_intake_id(payload: Dict[str, Any]) -> Optional[str]:
+def _metadata_value(payload: Dict[str, Any], key: str) -> Optional[str]:
     metadata = payload.get("metadata") or {}
     if isinstance(metadata, dict):
-        intake_id = metadata.get("intake_id")
-        if intake_id:
-            return str(intake_id)
-    client_reference_id = payload.get("client_reference_id")
-    return str(client_reference_id) if client_reference_id else None
+        value = metadata.get(key)
+        if value:
+            return str(value)
+    return None
+
+
+def _resolve_payment_intent_keys(payload: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """Resolve a PaymentIntent event to an exact session or payment row."""
+    payment_intent_id = payload.get("id")
+    session_id = _metadata_value(payload, "checkout_session_id")
+    payment_id = _metadata_value(payload, "payment_row_id")
+    if (not session_id or not payment_id) and payment_intent_id:
+        client = get_stripe_client()
+        if client:
+            try:
+                intent = client.v1.payment_intents.retrieve(payment_intent_id)
+                data = _stripe_dict(intent)
+                session_id = session_id or _metadata_value(data, "checkout_session_id")
+                payment_id = payment_id or _metadata_value(data, "payment_row_id")
+            except Exception:
+                logger.exception("Could not retrieve PaymentIntent %s", payment_intent_id)
+    return {
+        "payment_intent_id": str(payment_intent_id) if payment_intent_id else None,
+        "session_id": session_id,
+        "payment_id": payment_id,
+    }
+
+
+def _refund_status_from_charge(payload: Dict[str, Any]) -> str:
+    amount = payload.get("amount")
+    amount_refunded = payload.get("amount_refunded")
+    refunded_flag = payload.get("refunded")
+    try:
+        amount_cents = int(amount) if amount is not None else None
+        refunded_cents = int(amount_refunded) if amount_refunded is not None else None
+    except (TypeError, ValueError):
+        amount_cents = None
+        refunded_cents = None
+    if refunded_flag is True or (
+        amount_cents is not None
+        and refunded_cents is not None
+        and amount_cents > 0
+        and refunded_cents >= amount_cents
+    ):
+        return "refunded"
+    if refunded_cents is not None and refunded_cents > 0:
+        return "partially_refunded"
+    return "refunded"
 
 
 def process_stripe_event(event: Any) -> Dict[str, Any]:
@@ -655,46 +865,51 @@ def process_stripe_event(event: Any) -> Dict[str, Any]:
                 status="paid",
                 session_id=session_id,
                 payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
-                intake_id=_metadata_intake_id(obj),
+                payment_id=_metadata_value(obj, "payment_row_id"),
             )
         elif session_id:
             apply_payment_update(
                 status="pending",
                 session_id=session_id,
                 payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
-                intake_id=_metadata_intake_id(obj),
+                payment_id=_metadata_value(obj, "payment_row_id"),
             )
     elif event_type == "checkout.session.async_payment_failed":
         apply_payment_update(
             status="failed",
             session_id=obj.get("id"),
-            intake_id=_metadata_intake_id(obj),
+            payment_id=_metadata_value(obj, "payment_row_id"),
         )
     elif event_type == "payment_intent.succeeded":
         charge_id = obj.get("latest_charge")
         if isinstance(charge_id, dict):
             charge_id = charge_id.get("id")
+        keys = _resolve_payment_intent_keys(obj)
         apply_payment_update(
             status="paid",
-            payment_intent_id=obj.get("id"),
+            session_id=keys["session_id"],
+            payment_intent_id=keys["payment_intent_id"],
             charge_id=charge_id if isinstance(charge_id, str) else None,
-            intake_id=_metadata_intake_id(obj),
+            payment_id=keys["payment_id"],
         )
     elif event_type == "payment_intent.payment_failed":
+        keys = _resolve_payment_intent_keys(obj)
         apply_payment_update(
             status="failed",
-            payment_intent_id=obj.get("id"),
-            intake_id=_metadata_intake_id(obj),
+            session_id=keys["session_id"],
+            payment_intent_id=keys["payment_intent_id"],
+            payment_id=keys["payment_id"],
         )
     elif event_type == "charge.refunded":
         payment_intent_id = obj.get("payment_intent")
         if isinstance(payment_intent_id, dict):
             payment_intent_id = payment_intent_id.get("id")
         apply_payment_update(
-            status="refunded",
+            status=_refund_status_from_charge(obj),
+            session_id=_metadata_value(obj, "checkout_session_id"),
             payment_intent_id=payment_intent_id if isinstance(payment_intent_id, str) else None,
             charge_id=obj.get("id"),
-            intake_id=_metadata_intake_id(obj),
+            payment_id=_metadata_value(obj, "payment_row_id"),
         )
 
     _mark_event_processed(event_id, event_type)

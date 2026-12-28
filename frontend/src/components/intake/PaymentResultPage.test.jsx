@@ -1,0 +1,72 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import PaymentResultPage from './PaymentResultPage';
+import api from '../../services/api';
+
+jest.mock('../../services/api', () => ({
+  __esModule: true,
+  default: {
+    get: jest.fn(),
+    post: jest.fn(),
+  },
+  getApiErrorMessage: (error) => error?.message || 'Request failed',
+}));
+
+beforeEach(() => {
+  sessionStorage.clear();
+  api.get.mockReset();
+  api.post.mockReset();
+});
+
+test('success page confirms payment from session_id without a lookup token in the URL', async () => {
+  api.get.mockResolvedValue({
+    data: {
+      success: true,
+      paid: true,
+      payment_status: 'paid',
+      amount_cents: 4900,
+      product_type: 'visit',
+    },
+  });
+
+  render(
+    <MemoryRouter initialEntries={['/intake/payment/success?session_id=cs_test_123&intake_id=intake-1']}>
+      <PaymentResultPage outcome="success" />
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
+  });
+  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_test_123');
+  expect(api.get.mock.calls[0][1]).toBeUndefined();
+});
+
+test('cancel page retries checkout with the lookup token from sessionStorage', async () => {
+  sessionStorage.setItem(
+    'medai_async_rx_checkout',
+    JSON.stringify({
+      intakeId: 'intake-1',
+      lookupToken: 'lookup-token-value',
+      category: 'glp1',
+      sessionId: 'cs_test_123',
+    }),
+  );
+  api.post.mockResolvedValue({ data: { checkout_url: null, already_paid: true } });
+
+  render(
+    <MemoryRouter initialEntries={['/intake/payment/cancel?intake_id=intake-1&category=glp1']}>
+      <PaymentResultPage outcome="cancel" />
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /Return to checkout/i }));
+
+  await waitFor(() => {
+    expect(api.post).toHaveBeenCalledWith('/api/payments/checkout', {
+      intake_id: 'intake-1',
+      lookup_token: 'lookup-token-value',
+    });
+  });
+});

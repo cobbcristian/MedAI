@@ -123,6 +123,7 @@ const IntakePage = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
+  const [pendingPayment, setPendingPayment] = useState(null);
   const [error, setError] = useState(null);
   const validationSeq = useRef(0);
 
@@ -233,6 +234,14 @@ const IntakePage = () => {
 
       const { data } = await api.post('/api/intake/submit', payload);
       sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+      sessionStorage.setItem(
+        CHECKOUT_STORAGE_KEY,
+        JSON.stringify({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+        }),
+      );
 
       try {
         const checkout = await api.post('/api/payments/checkout', {
@@ -253,17 +262,74 @@ const IntakePage = () => {
           window.location.assign(checkout.data.checkout_url);
           return;
         }
+        if (checkout.data?.already_paid) {
+          setResult({ ...data, status: 'pending_review', payment_status: 'paid' });
+          return;
+        }
+        setPendingPayment({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+          result: data,
+        });
+        setError('Checkout could not be started. Your visit is saved. Retry payment to send it for clinician review.');
+        return;
       } catch (checkoutError) {
         const status = checkoutError.response?.status;
-        if (status && status !== 503) {
-          setError(getApiErrorMessage(checkoutError));
+        if (status === 503) {
+          setResult(data);
+          return;
         }
+        setPendingPayment({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+          result: data,
+        });
+        setError(getApiErrorMessage(checkoutError) || 'Checkout could not be started. Retry payment to send this visit for clinician review.');
+        return;
       }
-
-      setResult(data);
     } catch (e) {
       const msg = getApiErrorMessage(e);
       setError(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const retryPendingCheckout = async () => {
+    if (!pendingPayment?.intakeId || !pendingPayment?.lookupToken) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const checkout = await api.post('/api/payments/checkout', {
+        intake_id: pendingPayment.intakeId,
+        lookup_token: pendingPayment.lookupToken,
+        product_type: productTypeForCategory(pendingPayment.category),
+      });
+      if (checkout.data?.checkout_url) {
+        sessionStorage.setItem(
+          CHECKOUT_STORAGE_KEY,
+          JSON.stringify({
+            intakeId: pendingPayment.intakeId,
+            lookupToken: pendingPayment.lookupToken,
+            category: pendingPayment.category,
+            sessionId: checkout.data.session_id,
+          }),
+        );
+        window.location.assign(checkout.data.checkout_url);
+        return;
+      }
+      if (checkout.data?.already_paid) {
+        setResult({ ...pendingPayment.result, status: 'pending_review', payment_status: 'paid' });
+        setPendingPayment(null);
+        return;
+      }
+      setError('Checkout could not be started. Your visit is saved. Retry payment to send it for clinician review.');
+    } catch (checkoutError) {
+      setError(getApiErrorMessage(checkoutError) || 'Checkout could not be started. Retry payment to send this visit for clinician review.');
     } finally {
       setSubmitting(false);
     }
@@ -279,6 +345,32 @@ const IntakePage = () => {
           </Button>
           .
         </Alert>
+      </Container>
+    );
+  }
+
+  if (pendingPayment && !result?.success) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Card sx={{ p: 4, textAlign: 'center' }}>
+          <Typography variant="h4" sx={{ mb: 2 }}>
+            Payment needed
+          </Typography>
+          <Typography color="text.secondary" sx={{ mb: 3 }}>
+            Your visit request is saved, but checkout did not start. Retry payment to send it for clinician review.
+          </Typography>
+          {error && (
+            <Alert severity="error" sx={{ mb: 3, textAlign: 'left' }}>
+              {error}
+            </Alert>
+          )}
+          <Button variant="contained" onClick={retryPendingCheckout} disabled={submitting} sx={{ mr: 1 }}>
+            {submitting ? 'Starting checkout...' : 'Retry payment'}
+          </Button>
+          <Button variant="text" onClick={() => navigate('/')}>
+            Return to Home
+          </Button>
+        </Card>
       </Container>
     );
   }
@@ -317,7 +409,13 @@ const IntakePage = () => {
               </Grid>
               <Grid item xs={6}>
                 <Typography variant="caption" color="text.secondary">Status</Typography>
-                <Typography>{result.status === 'pending_review' ? 'Pending Review' : result.status}</Typography>
+                <Typography>
+                  {result.status === 'pending_review'
+                    ? 'Pending Review'
+                    : result.status === 'awaiting_payment'
+                      ? 'Awaiting Payment'
+                      : result.status}
+                </Typography>
               </Grid>
             </Grid>
           </Card>
