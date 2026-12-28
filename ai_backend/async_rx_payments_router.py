@@ -49,6 +49,11 @@ async def create_async_rx_checkout(request: Request, req: CheckoutRequest):
         raise HTTPException(status_code=404, detail=result.get("message") or "Intake not found.")
     if result.get("error") == "stripe_unconfigured":
         raise HTTPException(status_code=503, detail=result.get("message") or "Card payment is not configured.")
+    if result.get("error") == "payment_processing":
+        raise HTTPException(
+            status_code=409,
+            detail=result.get("message") or "A previous payment is still processing.",
+        )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("message") or "Checkout could not be started.")
     return result

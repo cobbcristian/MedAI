@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PaymentResultPage from './PaymentResultPage';
 import api from '../../services/api';
 
@@ -69,4 +69,49 @@ test('cancel page retries checkout with the lookup token from sessionStorage', a
       lookup_token: 'lookup-token-value',
     });
   });
+});
+
+test('already-paid cancel retry polls the paid session instead of a newer stored session', async () => {
+  sessionStorage.setItem(
+    'medai_async_rx_checkout',
+    JSON.stringify({
+      intakeId: 'intake-1',
+      lookupToken: 'lookup-token-value',
+      category: 'glp1',
+      sessionId: 'cs_newer_canceled',
+    }),
+  );
+  api.post.mockResolvedValue({
+    data: {
+      checkout_url: null,
+      already_paid: true,
+      payment: { stripe_checkout_session_id: 'cs_paid_session' },
+    },
+  });
+  api.get.mockResolvedValue({
+    data: {
+      success: true,
+      paid: true,
+      payment_status: 'paid',
+      amount_cents: 4900,
+      product_type: 'visit',
+    },
+  });
+
+  render(
+    <MemoryRouter initialEntries={['/intake/payment/cancel?intake_id=intake-1&category=glp1']}>
+      <Routes>
+        <Route path="/intake/payment/cancel" element={<PaymentResultPage outcome="cancel" />} />
+        <Route path="/intake/payment/success" element={<PaymentResultPage outcome="success" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /Return to checkout/i }));
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
+  });
+  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_paid_session');
+  expect(api.get).not.toHaveBeenCalledWith('/api/payments/session/cs_newer_canceled');
 });

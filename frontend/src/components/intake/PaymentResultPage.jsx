@@ -114,6 +114,22 @@ const PaymentResultPage = ({ outcome }) => {
         return;
       }
       if (data.already_paid) {
+        const paidSessionId = data.payment?.stripe_checkout_session_id || '';
+        if (paidSessionId) {
+          sessionStorage.setItem(
+            CHECKOUT_STORAGE_KEY,
+            JSON.stringify({
+              intakeId,
+              lookupToken: token,
+              category,
+              sessionId: paidSessionId,
+            }),
+          );
+          navigate(
+            `/intake/payment/success?session_id=${encodeURIComponent(paidSessionId)}&intake_id=${encodeURIComponent(intakeId)}`,
+          );
+          return;
+        }
         navigate(`/intake/payment/success?intake_id=${encodeURIComponent(intakeId)}`);
         return;
       }

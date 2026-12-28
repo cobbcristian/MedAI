@@ -86,6 +86,8 @@ class _FakeSessions:
     def __init__(self):
         self.created = []
         self.expired = []
+        self.fail_retrieve = False
+        self.fail_expire = False
 
     def create(self, params):
         self.created.append(params)
@@ -95,6 +97,8 @@ class _FakeSessions:
         return session
 
     def retrieve(self, session_id):
+        if self.fail_retrieve:
+            raise RuntimeError("stripe retrieve failed")
         for params in self.created:
             session = params.get("_session")
             if session and session.id == session_id:
@@ -104,6 +108,8 @@ class _FakeSessions:
         return session
 
     def expire(self, session_id):
+        if self.fail_expire:
+            raise RuntimeError("stripe expire failed")
         self.expired.append(session_id)
         session = self.retrieve(session_id)
         session.status = "expired"
@@ -656,3 +662,182 @@ def test_unpaid_stripe_intake_does_not_consume_first_visit_discount(monkeypatch)
     assert second.status_code == 200
     assert second.json()["referral_applied"] is True
     assert second.json()["discount_cents"] == 1500
+
+
+def test_retry_checkout_blocks_when_prior_session_is_complete_unpaid(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    first = _checkout(submitted, "visit")
+    session = fake.v1.checkout.sessions.retrieve(first["session_id"])
+    session.status = "complete"
+    session.payment_status = "unpaid"
+    retry = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": submitted["intake_id"],
+            "lookup_token": submitted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert retry.status_code == 409
+    assert len(fake.v1.checkout.sessions.created) == 1
+    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    assert first_status.json()["payment_status"] == "pending"
+
+
+def test_retry_checkout_does_not_open_new_session_when_stripe_retrieve_fails(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("refill")
+    first = _checkout(submitted, "refill")
+    fake.v1.checkout.sessions.fail_retrieve = True
+    retry = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": submitted["intake_id"],
+            "lookup_token": submitted["lookup_token"],
+            "product_type": "refill",
+        },
+    )
+    assert retry.status_code == 400
+    assert len(fake.v1.checkout.sessions.created) == 1
+    fake.v1.checkout.sessions.fail_retrieve = False
+    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    assert first_status.json()["payment_status"] == "pending"
+
+
+def test_retry_checkout_does_not_open_new_session_when_stripe_expire_fails(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    first = _checkout(submitted, "visit")
+    fake.v1.checkout.sessions.fail_expire = True
+    retry = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": submitted["intake_id"],
+            "lookup_token": submitted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert retry.status_code == 400
+    assert len(fake.v1.checkout.sessions.created) == 1
+    fake.v1.checkout.sessions.fail_expire = False
+    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    assert first_status.json()["payment_status"] == "pending"
+
+
+def test_other_session_failure_does_not_unpay_paid_intake(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    first = _checkout(submitted, "visit")
+    second = _checkout(submitted, "visit")
+    paid = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": second["session_id"],
+                    "payment_status": "paid",
+                    "payment_intent": second["payment"]["stripe_payment_intent_id"],
+                    "metadata": {"intake_id": submitted["intake_id"]},
+                }
+            },
+        }
+    )
+    assert paid.status_code == 200
+    failed = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "payment_intent.payment_failed",
+            "data": {
+                "object": {
+                    "id": first["payment"]["stripe_payment_intent_id"],
+                    "metadata": {
+                        "intake_id": submitted["intake_id"],
+                        "checkout_session_id": first["session_id"],
+                    },
+                }
+            },
+        }
+    )
+    assert failed.status_code == 200
+    confirm = client.get(f"/api/intake/confirm/{submitted['lookup_token']}")
+    assert confirm.json()["payment_status"] == "paid"
+    retry = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": submitted["intake_id"],
+            "lookup_token": submitted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert retry.status_code == 200
+    assert retry.json()["already_paid"] is True
+    assert retry.json()["payment"]["stripe_checkout_session_id"] == second["session_id"]
+
+
+def test_failed_referral_grant_is_retried_on_webhook_redelivery(monkeypatch):
+    from async_rx_store import get_referral_credit_cents, grant_referral_reward_for_paid_intake
+
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"grant-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"grant-patient-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    )
+    body = submitted.json()
+    checkout = _checkout(body, "visit")
+    attempts = {"count": 0}
+
+    def flaky_grant(intake_id):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("temporary referral grant failure")
+        return grant_referral_reward_for_paid_intake(intake_id)
+
+    monkeypatch.setattr("async_rx_payments.grant_referral_reward_for_paid_intake", flaky_grant)
+    event = {
+        "id": f"evt_{uuid.uuid4().hex}",
+        "type": "checkout.session.completed",
+        "data": {
+            "object": {
+                "id": checkout["session_id"],
+                "payment_status": "paid",
+                "payment_intent": checkout["payment"]["stripe_payment_intent_id"],
+                "metadata": {"intake_id": body["intake_id"]},
+            }
+        },
+    }
+    quiet = TestClient(app, raise_server_exceptions=False)
+    payload = json.dumps(event, separators=(",", ":"))
+    header = WebhookSignature.generate_signature_header(payload, WEBHOOK_SECRET)
+    first = quiet.post(
+        "/api/stripe/webhook",
+        content=payload.encode("utf-8"),
+        headers={"stripe-signature": header, "content-type": "application/json"},
+    )
+    assert first.status_code == 500
+    assert get_referral_credit_cents(referrer_email) == 0
+    second = quiet.post(
+        "/api/stripe/webhook",
+        content=payload.encode("utf-8"),
+        headers={"stripe-signature": header, "content-type": "application/json"},
+    )
+    assert second.status_code == 200
+    assert get_referral_credit_cents(referrer_email) == 1500

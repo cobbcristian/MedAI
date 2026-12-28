@@ -276,7 +276,7 @@ const IntakePage = () => {
         return;
       } catch (checkoutError) {
         const status = checkoutError.response?.status;
-        if (status === 503) {
+        if (status === 503 && data.status !== 'awaiting_payment') {
           setResult(data);
           return;
         }

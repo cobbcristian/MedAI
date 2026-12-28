@@ -77,3 +77,77 @@ test('checkout failure keeps the visit unpaid and offers retry instead of queued
   expect(screen.queryByText(/Request Submitted/i)).not.toBeInTheDocument();
   expect(screen.queryByText(/queued for clinician review/i)).not.toBeInTheDocument();
 });
+
+test('checkout 503 keeps an awaiting_payment visit unpaid instead of showing queued review', async () => {
+  api.post.mockImplementation((url) => {
+    if (url === '/api/intake/submit') {
+      return Promise.resolve({
+        data: {
+          success: true,
+          intake_id: 'intake-1',
+          lookup_token: 'lookup-token-value',
+          category: 'refill',
+          category_name: 'Prescription Refill',
+          base_price_cents: 3900,
+          discount_cents: 0,
+          final_price_cents: 3900,
+          your_referral_code: 'ABC12345',
+          status: 'awaiting_payment',
+        },
+      });
+    }
+    if (url === '/api/payments/checkout') {
+      const error = new Error('Checkout unavailable');
+      error.response = { status: 503, data: { detail: 'Card payment is not configured.' } };
+      return Promise.reject(error);
+    }
+    return Promise.reject(new Error(`unexpected ${url}`));
+  });
+
+  renderIntake();
+  await fillRefillForm();
+  fireEvent.click(screen.getByRole('button', { name: /Continue to payment/i }));
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment needed/i)).toBeInTheDocument();
+  });
+  expect(screen.getByRole('button', { name: /Retry payment/i })).toBeInTheDocument();
+  expect(screen.queryByText(/Request Submitted/i)).not.toBeInTheDocument();
+  expect(screen.queryByText(/queued for clinician review/i)).not.toBeInTheDocument();
+});
+
+test('checkout 503 still shows queued review when Stripe payments are not required', async () => {
+  api.post.mockImplementation((url) => {
+    if (url === '/api/intake/submit') {
+      return Promise.resolve({
+        data: {
+          success: true,
+          intake_id: 'intake-1',
+          lookup_token: 'lookup-token-value',
+          category: 'refill',
+          category_name: 'Prescription Refill',
+          base_price_cents: 3900,
+          discount_cents: 0,
+          final_price_cents: 3900,
+          your_referral_code: 'ABC12345',
+          status: 'pending_review',
+        },
+      });
+    }
+    if (url === '/api/payments/checkout') {
+      const error = new Error('Checkout unavailable');
+      error.response = { status: 503, data: { detail: 'Card payment is not configured.' } };
+      return Promise.reject(error);
+    }
+    return Promise.reject(new Error(`unexpected ${url}`));
+  });
+
+  renderIntake();
+  await fillRefillForm();
+  fireEvent.click(screen.getByRole('button', { name: /Continue to payment/i }));
+
+  await waitFor(() => {
+    expect(screen.getByText(/Request Submitted/i)).toBeInTheDocument();
+  });
+  expect(screen.getByText(/queued for clinician review/i)).toBeInTheDocument();
+});
