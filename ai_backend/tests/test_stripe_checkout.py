@@ -926,6 +926,50 @@ def test_failed_async_payment_allows_checkout_retry(monkeypatch):
     assert first_status.json()["payment_status"] == "failed"
 
 
+def test_failed_local_payment_still_blocks_retry_while_intent_is_processing(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    first = _checkout(submitted, "visit")
+    session = fake.v1.checkout.sessions.retrieve(first["session_id"])
+    session.status = "complete"
+    session.payment_status = "unpaid"
+    payment_intent_id = first["payment"]["stripe_payment_intent_id"]
+    intent = fake.v1.payment_intents.retrieve(payment_intent_id)
+    intent["status"] = "processing"
+    fake.v1.payment_intents.intents[payment_intent_id] = intent
+    failed = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "payment_intent.payment_failed",
+            "data": {
+                "object": {
+                    "id": payment_intent_id,
+                    "metadata": {
+                        "intake_id": submitted["intake_id"],
+                        "checkout_session_id": first["session_id"],
+                    },
+                }
+            },
+        }
+    )
+    assert failed.status_code == 200
+    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    assert first_status.json()["payment_status"] == "failed"
+    retry = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": submitted["intake_id"],
+            "lookup_token": submitted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert retry.status_code == 409
+    assert len(fake.v1.checkout.sessions.created) == 1
+
+
 def test_grant_failure_does_not_break_paid_session_confirmation(monkeypatch):
     from async_rx_store import get_referral_credit_cents, grant_referral_reward_for_paid_intake
 

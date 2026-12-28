@@ -604,7 +604,7 @@ def _expire_open_checkout_sessions(intake_id: str, client: StripeClient) -> Dict
                 return {"paid_row": get_payment_by_session(session_id) or row}
             if intent_status == "retrieve_failed":
                 return {"blocked": "stripe_error"}
-            if status == "failed" or intent_status in {"canceled", "requires_payment_method"}:
+            if intent_status in {"canceled", "requires_payment_method"}:
                 apply_payment_update(
                     status="failed",
                     session_id=session_id,
