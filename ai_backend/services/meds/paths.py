@@ -12,10 +12,9 @@ logger = logging.getLogger("medai")
 def _data_dir() -> str:
     base = os.environ.get("CONSUMER_DB_PATH") or os.environ.get("AUTH_DB_PATH") or ""
     if not base:
-        try:
-            base = resolve_consumer_db_path()
-        except Exception:
-            base = ""
+        # Let fail-closed consumer migration errors propagate. Swallowing them
+        # would send meds writes to the working-directory database.
+        base = resolve_consumer_db_path()
     d = os.path.dirname(base) if base else ""
     return d or "."
 

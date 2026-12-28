@@ -256,3 +256,29 @@ def test_meds_migration_error_does_not_fall_back_to_cwd(tmp_path, monkeypatch):
         raised = True
     assert raised
     assert not (persistent_dir / "meds.db").exists()
+
+
+def test_meds_path_fails_closed_when_consumer_migration_fails(tmp_path, monkeypatch):
+    (tmp_path / "consumer.db").write_bytes(b"legacy-consumer")
+    (tmp_path / "meds.db").write_bytes(b"legacy-meds")
+    persistent_dir = tmp_path / "persist"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MEDS_DB_PATH", raising=False)
+    monkeypatch.delenv("CONSUMER_DB_PATH", raising=False)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    def boom(_source, _dest):
+        raise OSError("consumer copy failed")
+
+    monkeypatch.setattr("sqlite_paths._copy_if_needed", boom)
+    try:
+        meds_db_path()
+        raised = False
+    except OSError:
+        raised = True
+    assert raised
+    assert (tmp_path / "meds.db").read_bytes() == b"legacy-meds"
+    assert not (persistent_dir / "meds.db").exists()
