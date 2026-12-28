@@ -21,7 +21,6 @@ import {
   Toolbar,
   Drawer,
   IconButton,
-  Badge,
   Menu,
   MenuItem,
   useMediaQuery,
@@ -29,7 +28,6 @@ import {
 } from '@mui/material';
 import {
   Dashboard as DashboardIcon,
-  Person,
   Description,
   LocalHospital,
   VideoCall,
@@ -38,7 +36,6 @@ import {
   Security,
   Science,
   Assignment,
-  Warning,
   TrendingUp,
   HealthAndSafety,
   Image,

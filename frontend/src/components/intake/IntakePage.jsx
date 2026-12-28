@@ -548,8 +548,10 @@ const IntakePage = () => {
                   <Grid item xs={12} key={question.key}>
                     {question.type === 'yesno' ? (
                       <FormControl fullWidth required={question.required}>
-                        <InputLabel>{question.label}</InputLabel>
+                        <InputLabel id={`${question.key}-label`}>{question.label}</InputLabel>
                         <Select
+                          labelId={`${question.key}-label`}
+                          id={question.key}
                           value={formData.medicalAnswers[question.key] || ''}
                           label={question.label}
                           onChange={(e) =>

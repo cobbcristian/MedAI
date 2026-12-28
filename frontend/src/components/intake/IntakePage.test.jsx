@@ -17,11 +17,9 @@ const fillRefillForm = async () => {
   fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'patient@example.com' } });
   fireEvent.change(screen.getByLabelText(/Medication name and strength/i), { target: { value: 'atorvastatin 20mg' } });
   fireEvent.change(screen.getByLabelText(/Approximate date of last fill/i), { target: { value: '2026-10-01' } });
-  const conditionSelect = screen
-    .getAllByText(/Has your condition or medication list changed/i)[0]
-    .closest('.MuiFormControl-root')
-    .querySelector('[role="combobox"], [role="button"]');
-  fireEvent.mouseDown(conditionSelect);
+  fireEvent.mouseDown(
+    screen.getByRole('combobox', { name: /Has your condition or medication list changed/i }),
+  );
   fireEvent.click(await screen.findByRole('option', { name: 'No' }));
   fireEvent.change(screen.getByLabelText(/Relevant medical history/i), { target: { value: 'none' } });
   fireEvent.change(screen.getByLabelText(/Current medications/i), { target: { value: 'atorvastatin' } });
