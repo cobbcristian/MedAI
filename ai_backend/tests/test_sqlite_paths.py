@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from services.meds.paths import meds_db_path, meds_ref_db_path
+import sqlite_paths
 from sqlite_paths import resolve_auth_db_path, resolve_consumer_db_path, resolve_sqlite_path
 
 
@@ -137,3 +138,69 @@ def test_concurrent_legacy_copy_publishes_one_complete_file(tmp_path, monkeypatc
     assert dest.read_bytes() == payload
     leftovers = [path.name for path in persistent_dir.iterdir() if path.name.endswith(".tmp")]
     assert leftovers == []
+
+
+def test_existing_persistent_db_is_used_even_if_migration_lock_fails(tmp_path, monkeypatch):
+    legacy = tmp_path / "auth.db"
+    legacy.write_bytes(b"stale-cwd")
+    persistent_dir = tmp_path / "persist"
+    persistent_dir.mkdir()
+    dest = persistent_dir / "auth.db"
+    dest.write_bytes(b"already-migrated")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    def boom(_dest):
+        raise OSError("lock failed")
+
+    monkeypatch.setattr("sqlite_paths._destination_lock", boom)
+    assert resolve_auth_db_path() == str(dest)
+    assert dest.read_bytes() == b"already-migrated"
+
+
+def test_sidecar_copy_failure_does_not_publish_main_db(tmp_path, monkeypatch):
+    legacy = tmp_path / "auth.db"
+    legacy.write_bytes(b"legacy-sqlite")
+    (tmp_path / "auth.db-wal").write_bytes(b"legacy-wal")
+    persistent_dir = tmp_path / "persist"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_INSTANCE_ID", "instance-1")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    real_copy = sqlite_paths._atomic_copy
+
+    def fail_wal(source, dest):
+        if str(source).endswith("-wal"):
+            raise OSError("wal copy failed")
+        return real_copy(source, dest)
+
+    monkeypatch.setattr("sqlite_paths._atomic_copy", fail_wal)
+    assert resolve_auth_db_path() == "auth.db"
+    assert not (persistent_dir / "auth.db").exists()
+
+
+def test_meds_path_returns_migrated_db_if_later_lock_fails(tmp_path, monkeypatch):
+    (tmp_path / "meds.db").write_bytes(b"legacy-meds")
+    persistent_dir = tmp_path / "persist"
+    persistent_dir.mkdir()
+    dest = persistent_dir / "meds.db"
+    dest.write_bytes(b"migrated-meds")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MEDS_DB_PATH", raising=False)
+    monkeypatch.delenv("CONSUMER_DB_PATH", raising=False)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    def boom(_dest):
+        raise OSError("lock failed")
+
+    monkeypatch.setattr("sqlite_paths._destination_lock", boom)
+    assert meds_db_path() == str(dest)
+    assert dest.read_bytes() == b"migrated-meds"

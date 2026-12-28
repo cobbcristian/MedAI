@@ -79,11 +79,13 @@ def _atomic_copy(source: str, dest: str) -> None:
         raise
 
 
-def _copy_sidecars(source: str, dest: str) -> None:
+def _copy_sidecars(source: str, dest: str, *, overwrite: bool) -> None:
     for suffix in SQLITE_SIDECARS:
         sidecar_src = f"{source}{suffix}"
         sidecar_dst = f"{dest}{suffix}"
-        if os.path.isfile(sidecar_src) and not os.path.isfile(sidecar_dst):
+        if not os.path.isfile(sidecar_src):
+            continue
+        if overwrite or not os.path.isfile(sidecar_dst):
             _atomic_copy(sidecar_src, sidecar_dst)
 
 
@@ -92,14 +94,15 @@ def _copy_if_needed(source: str, dest: str) -> None:
         return
     src = os.path.abspath(source)
     dst = os.path.abspath(dest)
-    if src == dst or not os.path.isfile(src):
+    if src == dst or os.path.isfile(dst) or not os.path.isfile(src):
         return
     _ensure_parent(dst)
     with _destination_lock(dst):
         if os.path.isfile(dst) or not os.path.isfile(src):
             return
+        # Publish sidecars first so a crash cannot leave a main file without WAL data.
+        _copy_sidecars(src, dst, overwrite=True)
         _atomic_copy(src, dst)
-        _copy_sidecars(src, dst)
         logger.info("Copied SQLite database from %s to persistent path %s", src, dst)
 
 
@@ -122,9 +125,17 @@ def resolve_sqlite_path(env_var: str, default_filename: str, legacy_cwd_name: Op
         persistent = os.path.join(azure_data_dir(), default_filename)
         try:
             _ensure_parent(persistent)
-            _copy_if_needed(legacy_path, persistent)
+            if not os.path.isfile(persistent):
+                _copy_if_needed(legacy_path, persistent)
             return persistent
         except OSError as exc:
+            if os.path.isfile(persistent):
+                logger.warning(
+                    "Persistent SQLite path %s already exists; ignoring migration error (%s)",
+                    persistent,
+                    exc,
+                )
+                return persistent
             logger.warning(
                 "Could not use persistent SQLite path %s (%s); falling back to %s",
                 persistent,

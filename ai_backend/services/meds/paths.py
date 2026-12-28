@@ -1,9 +1,12 @@
 """SQLite locations for the meds feature (follows the existing *_DB_PATH pattern)."""
 from __future__ import annotations
 
+import logging
 import os
 
 from sqlite_paths import migrate_legacy_cwd_sqlite, resolve_consumer_db_path
+
+logger = logging.getLogger("medai")
 
 
 def _data_dir() -> str:
@@ -22,7 +25,19 @@ def _resolved_meds_path(env_var: str, filename: str) -> str:
     if configured:
         return configured
     dest = os.path.join(_data_dir(), filename)
-    migrate_legacy_cwd_sqlite(filename, dest)
+    if os.path.isfile(dest):
+        return dest
+    try:
+        migrate_legacy_cwd_sqlite(filename, dest)
+    except OSError as exc:
+        if os.path.isfile(dest):
+            logger.warning("Meds database %s already exists; ignoring migration error (%s)", dest, exc)
+            return dest
+        legacy = os.path.abspath(filename)
+        if os.path.isfile(legacy):
+            logger.warning("Could not migrate %s to %s (%s); using %s", filename, dest, exc, legacy)
+            return filename
+        raise
     return dest
 
 
