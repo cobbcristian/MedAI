@@ -26,6 +26,8 @@ from meds_router import router as meds_router
 from records_router import revoke_stored_smart_grants, router as records_router
 from caregiver_router import router as caregiver_router
 from async_rx_router import router as async_rx_router
+from async_rx_payments_router import router as async_rx_payments_router
+from async_rx_payments_router import limiter as async_rx_payments_limiter
 from async_rx_store import delete_intakes_for_email
 from auth import get_user_record
 from services.medical_knowledge_service import MedicalKnowledgeService
@@ -242,6 +244,7 @@ app.include_router(meds_router)
 app.include_router(records_router)
 app.include_router(caregiver_router)
 app.include_router(async_rx_router)
+app.include_router(async_rx_payments_router)
 
 # Security headers
 @app.middleware("http")

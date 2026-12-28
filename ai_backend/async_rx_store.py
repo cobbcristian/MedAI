@@ -147,6 +147,30 @@ def init_async_rx_schema() -> None:
                 created_at TEXT NOT NULL
             )
             """,
+            """
+            CREATE TABLE IF NOT EXISTS async_rx_payments (
+                id TEXT PRIMARY KEY,
+                intake_id TEXT NOT NULL,
+                email TEXT NOT NULL,
+                product_type TEXT NOT NULL,
+                category TEXT NOT NULL,
+                amount_cents INTEGER NOT NULL,
+                currency TEXT NOT NULL,
+                status TEXT NOT NULL,
+                stripe_checkout_session_id TEXT UNIQUE,
+                stripe_payment_intent_id TEXT,
+                stripe_charge_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS stripe_webhook_events (
+                event_id TEXT PRIMARY KEY,
+                event_type TEXT NOT NULL,
+                processed_at TEXT NOT NULL
+            )
+            """,
         ]
         for statement in statements:
             _execute(conn, statement)
@@ -157,7 +181,18 @@ def init_async_rx_schema() -> None:
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_patient_credits_email ON patient_credits (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_email ON async_rx_intakes (email)")
         _execute(conn, "CREATE INDEX IF NOT EXISTS idx_intakes_lookup ON async_rx_intakes (lookup_token)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_async_rx_payments_intake ON async_rx_payments (intake_id)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_async_rx_payments_email ON async_rx_payments (email)")
+        _execute(conn, "CREATE INDEX IF NOT EXISTS idx_async_rx_payments_pi ON async_rx_payments (stripe_payment_intent_id)")
         conn.commit()
+        try:
+            _execute(conn, "ALTER TABLE async_rx_intakes ADD COLUMN payment_status TEXT")
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
         try:
             _execute(conn, "CREATE UNIQUE INDEX IF NOT EXISTS idx_referral_usages_email ON async_rx_referral_usages (used_by_email)")
             conn.commit()
@@ -595,8 +630,8 @@ def submit_intake(
                 pharmacy_preference, selected_pharmacy, base_price_cents, discount_cents,
                 final_price_cents, referral_code_used, patient_referral_code,
                 florida_resident_confirmed, consent_given, medical_answers, status,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                payment_status, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 intake_id,
@@ -617,6 +652,7 @@ def submit_intake(
                 1 if consent_given else 0,
                 json.dumps(medical_answers) if medical_answers else None,
                 "pending_review",
+                "unpaid",
                 now,
                 now,
             ),
@@ -707,7 +743,8 @@ def submit_intake(
             "referral_applied": referral_applied,
             "your_referral_code": patient_referral["code"],
             "status": "pending_review",
-            "message": f"Your async Rx request has been submitted. Payment of ${final_price / 100:.2f} will be collected upon review.",
+            "payment_status": "unpaid",
+            "message": f"Your async Rx request has been submitted. Complete payment of ${final_price / 100:.2f} to send it for clinician review.",
         }
     except Exception:
         try:
@@ -728,7 +765,7 @@ def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
         row = _fetchone(
             conn,
             """
-            SELECT id, category, final_price_cents, patient_referral_code, status, created_at
+            SELECT id, category, final_price_cents, patient_referral_code, status, payment_status, created_at
             FROM async_rx_intakes WHERE lookup_token = ?
             """,
             (lookup_token,),
@@ -742,7 +779,40 @@ def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
             "final_price_cents": row["final_price_cents"],
             "your_referral_code": row["patient_referral_code"],
             "status": row["status"],
+            "payment_status": row.get("payment_status") or "unpaid",
             "submitted_at": row["created_at"],
+        }
+    finally:
+        conn.close()
+
+
+def get_intake_for_checkout(intake_id: str, lookup_token: str) -> Optional[Dict[str, Any]]:
+    """Load an intake when both the id and lookup token match."""
+    if not intake_id or not lookup_token:
+        return None
+    conn = _get_conn()
+    try:
+        row = _fetchone(
+            conn,
+            """
+            SELECT id, lookup_token, email, category, base_price_cents, discount_cents,
+                   final_price_cents, status, payment_status
+            FROM async_rx_intakes
+            WHERE id = ? AND lookup_token = ?
+            """,
+            (intake_id, lookup_token),
+        )
+        if not row:
+            return None
+        return {
+            "intake_id": row["id"],
+            "email": row["email"],
+            "category": row["category"],
+            "base_price_cents": row["base_price_cents"],
+            "discount_cents": row["discount_cents"],
+            "final_price_cents": row["final_price_cents"],
+            "status": row["status"],
+            "payment_status": row.get("payment_status") or "unpaid",
         }
     finally:
         conn.close()
@@ -790,6 +860,7 @@ def delete_intakes_for_email(email: str) -> int:
     try:
         result = _execute(conn, "DELETE FROM async_rx_intakes WHERE lower(email) = ?", (email,))
         count = result.rowcount if hasattr(result, "rowcount") else 0
+        _execute(conn, "DELETE FROM async_rx_payments WHERE lower(email) = ?", (email,))
         _execute(conn, "DELETE FROM async_rx_referral_codes WHERE lower(owner_email) = ?", (email,))
         _execute(conn, "DELETE FROM async_rx_referral_usages WHERE lower(used_by_email) = ?", (email,))
         _execute(

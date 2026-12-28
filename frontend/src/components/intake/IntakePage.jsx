@@ -23,6 +23,13 @@ import api, { getApiErrorMessage } from '../../services/api';
 import { appPath, appUrl } from '../../utils/appPaths';
 
 const REFERRAL_STORAGE_KEY = 'medai_referral_code';
+const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
+
+const productTypeForCategory = (category) => {
+  if (category === 'refill') return 'refill';
+  if (category === 'multi_med') return 'bundle';
+  return 'visit';
+};
 
 const categoryMapping = {
   glp1: 'glp1',
@@ -225,8 +232,35 @@ const IntakePage = () => {
       };
 
       const { data } = await api.post('/api/intake/submit', payload);
-      setResult(data);
       sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+
+      try {
+        const checkout = await api.post('/api/payments/checkout', {
+          intake_id: data.intake_id,
+          lookup_token: data.lookup_token,
+          product_type: productTypeForCategory(category),
+        });
+        if (checkout.data?.checkout_url) {
+          sessionStorage.setItem(
+            CHECKOUT_STORAGE_KEY,
+            JSON.stringify({
+              intakeId: data.intake_id,
+              lookupToken: data.lookup_token,
+              category,
+              sessionId: checkout.data.session_id,
+            }),
+          );
+          window.location.assign(checkout.data.checkout_url);
+          return;
+        }
+      } catch (checkoutError) {
+        const status = checkoutError.response?.status;
+        if (status && status !== 503) {
+          setError(getApiErrorMessage(checkoutError));
+        }
+      }
+
+      setResult(data);
     } catch (e) {
       const msg = getApiErrorMessage(e);
       setError(msg);
@@ -262,7 +296,7 @@ const IntakePage = () => {
             A Florida-licensed clinician will review your information.
           </Typography>
 
-          <Card sx={{ bgcolor: 'primary.light', p: 3, mb: 3, textAlign: 'left' }}>
+          <Card sx={{ bgcolor: 'grey.50', p: 3, mb: 3, textAlign: 'left', border: '1px solid', borderColor: 'divider' }}>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>Visit Summary</Typography>
             <Grid container spacing={2}>
               <Grid item xs={6}>
@@ -288,7 +322,7 @@ const IntakePage = () => {
             </Grid>
           </Card>
 
-          <Card sx={{ bgcolor: 'secondary.light', p: 3, mb: 3 }}>
+          <Card sx={{ bgcolor: 'grey.50', p: 3, mb: 3, border: '1px solid', borderColor: 'divider' }}>
             <Share sx={{ mb: 1 }} />
             <Typography variant="h6" sx={{ mb: 1 }}>
               Give $15, Get $15
@@ -313,7 +347,7 @@ const IntakePage = () => {
 
           <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
             <strong>Queued for review.</strong> Payment of ${(result.final_price_cents / 100).toFixed(2)} is
-            collected only after clinician approval. Keep this confirmation for your records.
+            collected with Stripe Checkout when card payments are configured. Keep this confirmation for your records.
           </Alert>
 
           <Button variant="contained" onClick={() => navigate('/')}>
@@ -509,19 +543,21 @@ const IntakePage = () => {
                 label="I confirm that I am a Florida resident"
               />
               <FormControlLabel
+                sx={{ alignItems: 'flex-start', mt: 1 }}
                 control={
                   <Checkbox
                     checked={formData.consentGiven}
                     onChange={(e) => setFormData((prev) => ({ ...prev, consentGiven: e.target.checked }))}
                     required
+                    sx={{ pt: 0 }}
                   />
                 }
                 label={
                   <Typography variant="body2">
                     I consent to an async clinical review and understand this is not a substitute
                     for in-person medical care. I agree to the{' '}
-                    <a href={appPath('/terms')} target="_blank" rel="noopener">Terms of Service</a> and{' '}
-                    <a href={appPath('/privacy')} target="_blank" rel="noopener">Privacy Policy</a>.
+                    <a href={appPath('/terms')} target="_blank" rel="noopener noreferrer">Terms of Service</a> and{' '}
+                    <a href={appPath('/privacy')} target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
                   </Typography>
                 }
               />
@@ -560,11 +596,11 @@ const IntakePage = () => {
                 size="large"
                 disabled={submitting || !canSubmit}
               >
-                {submitting ? 'Submitting...' : `Submit Async Rx Request ($${(finalPrice / 100).toFixed(2)} due upon review)`}
+                {submitting ? 'Submitting...' : `Continue to payment ($${(finalPrice / 100).toFixed(2)})`}
               </Button>
 
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
-                Referral discounts are subject to first-visit eligibility. Payment is collected only after clinician approval.
+                Referral discounts are subject to first-visit eligibility. You will complete payment on Stripe Checkout.
               </Typography>
             </Card>
           </Grid>
