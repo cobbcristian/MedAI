@@ -123,7 +123,11 @@ class _FakePaymentIntents:
 
     def update(self, payment_intent_id, params):
         self.updated.append((payment_intent_id, params))
-        current = self.intents.get(payment_intent_id) or {"id": payment_intent_id, "metadata": {}}
+        current = self.intents.get(payment_intent_id) or {
+            "id": payment_intent_id,
+            "metadata": {},
+            "status": "processing",
+        }
         metadata = dict(current.get("metadata") or {})
         metadata.update((params or {}).get("metadata") or {})
         current["metadata"] = metadata
@@ -131,7 +135,11 @@ class _FakePaymentIntents:
         return current
 
     def retrieve(self, payment_intent_id):
-        return self.intents.get(payment_intent_id) or {"id": payment_intent_id, "metadata": {}}
+        return self.intents.get(payment_intent_id) or {
+            "id": payment_intent_id,
+            "metadata": {},
+            "status": "processing",
+        }
 
 
 class _FakeCheckout:
@@ -840,4 +848,117 @@ def test_failed_referral_grant_is_retried_on_webhook_redelivery(monkeypatch):
         headers={"stripe-signature": header, "content-type": "application/json"},
     )
     assert second.status_code == 200
+    assert get_referral_credit_cents(referrer_email) == 1500
+
+
+def test_stale_payment_recompute_does_not_overwrite_paid_intake(monkeypatch):
+    from async_rx_payments import _get_conn, _sync_intake_payment_from_rows
+    from async_rx_store import _execute
+
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    checkout = _checkout(submitted, "visit")
+    paid = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": checkout["session_id"],
+                    "payment_status": "paid",
+                    "payment_intent": checkout["payment"]["stripe_payment_intent_id"],
+                    "metadata": {"intake_id": submitted["intake_id"]},
+                }
+            },
+        }
+    )
+    assert paid.status_code == 200
+    conn = _get_conn()
+    try:
+        _execute(
+            conn,
+            "UPDATE async_rx_payments SET status = ? WHERE stripe_checkout_session_id = ?",
+            ("pending", checkout["session_id"]),
+        )
+        _sync_intake_payment_from_rows(conn, submitted["intake_id"])
+        conn.commit()
+    finally:
+        conn.close()
+    confirm = client.get(f"/api/intake/confirm/{submitted['lookup_token']}")
+    assert confirm.json()["payment_status"] == "paid"
+
+
+def test_failed_async_payment_allows_checkout_retry(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    first = _checkout(submitted, "visit")
+    session = fake.v1.checkout.sessions.retrieve(first["session_id"])
+    session.status = "complete"
+    session.payment_status = "unpaid"
+    payment_intent_id = first["payment"]["stripe_payment_intent_id"]
+    intent = fake.v1.payment_intents.retrieve(payment_intent_id)
+    intent["status"] = "requires_payment_method"
+    fake.v1.payment_intents.intents[payment_intent_id] = intent
+    failed = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.async_payment_failed",
+            "data": {
+                "object": {
+                    "id": first["session_id"],
+                    "payment_status": "unpaid",
+                    "metadata": {"intake_id": submitted["intake_id"]},
+                }
+            },
+        }
+    )
+    assert failed.status_code == 200
+    retry = _checkout(submitted, "visit")
+    assert retry["session_id"] != first["session_id"]
+    assert retry["already_paid"] is False
+    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    assert first_status.json()["payment_status"] == "failed"
+
+
+def test_grant_failure_does_not_break_paid_session_confirmation(monkeypatch):
+    from async_rx_store import get_referral_credit_cents, grant_referral_reward_for_paid_intake
+
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"poll-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"poll-patient-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    )
+    body = submitted.json()
+    checkout = _checkout(body, "visit")
+    session = fake.v1.checkout.sessions.retrieve(checkout["session_id"])
+    session.payment_status = "paid"
+    attempts = {"count": 0}
+
+    def flaky_grant(intake_id):
+        attempts["count"] += 1
+        if attempts["count"] <= 2:
+            raise RuntimeError("temporary referral grant failure")
+        return grant_referral_reward_for_paid_intake(intake_id)
+
+    monkeypatch.setattr("async_rx_payments.grant_referral_reward_for_paid_intake", flaky_grant)
+    first = client.get(f"/api/payments/session/{checkout['session_id']}")
+    assert first.status_code == 200
+    assert first.json()["paid"] is True
+    assert get_referral_credit_cents(referrer_email) == 0
+    second = client.get(f"/api/payments/session/{checkout['session_id']}")
+    assert second.status_code == 200
+    assert second.json()["paid"] is True
     assert get_referral_credit_cents(referrer_email) == 1500
