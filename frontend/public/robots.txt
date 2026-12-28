@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /patient-dashboard
+Disallow: /provider-dashboard
+Disallow: /login
+Disallow: /intake/payment/
+Disallow: /family-update/
+Disallow: /r/
+
+Sitemap: https://medai-rho.vercel.app/sitemap.xml

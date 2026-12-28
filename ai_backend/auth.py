@@ -6,6 +6,8 @@ from typing import Optional, Dict, Any
 
 import jwt
 
+from sqlite_paths import resolve_auth_db_path
+
 def _use_pg() -> bool:
     return os.environ.get("DATABASE_URL", "").startswith("postgresql")
 
@@ -16,7 +18,7 @@ def _get_conn():
         conn = psycopg2.connect(os.environ["DATABASE_URL"])
         return conn
     import sqlite3
-    db_path = os.environ.get("AUTH_DB_PATH", "auth.db")
+    db_path = resolve_auth_db_path()
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn

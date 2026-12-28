@@ -11,6 +11,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from sqlite_paths import resolve_auth_db_path
+
 
 def _use_pg() -> bool:
     return os.environ.get("DATABASE_URL", "").startswith("postgresql")
@@ -23,7 +25,7 @@ def _get_conn():
         return psycopg2.connect(os.environ["DATABASE_URL"])
     import sqlite3
 
-    db_path = os.environ.get("AUTH_DB_PATH", "auth.db")
+    db_path = resolve_auth_db_path()
     conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")

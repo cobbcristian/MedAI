@@ -1,4 +1,5 @@
 import React from 'react';
+import { HelmetProvider } from 'react-helmet-async';
 import { BrowserRouter as Router, Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom';
 import { ThemeProvider } from '@mui/material/styles';
 import { AuthProvider } from './context/AuthContext';
@@ -106,6 +107,7 @@ import ReferralLandingPage from './components/intake/ReferralLandingPage';
 import ComparePage from './components/compare/ComparePage';
 import { isNativeEmbed } from './utils/nativeEmbed';
 import { useAuth } from './context/AuthContext';
+import RouteSeo from './seo/RouteSeo';
 
 const NotFoundPage = () => {
   const navigate = useNavigate();
@@ -414,9 +416,11 @@ const routerBasename =
 
 function App() {
   return (
+    <HelmetProvider>
     <ThemeProvider theme={medaiTheme}>
       <CssBaseline />
       <Router basename={routerBasename}>
+        <RouteSeo />
         <AuthProvider>
           <Routes>
             {/* Consumer marketing site */}
@@ -838,6 +842,7 @@ function App() {
         </AuthProvider>
       </Router>
     </ThemeProvider>
+    </HelmetProvider>
   );
 }
 

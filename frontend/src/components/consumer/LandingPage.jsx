@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React from 'react';
 import {
   Box,
   Button,
@@ -6,10 +6,9 @@ import {
   CardContent,
   Container,
   Grid,
-  Slider,
   Typography,
 } from '@mui/material';
-import { Check, LocalPharmacy, TrendingDown } from '@mui/icons-material';
+import { Check, LocalPharmacy } from '@mui/icons-material';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -19,6 +18,7 @@ import {
   CASH_PHARMACIES,
   MEDAI_PASS,
 } from '../../data/memberships';
+import SavingsCalculator from './SavingsCalculator';
 
 const HERO_IMAGE =
   'https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=2400&q=80';
@@ -30,141 +30,6 @@ const fadeUp = {
     y: 0,
     transition: { delay: 0.12 + i * 0.1, duration: 0.7, ease: [0.22, 1, 0.36, 1] },
   }),
-};
-
-const SavingsCalculator = () => {
-  const [visitsPerYear, setVisitsPerYear] = useState(4);
-  const [glp1MonthsPerYear, setGlp1MonthsPerYear] = useState(12);
-  const [pharmacyCostPerMonth, setPharmacyCostPerMonth] = useState(300);
-
-  const savings = useMemo(() => {
-    const medaiVisitCost = visitsPerYear * 49;
-    const medaiPharmacy = glp1MonthsPerYear * pharmacyCostPerMonth;
-    const medaiTotal = medaiVisitCost + medaiPharmacy;
-
-    const himsTotal = glp1MonthsPerYear * 199;
-    const roTotal = glp1MonthsPerYear * 149;
-    const callondocVisits = visitsPerYear * 69.99;
-    const callondocTotal = callondocVisits + medaiPharmacy;
-
-    return {
-      medai: medaiTotal,
-      hims: himsTotal,
-      ro: roTotal,
-      callondoc: callondocTotal,
-      vsHims: himsTotal - medaiTotal,
-      vsRo: roTotal - medaiTotal,
-      vsCallondoc: callondocTotal - medaiTotal,
-    };
-  }, [visitsPerYear, glp1MonthsPerYear, pharmacyCostPerMonth]);
-
-  return (
-    <Box sx={{ bgcolor: '#0F1C1A', color: '#F4F7F6', py: { xs: 8, md: 10 } }}>
-      <Container maxWidth="lg">
-        <Typography variant="h3" sx={{ mb: 1, fontSize: { xs: '2rem', md: '2.5rem' } }}>
-          Annual Savings Calculator
-        </Typography>
-        <Typography sx={{ opacity: 0.7, mb: 5, maxWidth: 600 }}>
-          Compare MedAI's true annualized cost vs. subscription-based competitors.
-          12 months vs. 12 months — no tricks.
-        </Typography>
-
-        <Grid container spacing={4}>
-          <Grid item xs={12} md={5}>
-            <Box sx={{ mb: 4 }}>
-              <Typography gutterBottom>Visits per year: {visitsPerYear}</Typography>
-              <Slider
-                value={visitsPerYear}
-                min={1}
-                max={12}
-                step={1}
-                onChange={(_, v) => setVisitsPerYear(v)}
-                sx={{ color: '#7EC8A3' }}
-              />
-            </Box>
-            <Box sx={{ mb: 4 }}>
-              <Typography gutterBottom>Months on medication: {glp1MonthsPerYear}</Typography>
-              <Slider
-                value={glp1MonthsPerYear}
-                min={1}
-                max={12}
-                step={1}
-                onChange={(_, v) => setGlp1MonthsPerYear(v)}
-                sx={{ color: '#7EC8A3' }}
-              />
-            </Box>
-            <Box sx={{ mb: 4 }}>
-              <Typography gutterBottom>
-                Est. monthly pharmacy cost: ${pharmacyCostPerMonth}
-              </Typography>
-              <Slider
-                value={pharmacyCostPerMonth}
-                min={50}
-                max={800}
-                step={25}
-                onChange={(_, v) => setPharmacyCostPerMonth(v)}
-                sx={{ color: '#7EC8A3' }}
-              />
-              <Typography variant="caption" sx={{ opacity: 0.6, display: 'block', mt: 1 }}>
-                Cash pharmacy prices vary. LillyDirect Zepbound ~$550/mo, compounded semaglutide ~$150–300/mo.
-              </Typography>
-            </Box>
-          </Grid>
-
-          <Grid item xs={12} md={7}>
-            <Grid container spacing={2}>
-              {[
-                { name: 'MedAI', total: savings.medai, highlight: true, savings: 0 },
-                { name: 'Hims', total: savings.hims, highlight: false, savings: savings.vsHims },
-                { name: 'Ro Body', total: savings.ro, highlight: false, savings: savings.vsRo },
-                { name: 'CallOnDoc', total: savings.callondoc, highlight: false, savings: savings.vsCallondoc },
-              ].map((item) => (
-                <Grid item xs={6} sm={3} key={item.name}>
-                  <Card
-                    sx={{
-                      bgcolor: item.highlight ? '#7EC8A3' : 'rgba(255,255,255,0.08)',
-                      color: item.highlight ? '#0F1C1A' : '#F4F7F6',
-                      height: '100%',
-                    }}
-                  >
-                    <CardContent sx={{ textAlign: 'center' }}>
-                      <Typography variant="overline" sx={{ opacity: 0.8 }}>
-                        {item.name}
-                      </Typography>
-                      <Typography
-                        sx={{
-                          fontFamily: '"Instrument Serif", Georgia, serif',
-                          fontSize: '2rem',
-                          lineHeight: 1.2,
-                        }}
-                      >
-                        ${item.total.toLocaleString()}
-                      </Typography>
-                      <Typography variant="caption" sx={{ opacity: 0.7 }}>
-                        / year
-                      </Typography>
-                      {item.savings > 0 && (
-                        <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5 }}>
-                          <TrendingDown sx={{ fontSize: 16 }} />
-                          <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                            Save ${item.savings.toLocaleString()}
-                          </Typography>
-                        </Box>
-                      )}
-                    </CardContent>
-                  </Card>
-                </Grid>
-              ))}
-            </Grid>
-            <Typography variant="caption" sx={{ opacity: 0.5, display: 'block', mt: 2 }}>
-              Estimates based on {visitsPerYear} visits/yr × $49 MedAI + {glp1MonthsPerYear} mo × ${pharmacyCostPerMonth} pharmacy.
-              Hims: ${199}/mo compound. Ro Body: ${149}/mo membership. CallOnDoc: $69.99/visit + same pharmacy.
-            </Typography>
-          </Grid>
-        </Grid>
-      </Container>
-    </Box>
-  );
 };
 
 const LandingPage = () => {
