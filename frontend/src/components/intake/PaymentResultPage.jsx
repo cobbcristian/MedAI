@@ -50,7 +50,7 @@ const PaymentResultPage = ({ outcome }) => {
       setLoading(false);
       return undefined;
     }
-    if (!sessionId) {
+    if (!sessionId || !token) {
       setLoading(false);
       setError('This payment confirmation link is missing details. Return to your visit form and try again.');
       return undefined;
@@ -62,7 +62,9 @@ const PaymentResultPage = ({ outcome }) => {
     const poll = async () => {
       attempts += 1;
       try {
-        const { data } = await api.get(`/api/payments/session/${sessionId}`);
+        const { data } = await api.get(`/api/payments/session/${sessionId}`, {
+          headers: { 'X-Async-Rx-Lookup-Token': token },
+        });
         if (cancelled) return;
         setStatus(data);
         if (data.paid || data.payment_status === 'paid' || data.payment_status === 'refunded' || data.payment_status === 'partially_refunded') {
@@ -86,7 +88,7 @@ const PaymentResultPage = ({ outcome }) => {
     return () => {
       cancelled = true;
     };
-  }, [outcome, sessionId]);
+  }, [outcome, sessionId, token]);
 
   const retryCheckout = async () => {
     if (!intakeId || !token) {

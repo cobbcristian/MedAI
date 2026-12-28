@@ -468,7 +468,8 @@ def check_referral_eligibility(
     """Check if patient can use this referral code.
 
     Blocks self-referral, reuse, and any discount after the patient's first intake.
-    When Stripe checkout is enabled, unpaid intakes do not consume first-visit eligibility.
+    When Stripe checkout is enabled, a paid visit or another unpaid discounted
+    intake for the same email consumes first-visit eligibility.
     """
     if not referrer_code:
         return {"eligible": True, "discount_cents": 0, "reason": "no_code"}
@@ -507,7 +508,10 @@ def check_referral_eligibility(
                 """
                 SELECT id FROM async_rx_intakes
                 WHERE lower(email) = ?
-                  AND lower(COALESCE(payment_status, 'unpaid')) IN ('paid', 'refunded', 'partially_refunded')
+                  AND (
+                    lower(COALESCE(payment_status, 'unpaid')) IN ('paid', 'refunded', 'partially_refunded')
+                    OR COALESCE(discount_cents, 0) > 0
+                  )
                 """,
                 (patient_email,),
             )
@@ -756,6 +760,84 @@ def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
         }
     finally:
         conn.close()
+
+
+def ensure_checkout_referral_price(intake_id: str, lookup_token: str) -> Optional[Dict[str, Any]]:
+    """Re-check a stored referral discount before charging an unpaid intake."""
+    intake = get_intake_for_checkout(intake_id, lookup_token)
+    if not intake:
+        return None
+    if int(intake.get("discount_cents") or 0) <= 0 or not stripe_payments_required():
+        return intake
+
+    conn = _get_conn()
+    try:
+        if not _use_pg():
+            conn.isolation_level = None
+            conn.execute("BEGIN IMMEDIATE")
+        else:
+            _serialize_patient_intake(conn, intake["email"])
+        row = _fetchone(
+            conn,
+            """
+            SELECT id, email, created_at, discount_cents, base_price_cents, payment_status
+            FROM async_rx_intakes
+            WHERE id = ? AND lookup_token = ?
+            """,
+            (intake_id, lookup_token),
+        )
+        if not row:
+            return None
+        email = (row.get("email") or "").strip().lower()
+        paid_other = _fetchone(
+            conn,
+            """
+            SELECT id FROM async_rx_intakes
+            WHERE lower(email) = ?
+              AND id != ?
+              AND lower(COALESCE(payment_status, 'unpaid')) IN ('paid', 'refunded', 'partially_refunded')
+            """,
+            (email, intake_id),
+        )
+        existing_use = _fetchone(
+            conn,
+            "SELECT id FROM async_rx_referral_usages WHERE lower(used_by_email) = ?",
+            (email,),
+        )
+        earlier_discount = _fetchone(
+            conn,
+            """
+            SELECT id FROM async_rx_intakes
+            WHERE lower(email) = ?
+              AND id != ?
+              AND COALESCE(discount_cents, 0) > 0
+              AND created_at <= ?
+            """,
+            (email, intake_id, row.get("created_at")),
+        )
+        if paid_other or existing_use or earlier_discount:
+            _execute(
+                conn,
+                """
+                UPDATE async_rx_intakes
+                SET discount_cents = 0,
+                    final_price_cents = base_price_cents,
+                    referral_code_used = NULL,
+                    updated_at = ?
+                WHERE id = ?
+                """,
+                (_now(), intake_id),
+            )
+        conn.commit()
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+    return get_intake_for_checkout(intake_id, lookup_token)
 
 
 def get_intake_for_checkout(intake_id: str, lookup_token: str) -> Optional[Dict[str, Any]]:

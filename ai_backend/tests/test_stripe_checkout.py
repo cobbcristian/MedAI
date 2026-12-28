@@ -179,6 +179,13 @@ def _post_webhook(event: dict, secret: str = WEBHOOK_SECRET, signature: str | No
     )
 
 
+def _session_status(session_id, lookup_token):
+    return client.get(
+        f"/api/payments/session/{session_id}",
+        headers={"X-Async-Rx-Lookup-Token": lookup_token},
+    )
+
+
 def test_health_ready_reports_stripe_when_secret_configured(monkeypatch):
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_health_ready")
     ready = client.get("/health/ready")
@@ -342,7 +349,7 @@ def test_webhook_marks_paid_and_is_idempotent(monkeypatch):
     assert first.status_code == 200, first.text
     assert first.json()["duplicate"] is False
 
-    status = client.get(f"/api/payments/session/{session_id}")
+    status = _session_status(session_id, submitted["lookup_token"])
     assert status.status_code == 200, status.text
     assert status.json()["paid"] is True
     assert status.json()["payment_status"] == "paid"
@@ -355,7 +362,7 @@ def test_webhook_marks_paid_and_is_idempotent(monkeypatch):
     assert second.status_code == 200
     assert second.json()["duplicate"] is True
 
-    status_again = client.get(f"/api/payments/session/{session_id}")
+    status_again = _session_status(session_id, submitted["lookup_token"])
     assert status_again.json()["payment_status"] == "paid"
 
 
@@ -391,7 +398,7 @@ def test_webhook_failed_and_refund_update_status(monkeypatch):
         }
     )
     assert failed.status_code == 200, failed.text
-    status = client.get(f"/api/payments/session/{session_id}")
+    status = _session_status(session_id, submitted["lookup_token"])
     assert status.json()["payment_status"] == "failed"
 
     paid = _post_webhook(
@@ -408,7 +415,7 @@ def test_webhook_failed_and_refund_update_status(monkeypatch):
         }
     )
     assert paid.status_code == 200
-    status = client.get(f"/api/payments/session/{session_id}")
+    status = _session_status(session_id, submitted["lookup_token"])
     assert status.json()["payment_status"] == "paid"
 
     refunded = _post_webhook(
@@ -428,7 +435,7 @@ def test_webhook_failed_and_refund_update_status(monkeypatch):
         }
     )
     assert refunded.status_code == 200
-    status = client.get(f"/api/payments/session/{session_id}")
+    status = _session_status(session_id, submitted["lookup_token"])
     assert status.json()["payment_status"] == "refunded"
 
 
@@ -460,9 +467,9 @@ def test_retry_checkout_expires_earlier_open_session(monkeypatch):
     second = _checkout(submitted, "visit")
     assert first["session_id"] != second["session_id"]
     assert first["session_id"] in fake.v1.checkout.sessions.expired
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "expired"
-    second_status = client.get(f"/api/payments/session/{second['session_id']}")
+    second_status = _session_status(second["session_id"], submitted["lookup_token"])
     assert second_status.json()["payment_status"] == "pending"
 
 
@@ -524,8 +531,8 @@ def test_payment_intent_event_does_not_bind_to_newer_session(monkeypatch):
         }
     )
     assert failed.status_code == 200
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
-    second_status = client.get(f"/api/payments/session/{second['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
+    second_status = _session_status(second["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "failed"
     assert second_status.json()["payment_status"] == "pending"
 
@@ -569,7 +576,7 @@ def test_partial_refund_does_not_mark_fully_refunded(monkeypatch):
         }
     )
     assert partial.status_code == 200
-    status = client.get(f"/api/payments/session/{checkout['session_id']}")
+    status = _session_status(checkout["session_id"], submitted["lookup_token"])
     assert status.json()["payment_status"] == "partially_refunded"
     retry = client.post(
         "/api/payments/checkout",
@@ -600,7 +607,7 @@ def test_failed_session_still_syncs_delayed_stripe_payment(monkeypatch):
     assert failed.status_code == 200
     session = fake.v1.checkout.sessions.retrieve(checkout["session_id"])
     session.payment_status = "paid"
-    status = client.get(f"/api/payments/session/{checkout['session_id']}")
+    status = _session_status(checkout["session_id"], submitted["lookup_token"])
     assert status.json()["payment_status"] == "paid"
     assert status.json()["paid"] is True
 
@@ -652,7 +659,7 @@ def test_stripe_submit_awaits_payment_and_defers_referral_credit(monkeypatch):
     assert get_referral_credit_cents(referrer_email) == 1500
 
 
-def test_unpaid_stripe_intake_does_not_consume_first_visit_discount(monkeypatch):
+def test_unpaid_discounted_intake_blocks_another_first_visit_discount(monkeypatch):
     monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
     referrer_email = f"reuse-referrer-{uuid.uuid4().hex[:8]}@example.com"
     referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
@@ -663,13 +670,15 @@ def test_unpaid_stripe_intake_does_not_consume_first_visit_discount(monkeypatch)
         json={**intake_payload(patient_email), "referral_code": referrer_code},
     )
     assert first.json()["referral_applied"] is True
+    assert first.json()["discount_cents"] == 1500
     second = client.post(
         "/api/intake/submit",
         json={**intake_payload(patient_email, "refill"), "referral_code": referrer_code},
     )
     assert second.status_code == 200
-    assert second.json()["referral_applied"] is True
-    assert second.json()["discount_cents"] == 1500
+    assert second.json()["referral_applied"] is False
+    assert second.json()["discount_cents"] == 0
+    assert second.json()["final_price_cents"] == 3900
 
 
 def test_retry_checkout_blocks_when_prior_session_is_complete_unpaid(monkeypatch):
@@ -691,7 +700,7 @@ def test_retry_checkout_blocks_when_prior_session_is_complete_unpaid(monkeypatch
     )
     assert retry.status_code == 409
     assert len(fake.v1.checkout.sessions.created) == 1
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "pending"
 
 
@@ -713,7 +722,7 @@ def test_retry_checkout_does_not_open_new_session_when_stripe_retrieve_fails(mon
     assert retry.status_code == 400
     assert len(fake.v1.checkout.sessions.created) == 1
     fake.v1.checkout.sessions.fail_retrieve = False
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "pending"
 
 
@@ -735,7 +744,7 @@ def test_retry_checkout_does_not_open_new_session_when_stripe_expire_fails(monke
     assert retry.status_code == 400
     assert len(fake.v1.checkout.sessions.created) == 1
     fake.v1.checkout.sessions.fail_expire = False
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "pending"
 
 
@@ -922,7 +931,7 @@ def test_failed_async_payment_allows_checkout_retry(monkeypatch):
     retry = _checkout(submitted, "visit")
     assert retry["session_id"] != first["session_id"]
     assert retry["already_paid"] is False
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "failed"
 
 
@@ -956,7 +965,7 @@ def test_failed_local_payment_still_blocks_retry_while_intent_is_processing(monk
         }
     )
     assert failed.status_code == 200
-    first_status = client.get(f"/api/payments/session/{first['session_id']}")
+    first_status = _session_status(first["session_id"], submitted["lookup_token"])
     assert first_status.json()["payment_status"] == "failed"
     retry = client.post(
         "/api/payments/checkout",
@@ -998,11 +1007,104 @@ def test_grant_failure_does_not_break_paid_session_confirmation(monkeypatch):
         return grant_referral_reward_for_paid_intake(intake_id)
 
     monkeypatch.setattr("async_rx_payments.grant_referral_reward_for_paid_intake", flaky_grant)
-    first = client.get(f"/api/payments/session/{checkout['session_id']}")
+    first = _session_status(checkout["session_id"], body["lookup_token"])
     assert first.status_code == 200
     assert first.json()["paid"] is True
     assert get_referral_credit_cents(referrer_email) == 0
-    second = client.get(f"/api/payments/session/{checkout['session_id']}")
+    second = _session_status(checkout["session_id"], body["lookup_token"])
     assert second.status_code == 200
     assert second.json()["paid"] is True
     assert get_referral_credit_cents(referrer_email) == 1500
+
+
+def test_session_status_requires_lookup_token(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+    submitted = _submit("glp1")
+    checkout = _checkout(submitted, "visit")
+    session_id = checkout["session_id"]
+
+    missing = client.get(f"/api/payments/session/{session_id}")
+    assert missing.status_code == 404
+
+    query_only = client.get(
+        f"/api/payments/session/{session_id}",
+        params={"token": submitted["lookup_token"]},
+    )
+    assert query_only.status_code == 404
+
+    wrong = _session_status(session_id, "not-the-lookup-token")
+    assert wrong.status_code == 404
+
+    ok = _session_status(session_id, submitted["lookup_token"])
+    assert ok.status_code == 200
+    assert ok.json()["intake_id"] == submitted["intake_id"]
+    assert ok.json()["amount_cents"] == 4900
+
+
+def test_retry_checkout_keeps_first_visit_discount_on_same_intake(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"keep-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"keep-patient-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    ).json()
+    assert submitted["discount_cents"] == 1500
+
+    first = _checkout(submitted, "visit")
+    second = _checkout(submitted, "visit")
+    assert first["amount_cents"] == 3400
+    assert second["amount_cents"] == 3400
+    created = fake.v1.checkout.sessions.created[-1]
+    assert created["line_items"][0]["price_data"]["unit_amount"] == 3400
+
+
+def test_checkout_revalidates_discount_after_another_paid_visit(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"reval-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"reval-patient-{uuid.uuid4().hex[:8]}@example.com"
+    discounted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    ).json()
+    assert discounted["discount_cents"] == 1500
+    first_checkout = _checkout(discounted, "visit")
+    assert first_checkout["amount_cents"] == 3400
+
+    later = client.post("/api/intake/submit", json=intake_payload(patient_email, "refill")).json()
+    later_checkout = _checkout(later, "refill")
+    paid = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": later_checkout["session_id"],
+                    "payment_status": "paid",
+                    "payment_intent": later_checkout["payment"]["stripe_payment_intent_id"],
+                    "metadata": {"intake_id": later["intake_id"]},
+                }
+            },
+        }
+    )
+    assert paid.status_code == 200, paid.text
+
+    revalidated = _checkout(discounted, "visit")
+    assert revalidated["amount_cents"] == 4900
+    created = fake.v1.checkout.sessions.created[-1]
+    assert created["line_items"] == [{"price": "price_1UrSPiPEEKm3504OBKsNNCVp", "quantity": 1}]
+    confirm = client.get(f"/api/intake/confirm/{discounted['lookup_token']}")
+    assert confirm.json()["final_price_cents"] == 4900

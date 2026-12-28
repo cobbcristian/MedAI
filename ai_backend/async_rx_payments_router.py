@@ -1,7 +1,7 @@
 """Public Stripe Checkout and webhook routes for async Rx visits."""
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, field_validator
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -64,10 +64,10 @@ async def create_async_rx_checkout(request: Request, req: CheckoutRequest):
 async def get_checkout_session_status(
     request: Request,
     session_id: str,
-    token: Optional[str] = Query(None),
+    x_async_rx_lookup_token: Optional[str] = Header(None, alias="X-Async-Rx-Lookup-Token"),
 ):
     """Return local payment status for a Checkout Session after redirect."""
-    result = session_status(session_id, token)
+    result = session_status(session_id, x_async_rx_lookup_token)
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("message") or "Checkout session not found.")
     return result

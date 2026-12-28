@@ -20,6 +20,15 @@ beforeEach(() => {
 });
 
 test('success page confirms payment from session_id without a lookup token in the URL', async () => {
+  sessionStorage.setItem(
+    'medai_async_rx_checkout',
+    JSON.stringify({
+      intakeId: 'intake-1',
+      lookupToken: 'lookup-token-value',
+      category: 'glp1',
+      sessionId: 'cs_test_123',
+    }),
+  );
   api.get.mockResolvedValue({
     data: {
       success: true,
@@ -39,8 +48,22 @@ test('success page confirms payment from session_id without a lookup token in th
   await waitFor(() => {
     expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
   });
-  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_test_123');
-  expect(api.get.mock.calls[0][1]).toBeUndefined();
+  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_test_123', {
+    headers: { 'X-Async-Rx-Lookup-Token': 'lookup-token-value' },
+  });
+});
+
+test('success page does not poll payment status without a stored lookup token', async () => {
+  render(
+    <MemoryRouter initialEntries={['/intake/payment/success?session_id=cs_test_123&intake_id=intake-1']}>
+      <PaymentResultPage outcome="success" />
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment confirmation unavailable/i)).toBeInTheDocument();
+  });
+  expect(api.get).not.toHaveBeenCalled();
 });
 
 test('cancel page retries checkout with the lookup token from sessionStorage', async () => {
@@ -112,6 +135,11 @@ test('already-paid cancel retry polls the paid session instead of a newer stored
   await waitFor(() => {
     expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
   });
-  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_paid_session');
-  expect(api.get).not.toHaveBeenCalledWith('/api/payments/session/cs_newer_canceled');
+  expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_paid_session', {
+    headers: { 'X-Async-Rx-Lookup-Token': 'lookup-token-value' },
+  });
+  expect(api.get).not.toHaveBeenCalledWith(
+    '/api/payments/session/cs_newer_canceled',
+    expect.anything(),
+  );
 });

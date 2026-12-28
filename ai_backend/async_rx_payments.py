@@ -19,6 +19,7 @@ from async_rx_store import (
     _new_id,
     _now,
     _use_pg,
+    ensure_checkout_referral_price,
     get_intake_for_checkout,
     grant_referral_reward_for_paid_intake,
     init_async_rx_schema,
@@ -677,6 +678,8 @@ def create_checkout_session(
     intake = get_intake_for_checkout(intake_id, lookup_token)
     if not intake:
         return {"success": False, "error": "not_found", "message": "Intake not found."}
+    if (intake.get("payment_status") or "").lower() not in PAID_STATUSES:
+        intake = ensure_checkout_referral_price(intake_id, lookup_token) or intake
 
     expected_product = product_type_for_category(intake["category"])
     requested = (product_type or expected_product).strip().lower()
@@ -812,33 +815,15 @@ def session_status(session_id: str, lookup_token: Optional[str] = None) -> Dict[
     if not payment:
         return {"success": False, "error": "not_found", "message": "Checkout session not found."}
 
-    intake = None
-    if lookup_token:
-        intake = get_intake_for_checkout(payment["intake_id"], lookup_token)
-        if not intake:
-            return {"success": False, "error": "not_found", "message": "Checkout session not found."}
+    intake = get_intake_for_checkout(payment["intake_id"], lookup_token or "")
+    if not intake:
+        return {"success": False, "error": "not_found", "message": "Checkout session not found."}
 
     current_status = (payment.get("status") or "").lower()
     if current_status not in SETTLED_PAYMENT_STATUSES:
         _sync_session_from_stripe(session_id)
         payment = get_payment_by_session(session_id) or payment
-        if lookup_token:
-            intake = get_intake_for_checkout(payment["intake_id"], lookup_token) or intake
-
-    if intake is None:
-        conn = _get_conn()
-        try:
-            intake_row = _fetchone(
-                conn,
-                "SELECT status, payment_status FROM async_rx_intakes WHERE id = ?",
-                (payment["intake_id"],),
-            )
-        finally:
-            conn.close()
-        intake = {
-            "status": (intake_row or {}).get("status"),
-            "payment_status": (intake_row or {}).get("payment_status"),
-        }
+        intake = get_intake_for_checkout(payment["intake_id"], lookup_token or "") or intake
 
     paid = (payment.get("status") or "") in {"paid", "partially_refunded"}
     if paid:
