@@ -22,3 +22,14 @@ test('sitemap paths stay on public marketing routes', () => {
   expect(PUBLIC_SITEMAP_PATHS).toContain('/memberships');
   expect(PUBLIC_SITEMAP_PATHS.every((path) => !path.startsWith('/dashboard'))).toBe(true);
 });
+
+test('intake alias routes canonicalize to the preferred visit URL', () => {
+  const hairAlias = seoForPath('/intake/hair_loss');
+  const bundleAlias = seoForPath('/intake/multi_med');
+
+  expect(hairAlias.canonical).toBe('https://medai-rho.vercel.app/intake/hair');
+  expect(hairAlias.indexable).toBe(false);
+  expect(bundleAlias.canonical).toBe('https://medai-rho.vercel.app/intake/multi-med');
+  expect(bundleAlias.indexable).toBe(false);
+  expect(seoForPath('/intake/hair').canonical).toBe('https://medai-rho.vercel.app/intake/hair');
+});

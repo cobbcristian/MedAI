@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 
-from sqlite_paths import resolve_consumer_db_path
+from sqlite_paths import migrate_legacy_cwd_sqlite, resolve_consumer_db_path
 
 
 def _data_dir() -> str:
@@ -17,11 +17,20 @@ def _data_dir() -> str:
     return d or "."
 
 
+def _resolved_meds_path(env_var: str, filename: str) -> str:
+    configured = (os.environ.get(env_var) or "").strip()
+    if configured:
+        return configured
+    dest = os.path.join(_data_dir(), filename)
+    migrate_legacy_cwd_sqlite(filename, dest)
+    return dest
+
+
 def meds_db_path() -> str:
     """Per-user data (insurance cards, claims) + API response cache."""
-    return os.environ.get("MEDS_DB_PATH") or os.path.join(_data_dir(), "meds.db")
+    return _resolved_meds_path("MEDS_DB_PATH", "meds.db")
 
 
 def meds_ref_db_path() -> str:
     """Read-only public reference data built by scripts/meds_etl.py (CMS Part D + ACA)."""
-    return os.environ.get("MEDS_REF_DB_PATH") or os.path.join(_data_dir(), "meds_ref.db")
+    return _resolved_meds_path("MEDS_REF_DB_PATH", "meds_ref.db")

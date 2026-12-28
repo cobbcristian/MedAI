@@ -12,11 +12,19 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-from typing import Optional
+import tempfile
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
 logger = logging.getLogger("medai")
 
 AZURE_DEFAULT_DATA_DIR = "/home/site/medai_data"
+SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows local fallback
+    fcntl = None  # type: ignore[assignment]
 
 
 def is_azure_app_service() -> bool:
@@ -40,16 +48,64 @@ def _ensure_parent(path: str) -> None:
         os.makedirs(parent, exist_ok=True)
 
 
+@contextmanager
+def _destination_lock(dest: str) -> Iterator[None]:
+    """Serialize first-boot copies so workers cannot publish a partial database."""
+    lock_path = f"{os.path.abspath(dest)}.migrate.lock"
+    _ensure_parent(lock_path)
+    lock_file = open(lock_path, "a+", encoding="utf-8")
+    try:
+        if fcntl is not None:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        if fcntl is not None:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+        lock_file.close()
+
+
+def _atomic_copy(source: str, dest: str) -> None:
+    directory = os.path.dirname(os.path.abspath(dest)) or "."
+    fd, tmp_path = tempfile.mkstemp(prefix=".migrate-", suffix=".tmp", dir=directory)
+    os.close(fd)
+    try:
+        shutil.copy2(source, tmp_path)
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def _copy_sidecars(source: str, dest: str) -> None:
+    for suffix in SQLITE_SIDECARS:
+        sidecar_src = f"{source}{suffix}"
+        sidecar_dst = f"{dest}{suffix}"
+        if os.path.isfile(sidecar_src) and not os.path.isfile(sidecar_dst):
+            _atomic_copy(sidecar_src, sidecar_dst)
+
+
 def _copy_if_needed(source: str, dest: str) -> None:
     if not source or not dest:
         return
     src = os.path.abspath(source)
     dst = os.path.abspath(dest)
-    if src == dst or not os.path.isfile(src) or os.path.isfile(dst):
+    if src == dst or not os.path.isfile(src):
         return
     _ensure_parent(dst)
-    shutil.copy2(src, dst)
-    logger.info("Copied SQLite database from %s to persistent path %s", src, dst)
+    with _destination_lock(dst):
+        if os.path.isfile(dst) or not os.path.isfile(src):
+            return
+        _atomic_copy(src, dst)
+        _copy_sidecars(src, dst)
+        logger.info("Copied SQLite database from %s to persistent path %s", src, dst)
+
+
+def migrate_legacy_cwd_sqlite(filename: str, dest: str) -> None:
+    """Copy a cwd SQLite file onto dest when dest is missing."""
+    _copy_if_needed(os.path.abspath(filename), dest)
 
 
 def resolve_sqlite_path(env_var: str, default_filename: str, legacy_cwd_name: Optional[str] = None) -> str:
@@ -92,6 +148,4 @@ def resolve_consumer_db_path() -> str:
     auth_configured = (os.environ.get("AUTH_DB_PATH") or "").strip()
     if auth_configured:
         return auth_configured
-    if is_azure_app_service() and _home_is_persistent_mount():
-        return resolve_sqlite_path("CONSUMER_DB_PATH", "auth.db", legacy_cwd_name="auth.db")
-    return "consumer.db"
+    return resolve_sqlite_path("CONSUMER_DB_PATH", "consumer.db")

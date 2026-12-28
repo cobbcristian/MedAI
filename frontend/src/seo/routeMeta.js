@@ -30,10 +30,6 @@ const STATIC_ROUTES = {
     title: 'Hair loss visit — MedAI Florida',
     description: 'Start a $49 Florida async hair-loss visit for finasteride or minoxidil. No membership required.',
   },
-  '/intake/hair_loss': {
-    title: 'Hair loss visit — MedAI Florida',
-    description: 'Start a $49 Florida async hair-loss visit for finasteride or minoxidil. No membership required.',
-  },
   '/intake/ed': {
     title: 'ED visit — MedAI Florida',
     description: 'Start a $49 Florida async ED visit for tadalafil or sildenafil. No membership required.',
@@ -50,10 +46,11 @@ const STATIC_ROUTES = {
     title: 'Multi-medication visit — MedAI Florida',
     description: 'Start a $69 Florida async visit covering multiple medications. No membership required.',
   },
-  '/intake/multi_med': {
-    title: 'Multi-medication visit — MedAI Florida',
-    description: 'Start a $69 Florida async visit covering multiple medications. No membership required.',
-  },
+};
+
+const ROUTE_ALIASES = {
+  '/intake/hair_loss': '/intake/hair',
+  '/intake/multi_med': '/intake/multi-med',
 };
 
 const COMPARE_META = {
@@ -87,11 +84,12 @@ function normalizePath(pathname) {
 
 export function seoForPath(pathname) {
   const path = normalizePath(pathname);
-  if (STATIC_ROUTES[path]) {
+  const canonicalPath = ROUTE_ALIASES[path] || path;
+  if (STATIC_ROUTES[canonicalPath]) {
     return {
-      ...STATIC_ROUTES[path],
-      canonical: `${SITE_ORIGIN}${path === '/' ? '/' : path}`,
-      indexable: true,
+      ...STATIC_ROUTES[canonicalPath],
+      canonical: `${SITE_ORIGIN}${canonicalPath === '/' ? '/' : canonicalPath}`,
+      indexable: !ROUTE_ALIASES[path],
     };
   }
 
