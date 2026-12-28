@@ -33,10 +33,11 @@ def _resolved_meds_path(env_var: str, filename: str) -> str:
         if os.path.isfile(dest):
             logger.warning("Meds database %s already exists; ignoring migration error (%s)", dest, exc)
             return dest
-        legacy = os.path.abspath(filename)
-        if os.path.isfile(legacy):
-            logger.warning("Could not migrate %s to %s (%s); using %s", filename, dest, exc, legacy)
+        dest_abs = os.path.abspath(dest)
+        legacy_abs = os.path.abspath(filename)
+        if dest_abs == legacy_abs:
             return filename
+        logger.warning("Could not migrate %s to %s (%s); refusing cwd fallback", filename, dest, exc)
         raise
     return dest
 

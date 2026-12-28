@@ -54,9 +54,13 @@ def test_azure_copies_legacy_cwd_db_to_persistent_path(tmp_path, monkeypatch):
 
 
 def test_azure_falls_back_when_persistent_dir_is_not_writable(tmp_path, monkeypatch):
+    persistent_dir = tmp_path / "readonly"
+    persistent_dir.mkdir()
     monkeypatch.delenv("AUTH_DB_PATH", raising=False)
     monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
     monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+    monkeypatch.setattr("sqlite_paths.os.access", lambda path, mode: False)
 
     def boom(_path):
         raise OSError("read-only")
@@ -180,7 +184,12 @@ def test_sidecar_copy_failure_does_not_publish_main_db(tmp_path, monkeypatch):
         return real_copy(source, dest)
 
     monkeypatch.setattr("sqlite_paths._atomic_copy", fail_wal)
-    assert resolve_auth_db_path() == "auth.db"
+    try:
+        resolve_auth_db_path()
+        raised = False
+    except OSError:
+        raised = True
+    assert raised
     assert not (persistent_dir / "auth.db").exists()
 
 
@@ -204,3 +213,46 @@ def test_meds_path_returns_migrated_db_if_later_lock_fails(tmp_path, monkeypatch
     monkeypatch.setattr("sqlite_paths._destination_lock", boom)
     assert meds_db_path() == str(dest)
     assert dest.read_bytes() == b"migrated-meds"
+
+
+def test_retry_clears_stale_destination_sidecars(tmp_path, monkeypatch):
+    legacy = tmp_path / "auth.db"
+    legacy.write_bytes(b"fresh-main")
+    persistent_dir = tmp_path / "persist"
+    persistent_dir.mkdir()
+    stale_wal = persistent_dir / "auth.db-wal"
+    stale_wal.write_bytes(b"stale-wal")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_INSTANCE_ID", "instance-1")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    resolved = resolve_auth_db_path()
+    assert resolved == str(persistent_dir / "auth.db")
+    assert Path(resolved).read_bytes() == b"fresh-main"
+    assert not stale_wal.exists()
+
+
+def test_meds_migration_error_does_not_fall_back_to_cwd(tmp_path, monkeypatch):
+    (tmp_path / "meds.db").write_bytes(b"legacy-meds")
+    persistent_dir = tmp_path / "persist"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MEDS_DB_PATH", raising=False)
+    monkeypatch.delenv("CONSUMER_DB_PATH", raising=False)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    def boom(_filename, _dest):
+        raise OSError("copy failed")
+
+    monkeypatch.setattr("services.meds.paths.migrate_legacy_cwd_sqlite", boom)
+    try:
+        meds_db_path()
+        raised = False
+    except OSError:
+        raised = True
+    assert raised
+    assert not (persistent_dir / "meds.db").exists()

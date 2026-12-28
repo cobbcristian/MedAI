@@ -79,13 +79,20 @@ def _atomic_copy(source: str, dest: str) -> None:
         raise
 
 
-def _copy_sidecars(source: str, dest: str, *, overwrite: bool) -> None:
+def _clear_sidecars(dest: str) -> None:
+    for suffix in SQLITE_SIDECARS:
+        sidecar = f"{dest}{suffix}"
+        try:
+            os.remove(sidecar)
+        except FileNotFoundError:
+            pass
+
+
+def _copy_sidecars(source: str, dest: str) -> None:
     for suffix in SQLITE_SIDECARS:
         sidecar_src = f"{source}{suffix}"
         sidecar_dst = f"{dest}{suffix}"
-        if not os.path.isfile(sidecar_src):
-            continue
-        if overwrite or not os.path.isfile(sidecar_dst):
+        if os.path.isfile(sidecar_src):
             _atomic_copy(sidecar_src, sidecar_dst)
 
 
@@ -100,8 +107,10 @@ def _copy_if_needed(source: str, dest: str) -> None:
     with _destination_lock(dst):
         if os.path.isfile(dst) or not os.path.isfile(src):
             return
-        # Publish sidecars first so a crash cannot leave a main file without WAL data.
-        _copy_sidecars(src, dst, overwrite=True)
+        # Destination is not live yet. Drop leftover sidecars from a crashed copy
+        # so a retry cannot pair a new main file with a stale WAL or journal.
+        _clear_sidecars(dst)
+        _copy_sidecars(src, dst)
         _atomic_copy(src, dst)
         logger.info("Copied SQLite database from %s to persistent path %s", src, dst)
 
@@ -136,6 +145,22 @@ def resolve_sqlite_path(env_var: str, default_filename: str, legacy_cwd_name: Op
                     exc,
                 )
                 return persistent
+            try:
+                _ensure_parent(persistent)
+                if not os.path.isfile(persistent):
+                    _copy_if_needed(legacy_path, persistent)
+                return persistent
+            except OSError:
+                if os.path.isfile(persistent):
+                    return persistent
+            persistent_dir = os.path.dirname(persistent) or "."
+            if os.path.isdir(persistent_dir) and os.access(persistent_dir, os.W_OK):
+                logger.warning(
+                    "Could not finish SQLite migration to %s (%s); refusing cwd fallback",
+                    persistent,
+                    exc,
+                )
+                raise
             logger.warning(
                 "Could not use persistent SQLite path %s (%s); falling back to %s",
                 persistent,
