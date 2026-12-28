@@ -282,3 +282,31 @@ def test_meds_path_fails_closed_when_consumer_migration_fails(tmp_path, monkeypa
     assert raised
     assert (tmp_path / "meds.db").read_bytes() == b"legacy-meds"
     assert not (persistent_dir / "meds.db").exists()
+
+
+def test_existing_persistent_meds_db_survives_consumer_migration_failure(tmp_path, monkeypatch):
+    persistent_dir = tmp_path / "persist"
+    persistent_dir.mkdir()
+    dest = persistent_dir / "meds.db"
+    dest.write_bytes(b"migrated-meds")
+    ref_dest = persistent_dir / "meds_ref.db"
+    ref_dest.write_bytes(b"uploaded-ref")
+    (tmp_path / "consumer.db").write_bytes(b"legacy-consumer")
+    (tmp_path / "meds.db").write_bytes(b"legacy-meds")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MEDS_DB_PATH", raising=False)
+    monkeypatch.delenv("MEDS_REF_DB_PATH", raising=False)
+    monkeypatch.delenv("CONSUMER_DB_PATH", raising=False)
+    monkeypatch.delenv("AUTH_DB_PATH", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "medai-fl-api")
+    monkeypatch.setenv("MEDAI_DATA_DIR", str(persistent_dir))
+    monkeypatch.setattr("sqlite_paths._home_is_persistent_mount", lambda: True)
+
+    def boom():
+        raise OSError("consumer copy failed")
+
+    monkeypatch.setattr("services.meds.paths.resolve_consumer_db_path", boom)
+    assert meds_db_path() == str(dest)
+    assert dest.read_bytes() == b"migrated-meds"
+    assert meds_ref_db_path() == str(ref_dest)
+    assert ref_dest.read_bytes() == b"uploaded-ref"

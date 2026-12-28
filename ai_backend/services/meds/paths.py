@@ -4,17 +4,41 @@ from __future__ import annotations
 import logging
 import os
 
-from sqlite_paths import migrate_legacy_cwd_sqlite, resolve_consumer_db_path
+from sqlite_paths import (
+    azure_data_dir,
+    is_azure_app_service,
+    migrate_legacy_cwd_sqlite,
+    resolve_consumer_db_path,
+)
 
 logger = logging.getLogger("medai")
+
+
+def _writable_persistent_dir() -> str:
+    persistent_dir = azure_data_dir()
+    if os.path.isdir(persistent_dir) and os.access(persistent_dir, os.W_OK):
+        return persistent_dir
+    return ""
 
 
 def _data_dir() -> str:
     base = os.environ.get("CONSUMER_DB_PATH") or os.environ.get("AUTH_DB_PATH") or ""
     if not base:
-        # Let fail-closed consumer migration errors propagate. Swallowing them
-        # would send meds writes to the working-directory database.
-        base = resolve_consumer_db_path()
+        try:
+            base = resolve_consumer_db_path()
+        except OSError as exc:
+            # Consumer migration can fail independently of meds files. Stay on
+            # the persistent directory so an already migrated meds.db is used,
+            # and never fall back to a second cwd database.
+            persistent_dir = _writable_persistent_dir() if is_azure_app_service() else ""
+            if persistent_dir:
+                logger.warning(
+                    "Consumer database path failed (%s); using persistent meds directory %s",
+                    exc,
+                    persistent_dir,
+                )
+                return persistent_dir
+            raise
     d = os.path.dirname(base) if base else ""
     return d or "."
 
