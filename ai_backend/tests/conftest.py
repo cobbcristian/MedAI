@@ -22,6 +22,7 @@ from auth import seed_demo_users
 from main_simple import _login_failures, limiter
 from async_rx_store import init_async_rx_schema
 from async_rx_router import limiter as async_rx_limiter
+from async_rx_payments_router import limiter as async_rx_payments_limiter
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -49,6 +50,7 @@ def _clear_rate_limits() -> None:
     """
     _clear_limiter(limiter)
     _clear_limiter(async_rx_limiter)
+    _clear_limiter(async_rx_payments_limiter)
     _login_failures.clear()
 
 

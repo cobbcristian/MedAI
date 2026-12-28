@@ -21,7 +21,6 @@ import {
   Toolbar,
   Drawer,
   IconButton,
-  Badge,
   Menu,
   MenuItem,
   useMediaQuery,
@@ -29,7 +28,6 @@ import {
 } from '@mui/material';
 import {
   Dashboard as DashboardIcon,
-  Person,
   Description,
   LocalHospital,
   VideoCall,
@@ -38,7 +36,6 @@ import {
   Security,
   Science,
   Assignment,
-  Warning,
   TrendingUp,
   HealthAndSafety,
   Image,
@@ -104,6 +101,7 @@ import { PrivacyNoticePage, TermsPage } from './components/consumer/PrivacyTerms
 import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinationPage';
 import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
 import IntakePage from './components/intake/IntakePage';
+import PaymentResultPage from './components/intake/PaymentResultPage';
 import ReferralLandingPage from './components/intake/ReferralLandingPage';
 import ComparePage from './components/compare/ComparePage';
 import { isNativeEmbed } from './utils/nativeEmbed';
@@ -505,6 +503,22 @@ function App() {
             <Route path="/family-update/:token" element={<FamilyUpdatePublicPage />} />
 
             {/* Async Rx Intake Routes (public, no auth required) */}
+            <Route
+              path="/intake/payment/success"
+              element={
+                <ConsumerLayout>
+                  <PaymentResultPage outcome="success" />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/intake/payment/cancel"
+              element={
+                <ConsumerLayout>
+                  <PaymentResultPage outcome="cancel" />
+                </ConsumerLayout>
+              }
+            />
             <Route
               path="/intake/:category"
               element={

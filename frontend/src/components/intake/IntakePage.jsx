@@ -23,6 +23,13 @@ import api, { getApiErrorMessage } from '../../services/api';
 import { appPath, appUrl } from '../../utils/appPaths';
 
 const REFERRAL_STORAGE_KEY = 'medai_referral_code';
+const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
+
+const productTypeForCategory = (category) => {
+  if (category === 'refill') return 'refill';
+  if (category === 'multi_med') return 'bundle';
+  return 'visit';
+};
 
 const categoryMapping = {
   glp1: 'glp1',
@@ -116,6 +123,7 @@ const IntakePage = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState(null);
+  const [pendingPayment, setPendingPayment] = useState(null);
   const [error, setError] = useState(null);
   const validationSeq = useRef(0);
 
@@ -225,11 +233,103 @@ const IntakePage = () => {
       };
 
       const { data } = await api.post('/api/intake/submit', payload);
-      setResult(data);
       sessionStorage.removeItem(REFERRAL_STORAGE_KEY);
+      sessionStorage.setItem(
+        CHECKOUT_STORAGE_KEY,
+        JSON.stringify({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+        }),
+      );
+
+      try {
+        const checkout = await api.post('/api/payments/checkout', {
+          intake_id: data.intake_id,
+          lookup_token: data.lookup_token,
+          product_type: productTypeForCategory(category),
+        });
+        if (checkout.data?.checkout_url) {
+          sessionStorage.setItem(
+            CHECKOUT_STORAGE_KEY,
+            JSON.stringify({
+              intakeId: data.intake_id,
+              lookupToken: data.lookup_token,
+              category,
+              sessionId: checkout.data.session_id,
+            }),
+          );
+          window.location.assign(checkout.data.checkout_url);
+          return;
+        }
+        if (checkout.data?.already_paid) {
+          setResult({ ...data, status: 'pending_review', payment_status: 'paid' });
+          return;
+        }
+        setPendingPayment({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+          result: data,
+        });
+        setError('Checkout could not be started. Your visit is saved. Retry payment to send it for clinician review.');
+        return;
+      } catch (checkoutError) {
+        const status = checkoutError.response?.status;
+        if (status === 503 && data.status !== 'awaiting_payment') {
+          setResult(data);
+          return;
+        }
+        setPendingPayment({
+          intakeId: data.intake_id,
+          lookupToken: data.lookup_token,
+          category,
+          result: data,
+        });
+        setError(getApiErrorMessage(checkoutError) || 'Checkout could not be started. Retry payment to send this visit for clinician review.');
+        return;
+      }
     } catch (e) {
       const msg = getApiErrorMessage(e);
       setError(msg);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const retryPendingCheckout = async () => {
+    if (!pendingPayment?.intakeId || !pendingPayment?.lookupToken) {
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      const checkout = await api.post('/api/payments/checkout', {
+        intake_id: pendingPayment.intakeId,
+        lookup_token: pendingPayment.lookupToken,
+        product_type: productTypeForCategory(pendingPayment.category),
+      });
+      if (checkout.data?.checkout_url) {
+        sessionStorage.setItem(
+          CHECKOUT_STORAGE_KEY,
+          JSON.stringify({
+            intakeId: pendingPayment.intakeId,
+            lookupToken: pendingPayment.lookupToken,
+            category: pendingPayment.category,
+            sessionId: checkout.data.session_id,
+          }),
+        );
+        window.location.assign(checkout.data.checkout_url);
+        return;
+      }
+      if (checkout.data?.already_paid) {
+        setResult({ ...pendingPayment.result, status: 'pending_review', payment_status: 'paid' });
+        setPendingPayment(null);
+        return;
+      }
+      setError('Checkout could not be started. Your visit is saved. Retry payment to send it for clinician review.');
+    } catch (checkoutError) {
+      setError(getApiErrorMessage(checkoutError) || 'Checkout could not be started. Retry payment to send this visit for clinician review.');
     } finally {
       setSubmitting(false);
     }
@@ -249,6 +349,32 @@ const IntakePage = () => {
     );
   }
 
+  if (pendingPayment && !result?.success) {
+    return (
+      <Container maxWidth="md" sx={{ py: 8 }}>
+        <Card sx={{ p: 4, textAlign: 'center' }}>
+          <Typography variant="h4" sx={{ mb: 2 }}>
+            Payment needed
+          </Typography>
+          <Typography color="text.secondary" sx={{ mb: 3 }}>
+            Your visit request is saved, but checkout did not start. Retry payment to send it for clinician review.
+          </Typography>
+          {error && (
+            <Alert severity="error" sx={{ mb: 3, textAlign: 'left' }}>
+              {error}
+            </Alert>
+          )}
+          <Button variant="contained" onClick={retryPendingCheckout} disabled={submitting} sx={{ mr: 1 }}>
+            {submitting ? 'Starting checkout...' : 'Retry payment'}
+          </Button>
+          <Button variant="text" onClick={() => navigate('/')}>
+            Return to Home
+          </Button>
+        </Card>
+      </Container>
+    );
+  }
+
   if (result?.success) {
     return (
       <Container maxWidth="md" sx={{ py: 8 }}>
@@ -262,7 +388,7 @@ const IntakePage = () => {
             A Florida-licensed clinician will review your information.
           </Typography>
 
-          <Card sx={{ bgcolor: 'primary.light', p: 3, mb: 3, textAlign: 'left' }}>
+          <Card sx={{ bgcolor: 'grey.50', p: 3, mb: 3, textAlign: 'left', border: '1px solid', borderColor: 'divider' }}>
             <Typography variant="subtitle2" sx={{ mb: 1 }}>Visit Summary</Typography>
             <Grid container spacing={2}>
               <Grid item xs={6}>
@@ -283,12 +409,18 @@ const IntakePage = () => {
               </Grid>
               <Grid item xs={6}>
                 <Typography variant="caption" color="text.secondary">Status</Typography>
-                <Typography>{result.status === 'pending_review' ? 'Pending Review' : result.status}</Typography>
+                <Typography>
+                  {result.status === 'pending_review'
+                    ? 'Pending Review'
+                    : result.status === 'awaiting_payment'
+                      ? 'Awaiting Payment'
+                      : result.status}
+                </Typography>
               </Grid>
             </Grid>
           </Card>
 
-          <Card sx={{ bgcolor: 'secondary.light', p: 3, mb: 3 }}>
+          <Card sx={{ bgcolor: 'grey.50', p: 3, mb: 3, border: '1px solid', borderColor: 'divider' }}>
             <Share sx={{ mb: 1 }} />
             <Typography variant="h6" sx={{ mb: 1 }}>
               Give $15, Get $15
@@ -313,7 +445,7 @@ const IntakePage = () => {
 
           <Alert severity="info" sx={{ mb: 3, textAlign: 'left' }}>
             <strong>Queued for review.</strong> Payment of ${(result.final_price_cents / 100).toFixed(2)} is
-            collected only after clinician approval. Keep this confirmation for your records.
+            collected with Stripe Checkout when card payments are configured. Keep this confirmation for your records.
           </Alert>
 
           <Button variant="contained" onClick={() => navigate('/')}>
@@ -416,8 +548,10 @@ const IntakePage = () => {
                   <Grid item xs={12} key={question.key}>
                     {question.type === 'yesno' ? (
                       <FormControl fullWidth required={question.required}>
-                        <InputLabel>{question.label}</InputLabel>
+                        <InputLabel id={`${question.key}-label`}>{question.label}</InputLabel>
                         <Select
+                          labelId={`${question.key}-label`}
+                          id={question.key}
                           value={formData.medicalAnswers[question.key] || ''}
                           label={question.label}
                           onChange={(e) =>
@@ -509,19 +643,21 @@ const IntakePage = () => {
                 label="I confirm that I am a Florida resident"
               />
               <FormControlLabel
+                sx={{ alignItems: 'flex-start', mt: 1 }}
                 control={
                   <Checkbox
                     checked={formData.consentGiven}
                     onChange={(e) => setFormData((prev) => ({ ...prev, consentGiven: e.target.checked }))}
                     required
+                    sx={{ pt: 0 }}
                   />
                 }
                 label={
                   <Typography variant="body2">
                     I consent to an async clinical review and understand this is not a substitute
                     for in-person medical care. I agree to the{' '}
-                    <a href={appPath('/terms')} target="_blank" rel="noopener">Terms of Service</a> and{' '}
-                    <a href={appPath('/privacy')} target="_blank" rel="noopener">Privacy Policy</a>.
+                    <a href={appPath('/terms')} target="_blank" rel="noopener noreferrer">Terms of Service</a> and{' '}
+                    <a href={appPath('/privacy')} target="_blank" rel="noopener noreferrer">Privacy Policy</a>.
                   </Typography>
                 }
               />
@@ -560,11 +696,11 @@ const IntakePage = () => {
                 size="large"
                 disabled={submitting || !canSubmit}
               >
-                {submitting ? 'Submitting...' : `Submit Async Rx Request ($${(finalPrice / 100).toFixed(2)} due upon review)`}
+                {submitting ? 'Submitting...' : `Continue to payment ($${(finalPrice / 100).toFixed(2)})`}
               </Button>
 
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2, textAlign: 'center' }}>
-                Referral discounts are subject to first-visit eligibility. Payment is collected only after clinician approval.
+                Referral discounts are subject to first-visit eligibility. You will complete payment on Stripe Checkout.
               </Typography>
             </Card>
           </Grid>
