@@ -678,8 +678,6 @@ def create_checkout_session(
     intake = get_intake_for_checkout(intake_id, lookup_token)
     if not intake:
         return {"success": False, "error": "not_found", "message": "Intake not found."}
-    if (intake.get("payment_status") or "").lower() not in PAID_STATUSES:
-        intake = ensure_checkout_referral_price(intake_id, lookup_token) or intake
 
     expected_product = product_type_for_category(intake["category"])
     requested = (product_type or expected_product).strip().lower()
@@ -741,6 +739,11 @@ def create_checkout_session(
             "error": "stripe_error",
             "message": "Checkout could not be started.",
         }
+
+    intake = ensure_checkout_referral_price(intake_id, lookup_token) or intake
+    amount_cents = int(intake["final_price_cents"])
+    if amount_cents <= 0:
+        return {"success": False, "error": "invalid_amount", "message": "This visit has no payable amount."}
 
     catalog_cents = int(ASYNC_RX_PRICING[intake["category"]]["price_cents"])
     metadata = {

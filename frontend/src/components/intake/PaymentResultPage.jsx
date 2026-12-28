@@ -69,7 +69,6 @@ const PaymentResultPage = ({ outcome }) => {
         setStatus(data);
         if (data.paid || data.payment_status === 'paid' || data.payment_status === 'refunded' || data.payment_status === 'partially_refunded') {
           setLoading(false);
-          sessionStorage.removeItem(CHECKOUT_STORAGE_KEY);
           return;
         }
         if (attempts >= 8) {

@@ -788,6 +788,9 @@ def ensure_checkout_referral_price(intake_id: str, lookup_token: str) -> Optiona
         )
         if not row:
             return None
+        if (row.get("payment_status") or "").lower() in {"paid", "refunded", "partially_refunded"}:
+            conn.commit()
+            return get_intake_for_checkout(intake_id, lookup_token)
         email = (row.get("email") or "").strip().lower()
         paid_other = _fetchone(
             conn,

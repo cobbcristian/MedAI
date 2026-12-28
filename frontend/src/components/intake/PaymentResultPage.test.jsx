@@ -51,6 +51,52 @@ test('success page confirms payment from session_id without a lookup token in th
   expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_test_123', {
     headers: { 'X-Async-Rx-Lookup-Token': 'lookup-token-value' },
   });
+  expect(JSON.parse(sessionStorage.getItem('medai_async_rx_checkout')).lookupToken).toBe(
+    'lookup-token-value',
+  );
+});
+
+test('success page can confirm payment again after refresh', async () => {
+  sessionStorage.setItem(
+    'medai_async_rx_checkout',
+    JSON.stringify({
+      intakeId: 'intake-1',
+      lookupToken: 'lookup-token-value',
+      category: 'glp1',
+      sessionId: 'cs_test_123',
+    }),
+  );
+  api.get.mockResolvedValue({
+    data: {
+      success: true,
+      paid: true,
+      payment_status: 'paid',
+      amount_cents: 4900,
+      product_type: 'visit',
+    },
+  });
+
+  const { unmount } = render(
+    <MemoryRouter initialEntries={['/intake/payment/success?session_id=cs_test_123&intake_id=intake-1']}>
+      <PaymentResultPage outcome="success" />
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
+  });
+  unmount();
+
+  render(
+    <MemoryRouter initialEntries={['/intake/payment/success?session_id=cs_test_123&intake_id=intake-1']}>
+      <PaymentResultPage outcome="success" />
+    </MemoryRouter>,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
+  });
+  expect(api.get).toHaveBeenCalledTimes(2);
 });
 
 test('success page does not poll payment status without a stored lookup token', async () => {

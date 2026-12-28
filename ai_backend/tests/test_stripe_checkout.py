@@ -1108,3 +1108,109 @@ def test_checkout_revalidates_discount_after_another_paid_visit(monkeypatch):
     assert created["line_items"] == [{"price": "price_1UrSPiPEEKm3504OBKsNNCVp", "quantity": 1}]
     confirm = client.get(f"/api/intake/confirm/{discounted['lookup_token']}")
     assert confirm.json()["final_price_cents"] == 4900
+
+
+def test_paid_stripe_session_keeps_discount_when_revalidation_runs_late(monkeypatch):
+    from async_rx_store import get_referral_credit_cents
+
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"late-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"late-patient-{uuid.uuid4().hex[:8]}@example.com"
+    discounted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    ).json()
+    first_checkout = _checkout(discounted, "visit")
+    assert first_checkout["amount_cents"] == 3400
+    session = fake.v1.checkout.sessions.retrieve(first_checkout["session_id"])
+    session.payment_status = "paid"
+    session.status = "complete"
+
+    later = client.post("/api/intake/submit", json=intake_payload(patient_email, "refill")).json()
+    later_checkout = _checkout(later, "refill")
+    paid = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": later_checkout["session_id"],
+                    "payment_status": "paid",
+                    "payment_intent": later_checkout["payment"]["stripe_payment_intent_id"],
+                    "metadata": {"intake_id": later["intake_id"]},
+                }
+            },
+        }
+    )
+    assert paid.status_code == 200, paid.text
+
+    settled = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": discounted["intake_id"],
+            "lookup_token": discounted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert settled.status_code == 200, settled.text
+    assert settled.json()["already_paid"] is True
+    confirm = client.get(f"/api/intake/confirm/{discounted['lookup_token']}")
+    assert confirm.json()["final_price_cents"] == 3400
+    assert confirm.json()["payment_status"] == "paid"
+    assert get_referral_credit_cents(referrer_email) == 1500
+
+
+def test_processing_checkout_does_not_strip_discount_before_settlement(monkeypatch):
+    fake = _FakeStripeClient()
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "sk_test_checkout")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.setattr("async_rx_payments.get_stripe_client", lambda: fake)
+
+    referrer_email = f"hold-referrer-{uuid.uuid4().hex[:8]}@example.com"
+    referrer = client.post("/api/intake/submit", json=intake_payload(referrer_email))
+    referrer_code = referrer.json()["your_referral_code"]
+    patient_email = f"hold-patient-{uuid.uuid4().hex[:8]}@example.com"
+    discounted = client.post(
+        "/api/intake/submit",
+        json={**intake_payload(patient_email), "referral_code": referrer_code},
+    ).json()
+    first_checkout = _checkout(discounted, "visit")
+    session = fake.v1.checkout.sessions.retrieve(first_checkout["session_id"])
+    session.status = "complete"
+    session.payment_status = "unpaid"
+
+    later = client.post("/api/intake/submit", json=intake_payload(patient_email, "refill")).json()
+    later_checkout = _checkout(later, "refill")
+    paid = _post_webhook(
+        {
+            "id": f"evt_{uuid.uuid4().hex}",
+            "type": "checkout.session.completed",
+            "data": {
+                "object": {
+                    "id": later_checkout["session_id"],
+                    "payment_status": "paid",
+                    "payment_intent": later_checkout["payment"]["stripe_payment_intent_id"],
+                    "metadata": {"intake_id": later["intake_id"]},
+                }
+            },
+        }
+    )
+    assert paid.status_code == 200, paid.text
+
+    blocked = client.post(
+        "/api/payments/checkout",
+        json={
+            "intake_id": discounted["intake_id"],
+            "lookup_token": discounted["lookup_token"],
+            "product_type": "visit",
+        },
+    )
+    assert blocked.status_code == 409, blocked.text
+    confirm = client.get(f"/api/intake/confirm/{discounted['lookup_token']}")
+    assert confirm.json()["final_price_cents"] == 3400
