@@ -13,6 +13,7 @@ import { Link as RouterLink, useSearchParams } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { coverageWording, lowestCostVerdict } from '../../utils/medsVerdict';
+import { cashEstimateFromCostPlus } from '../../utils/costBreakdown';
 
 const MedsCheckerPage = () => {
   const { isAuthenticated } = useAuth();
@@ -157,8 +158,14 @@ const MedsCheckerPage = () => {
     }
   };
 
-  const bestCash = cash?.cost_plus?.find((row) => row.price_total_with_shipping != null) || cash?.cost_plus?.[0];
-  const cashTotal = bestCash?.price_total_with_shipping ?? answer?.cash_prices?.best_cost_plus?.price_total_with_shipping ?? null;
+  const cashEstimate = cashEstimateFromCostPlus(cash?.cost_plus, query);
+  const bestCash = cashEstimate.available
+    ? { ...(cash?.cost_plus || []).find((row) => Number(row.price_total_with_shipping) === cashEstimate.amount) }
+    : null;
+  const cashTotal =
+    answer?.cash_prices?.best_cost_plus?.price_total_with_shipping ??
+    cashEstimate.amount ??
+    null;
   const insuranceAmount = answer?.estimated_copay?.amount ?? null;
   const verdict = useMemo(
     () =>
@@ -274,6 +281,8 @@ const MedsCheckerPage = () => {
               Cash price: ${Number(cashTotal).toFixed(2)} incl. shipping
               {bestCash?.source ? ` · ${bestCash.source}` : ''}
             </Typography>
+          ) : cashEstimate.available ? (
+            <Typography sx={{ mb: 1 }}>Cash price: {cashEstimate.display}</Typography>
           ) : (
             <Typography sx={{ mb: 1 }}>No cash price found. Price set by pharmacy.</Typography>
           )}

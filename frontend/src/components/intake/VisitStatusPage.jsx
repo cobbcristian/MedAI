@@ -3,7 +3,7 @@ import { Alert, Box, Button, Card, Container, TextField, Typography } from '@mui
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
 import { appUrl } from '../../utils/appPaths';
-import { buildVisitTimeline, formatSubmittedAtEt, paymentLabel, reviewLabel } from '../../utils/visitTimeline';
+import { buildVisitTimeline, canRetryPayment, formatSubmittedAtEt, paymentLabel, reviewLabel } from '../../utils/visitTimeline';
 
 const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
 
@@ -82,7 +82,7 @@ const VisitStatusPage = () => {
     }
   };
 
-  const unpaid = confirm && !['paid', 'refunded', 'partially_refunded'].includes(String(confirm.payment_status || '').toLowerCase());
+  const unpaid = confirm && canRetryPayment(confirm.payment_status);
   const steps = buildVisitTimeline(confirm);
 
   return (

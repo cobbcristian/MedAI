@@ -42,9 +42,9 @@ function parseReferenceRange(referenceRange?: string | null) {
   if (!raw) return { kind: 'missing' as const };
   const normalized = raw.replace(/[–—]/g, '-').replace(/,/g, '');
   const lt = normalized.match(/^(?:<|<=)\s*(-?\d+(?:\.\d+)?)/i);
-  if (lt) return { kind: 'lt' as const, high: Number(lt[1]) };
+  if (lt) return { kind: 'lt' as const, high: Number(lt[1]), inclusive: normalized.startsWith('<=') };
   const gt = normalized.match(/^(?:>|>=)\s*(-?\d+(?:\.\d+)?)/i);
-  if (gt) return { kind: 'gt' as const, low: Number(gt[1]) };
+  if (gt) return { kind: 'gt' as const, low: Number(gt[1]), inclusive: normalized.startsWith('>=') };
   const between = normalized.match(/^(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)/);
   if (between) return { kind: 'between' as const, low: Number(between[1]), high: Number(between[2]) };
   return { kind: 'unparsed' as const };
@@ -62,11 +62,12 @@ export function classifyBucket(observation: LabObservationLike): 'out_of_range' 
     return 'in_range';
   }
   if (range.kind === 'lt') {
-    if (value > range.high) return 'out_of_range';
+    if (value > range.high || (!range.inclusive && value === range.high)) return 'out_of_range';
     const margin = Math.abs(range.high) * BORDERLINE_MARGIN || BORDERLINE_MARGIN;
     return range.high - value <= margin ? 'borderline' : 'in_range';
   }
-  if (value < range.low) return 'out_of_range';
+  if (range.kind !== 'gt') return 'no_range';
+  if (value < range.low || (!range.inclusive && value === range.low)) return 'out_of_range';
   const margin = Math.abs(range.low) * BORDERLINE_MARGIN || BORDERLINE_MARGIN;
   return value - range.low <= margin ? 'borderline' : 'in_range';
 }

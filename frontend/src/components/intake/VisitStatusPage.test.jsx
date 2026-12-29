@@ -78,6 +78,24 @@ test('unpaid visits offer Complete payment', async () => {
   });
 });
 
+test('pending payments are not offered another checkout', async () => {
+  api.get.mockResolvedValue({
+    data: {
+      intake_id: 'intake-1',
+      category_name: 'Hair Loss',
+      final_price_cents: 4900,
+      payment_status: 'pending',
+      submitted_at: '2026-12-29T15:00:00+00:00',
+      clinician_status: 'pending_review',
+    },
+  });
+  renderStatus('/visit/status/abcdefghijklmnopqrstuv');
+  await waitFor(() => {
+    expect(screen.getByText(/Payment: Payment pending/i)).toBeInTheDocument();
+  });
+  expect(screen.queryByRole('button', { name: /Complete payment/i })).not.toBeInTheDocument();
+});
+
 test('refunded visits show Refunded', async () => {
   api.get.mockResolvedValue({
     data: {

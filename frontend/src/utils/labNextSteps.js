@@ -91,10 +91,14 @@ function distanceOutside(value, range) {
     return 0;
   }
   if (range.kind === 'lt') {
-    return value > range.high || (!range.inclusive && value === range.high) ? value - range.high : 0;
+    if (value > range.high) return value - range.high;
+    if (!range.inclusive && value === range.high) return Number.EPSILON;
+    return 0;
   }
   if (range.kind === 'gt') {
-    return value < range.low || (!range.inclusive && value === range.low) ? range.low - value : 0;
+    if (value < range.low) return range.low - value;
+    if (!range.inclusive && value === range.low) return Number.EPSILON;
+    return 0;
   }
   return 0;
 }

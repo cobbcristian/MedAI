@@ -290,6 +290,8 @@ def test_meds_requires_auth(env):
     assert client.get("/api/meds/insurance").status_code == 401
     assert client.get("/api/meds/search", params={"q": "lipitor"}).status_code == 200
     assert client.get("/api/meds/prices", params={"drug": "atorvastatin 20 mg"}).status_code == 200
+    stale = {"Authorization": "Bearer expired-or-invalid-token"}
+    assert client.get("/api/meds/prices", params={"drug": "atorvastatin 20 mg"}, headers=stale).status_code == 200
 
 
 def test_search_brand_with_strength_finds_generic(env):

@@ -23,13 +23,29 @@ export function formatUsd(amount) {
   return `$${value.toFixed(2)}`;
 }
 
+function normalizeStrength(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+}
+
+function strengthFromQuery(query) {
+  const match = String(query || '').match(/(\d+(?:\.\d+)?)\s*(mg|mcg|g|ml|%)/i);
+  return match ? normalizeStrength(`${match[1]}${match[2]}`) : '';
+}
+
 /** Prefer Cost Plus totals that include shipping. Ignore rows that omit shipping. */
-export function cashEstimateFromCostPlus(costPlusRows) {
+export function cashEstimateFromCostPlus(costPlusRows, query = '') {
   const rows = Array.isArray(costPlusRows) ? costPlusRows : [];
   const withShipping = rows.filter(
     (row) => row && row.price_total_with_shipping != null && Number.isFinite(Number(row.price_total_with_shipping)),
   );
-  if (!withShipping.length) {
+  const wanted = strengthFromQuery(query);
+  const scoped = wanted
+    ? withShipping.filter((row) => normalizeStrength(row.strength) === wanted)
+    : withShipping;
+  const usable = scoped.length ? scoped : withShipping;
+  if (!usable.length) {
     return {
       available: false,
       amount: null,
@@ -38,19 +54,55 @@ export function cashEstimateFromCostPlus(costPlusRows) {
       source: null,
     };
   }
-  const best = withShipping.reduce((lowest, row) =>
+  const strengths = [...new Set(usable.map((row) => normalizeStrength(row.strength)).filter(Boolean))];
+  const amounts = usable.map((row) => Number(row.price_total_with_shipping));
+  const min = Math.min(...amounts);
+  const max = Math.max(...amounts);
+  const best = usable.reduce((lowest, row) =>
     Number(row.price_total_with_shipping) < Number(lowest.price_total_with_shipping) ? row : lowest,
   );
-  const amount = Number(best.price_total_with_shipping);
+  if (!wanted && strengths.length > 1 && min !== max) {
+    return {
+      available: true,
+      amount: null,
+      includesShipping: true,
+      display: `${formatUsd(min)}–${formatUsd(max)} incl. shipping (varies by strength)`,
+      source: best.source || 'Mark Cuban Cost Plus Drugs',
+      medicationName: best.medication_name || null,
+      strength: null,
+    };
+  }
   return {
     available: true,
-    amount,
+    amount: min,
     includesShipping: true,
-    display: `${formatUsd(amount)} incl. shipping`,
+    display: `${formatUsd(min)} incl. shipping`,
     source: best.source || 'Mark Cuban Cost Plus Drugs',
     medicationName: best.medication_name || null,
     strength: best.strength || null,
   };
+}
+
+export function estimateForSelectedPharmacy({ category, medication, pharmacyId, costPlusRows }) {
+  if (isBrandedGlp1Category(category)) {
+    return brandedGlp1Estimate(medication, pharmacyId);
+  }
+  if (pharmacyId && pharmacyId !== 'costplus') {
+    return {
+      available: false,
+      amount: null,
+      display: PRICE_SET_BY_PHARMACY,
+      source: pharmacyName(pharmacyId) || null,
+    };
+  }
+  const estimate = cashEstimateFromCostPlus(costPlusRows, medication);
+  if (estimate.available) {
+    return {
+      ...estimate,
+      display: `${estimate.display} at Cost Plus Drugs`,
+    };
+  }
+  return estimate;
 }
 
 function notesForGlp1(medication, pharmacyId) {
@@ -107,7 +159,7 @@ export function buildVisitCostBreakdown({
   let firstMonthDisplay;
   if (estimate.available && estimate.amount != null) {
     firstMonthDisplay = formatUsd(dueTodayCents / 100 + Number(estimate.amount));
-  } else if (estimate.available && estimate.display && estimate.display !== PRICE_SET_BY_PHARMACY) {
+  } else if (estimate.available && estimate.display && !String(estimate.display).startsWith(PRICE_SET_BY_PHARMACY)) {
     firstMonthDisplay = `${formatUsdFromCents(dueTodayCents)} visit fee + pharmacy estimate (${estimate.display})`;
   } else {
     firstMonthDisplay = `${formatUsdFromCents(dueTodayCents)} visit fee + pharmacy price`;

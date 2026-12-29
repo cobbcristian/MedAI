@@ -15,7 +15,16 @@ export function paymentLabel(paymentStatus) {
   const status = String(paymentStatus || 'unpaid').toLowerCase();
   if (status === 'paid') return 'Paid';
   if (status === 'refunded' || status === 'partially_refunded') return 'Refunded';
+  if (status === 'pending') return 'Payment pending';
+  if (status === 'failed') return 'Payment failed';
+  if (status === 'canceled' || status === 'cancelled') return 'Payment canceled';
+  if (status === 'expired') return 'Checkout expired';
   return 'Unpaid';
+}
+
+export function canRetryPayment(paymentStatus) {
+  const status = String(paymentStatus || 'unpaid').toLowerCase();
+  return !['paid', 'refunded', 'partially_refunded', 'pending'].includes(status);
 }
 
 export function reviewLabel(clinicianStatus, intakeStatus) {
@@ -33,6 +42,7 @@ export function buildVisitTimeline(confirm) {
   const clinician = String(confirm.clinician_status || 'pending_review').toLowerCase();
   const paid = payment === 'paid';
   const refunded = payment === 'refunded' || payment === 'partially_refunded';
+  const pending = payment === 'pending';
   const reviewComplete = clinician === 'prescribed' || clinician === 'not_prescribed';
   const pharmacy = confirm.pharmacy_name || (confirm.selected_pharmacy ? confirm.selected_pharmacy : '');
 
@@ -64,6 +74,8 @@ export function buildVisitTimeline(confirm) {
       : 'Your prescription goes to your chosen pharmacy. You pay the pharmacy directly.';
   } else if (clinician === 'not_prescribed') {
     nextDetail = 'A clinician reviewed the request and did not prescribe. Check refund status on this page.';
+  } else if (pending) {
+    nextDetail = 'Payment is still being confirmed. Check back shortly.';
   } else if (!paid && !refunded) {
     nextDetail = 'Complete payment to send this visit for clinician review.';
   }

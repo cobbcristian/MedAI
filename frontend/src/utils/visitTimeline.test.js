@@ -20,6 +20,10 @@ test('refunded payments are labeled Refunded', () => {
   expect(reviewLabel('pending_review', 'pending_review')).toBe('Pending clinician review');
 });
 
+test('pending payments are not labeled unpaid', () => {
+  expect(paymentLabel('pending')).toBe('Payment pending');
+});
+
 test('prescribed visits mention the stored pharmacy', () => {
   const steps = buildVisitTimeline({
     submitted_at: '2026-12-29T15:00:00+00:00',

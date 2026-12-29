@@ -24,7 +24,7 @@ import { appPath, appUrl } from '../../utils/appPaths';
 import {
   brandedGlp1Estimate,
   buildVisitCostBreakdown,
-  cashEstimateFromCostPlus,
+  estimateForSelectedPharmacy,
   isBrandedGlp1Category,
   medicationSearchTerm,
 } from '../../utils/costBreakdown';
@@ -222,6 +222,19 @@ const IntakePage = () => {
         if (!cancelled) setMedicationEstimate(brandedGlp1Estimate(derivedMedication, formData.selectedPharmacy));
         return;
       }
+      if (formData.selectedPharmacy && formData.selectedPharmacy !== 'costplus') {
+        if (!cancelled) {
+          setMedicationEstimate(
+            estimateForSelectedPharmacy({
+              category,
+              medication: derivedMedication,
+              pharmacyId: formData.selectedPharmacy,
+              costPlusRows: [],
+            }),
+          );
+        }
+        return;
+      }
       const term = medicationSearchTerm(category, derivedMedication, formData.medicalAnswers.medication_name);
       if (!term || String(term).trim().length < 2) {
         if (!cancelled) {
@@ -231,7 +244,16 @@ const IntakePage = () => {
       }
       try {
         const { data } = await api.get('/api/meds/prices', { params: { drug: term, quantity: 30 } });
-        if (!cancelled) setMedicationEstimate(cashEstimateFromCostPlus(data?.cost_plus));
+        if (!cancelled) {
+          setMedicationEstimate(
+            estimateForSelectedPharmacy({
+              category,
+              medication: term,
+              pharmacyId: formData.selectedPharmacy,
+              costPlusRows: data?.cost_plus,
+            }),
+          );
+        }
       } catch (e) {
         if (!cancelled) setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
       }
@@ -276,6 +298,9 @@ const IntakePage = () => {
           intakeId: data.intake_id,
           lookupToken: data.lookup_token,
           category,
+          medicationEstimate,
+          selectedPharmacy: formData.selectedPharmacy,
+          medication: derivedMedication,
         }),
       );
 
@@ -293,6 +318,9 @@ const IntakePage = () => {
               lookupToken: data.lookup_token,
               category,
               sessionId: checkout.data.session_id,
+              medicationEstimate,
+              selectedPharmacy: formData.selectedPharmacy,
+              medication: derivedMedication,
             }),
           );
           window.location.assign(checkout.data.checkout_url);
@@ -353,6 +381,9 @@ const IntakePage = () => {
             lookupToken: pendingPayment.lookupToken,
             category: pendingPayment.category,
             sessionId: checkout.data.session_id,
+            medicationEstimate,
+            selectedPharmacy: formData.selectedPharmacy,
+            medication: derivedMedication,
           }),
         );
         window.location.assign(checkout.data.checkout_url);

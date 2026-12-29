@@ -24,6 +24,9 @@ import {
   refillCtaLabel,
 } from '../../utils/journalSafety';
 
+const floridaToday = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+
 const emptyMed = {
   name: '',
   strength: '',
@@ -40,7 +43,7 @@ const MedicationJournalPage = () => {
   const [form, setForm] = useState(emptyMed);
   const [selectedId, setSelectedId] = useState('');
   const [entryForm, setEntryForm] = useState({
-    logged_on: new Date().toISOString().slice(0, 10),
+    logged_on: floridaToday(),
     dose_taken: '',
     strength_differed: false,
     expected_strength: '',
@@ -79,7 +82,7 @@ const MedicationJournalPage = () => {
         const mass = metrics.find((metric) => metric.id === 'HKQuantityTypeIdentifierBodyMass');
         const kg = mass?.latest ?? mass?.avg_7d;
         if (typeof kg === 'number') {
-          setEntryForm((prev) => ({ ...prev, weight_lbs: (kg * 2.20462).toFixed(1) }));
+          setEntryForm((prev) => (prev.weight_lbs ? prev : { ...prev, weight_lbs: (kg * 2.20462).toFixed(1) }));
         }
       })
       .catch(() => {});

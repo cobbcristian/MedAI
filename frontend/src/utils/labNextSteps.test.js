@@ -14,6 +14,8 @@ test('numeric, inequality, and missing ranges classify into the expected buckets
   expect(classifyObservation({ value: '98', reference_range: '70-99' }).bucket).toBe('borderline');
   expect(classifyObservation({ value: '85', reference_range: '70-99' }).bucket).toBe('in_range');
   expect(classifyObservation({ value: '95', reference_range: '< 90' }).bucket).toBe('out_of_range');
+  expect(classifyObservation({ value: '40', reference_range: '> 40' }).bucket).toBe('out_of_range');
+  expect(classifyObservation({ value: '41', reference_range: '> 40' }).bucket).not.toBe('out_of_range');
   expect(classifyObservation({ value: '40', reference_range: '' }).bucket).toBe('no_range');
 });
 

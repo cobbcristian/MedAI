@@ -13,7 +13,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
 import { appUrl } from '../../utils/appPaths';
 import CostBreakdownCard from './CostBreakdownCard';
-import { buildVisitCostBreakdown } from '../../utils/costBreakdown';
+import { brandedGlp1Estimate, buildVisitCostBreakdown } from '../../utils/costBreakdown';
 
 const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
 
@@ -126,6 +126,7 @@ const PaymentResultPage = ({ outcome }) => {
         sessionStorage.setItem(
           CHECKOUT_STORAGE_KEY,
           JSON.stringify({
+            ...stored,
             intakeId,
             lookupToken: token,
             category,
@@ -141,6 +142,7 @@ const PaymentResultPage = ({ outcome }) => {
           sessionStorage.setItem(
             CHECKOUT_STORAGE_KEY,
             JSON.stringify({
+              ...stored,
               intakeId,
               lookupToken: token,
               category,
@@ -235,8 +237,12 @@ const PaymentResultPage = ({ outcome }) => {
               <CostBreakdownCard
                 breakdown={buildVisitCostBreakdown({
                   visitFeeCents: status?.amount_cents || confirm?.final_price_cents || 0,
-                  medicationEstimate: { available: false, display: 'Price set by pharmacy' },
-                  pharmacyId: confirm?.selected_pharmacy,
+                  medicationEstimate:
+                    stored?.medicationEstimate ||
+                    (category === 'glp1' || confirm?.category === 'glp1'
+                      ? brandedGlp1Estimate(stored?.medication, confirm?.selected_pharmacy || stored?.selectedPharmacy)
+                      : { available: false, display: 'Price set by pharmacy' }),
+                  pharmacyId: confirm?.selected_pharmacy || stored?.selectedPharmacy,
                 })}
               />
               <Typography variant="body2" sx={{ mt: 1 }}>

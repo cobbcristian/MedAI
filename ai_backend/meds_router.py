@@ -43,10 +43,18 @@ async def current_user(authorization: Optional[str] = Header(None)) -> Dict:
 
 
 async def optional_user(authorization: Optional[str] = Header(None)) -> Optional[Dict]:
-    """Cash-price lookup is public. A present token is still validated."""
-    if not authorization:
+    """Cash-price lookup is public. Ignore a missing or stale bearer token."""
+    if not authorization or not authorization.startswith("Bearer "):
         return None
-    return await current_user(authorization)
+    try:
+        from auth import get_user_by_token
+
+        result = get_user_by_token(authorization.replace("Bearer ", "").strip())
+    except Exception:
+        return None
+    if not result:
+        return None
+    return result["user"]
 
 
 def _audit(request: Request, user: Dict, action: str, resource: str, rid: str = "") -> None:
