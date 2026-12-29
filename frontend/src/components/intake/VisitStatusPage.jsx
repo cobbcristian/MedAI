@@ -69,7 +69,13 @@ const VisitStatusPage = () => {
       if (data.checkout_url) {
         sessionStorage.setItem(
           CHECKOUT_STORAGE_KEY,
-          JSON.stringify({ intakeId: confirm.intake_id, lookupToken: token, sessionId: data.session_id }),
+          JSON.stringify({
+            ...stored,
+            intakeId: confirm.intake_id,
+            lookupToken: token,
+            category: confirm.category || stored?.category,
+            sessionId: data.session_id,
+          }),
         );
         window.location.assign(data.checkout_url);
         return;

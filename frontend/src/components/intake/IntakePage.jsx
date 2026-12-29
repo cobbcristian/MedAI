@@ -134,6 +134,7 @@ const IntakePage = () => {
   const [pendingPayment, setPendingPayment] = useState(null);
   const [error, setError] = useState(null);
   const [medicationEstimate, setMedicationEstimate] = useState(null);
+  const [estimateLoading, setEstimateLoading] = useState(false);
   const validationSeq = useRef(0);
 
   const validateReferralCode = async (code, email) => {
@@ -217,32 +218,34 @@ const IntakePage = () => {
 
   useEffect(() => {
     let cancelled = false;
+    setEstimateLoading(true);
+    setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
     const loadEstimate = async () => {
-      if (isBrandedGlp1Category(category)) {
-        if (!cancelled) setMedicationEstimate(brandedGlp1Estimate(derivedMedication, formData.selectedPharmacy));
-        return;
-      }
-      if (formData.selectedPharmacy && formData.selectedPharmacy !== 'costplus') {
-        if (!cancelled) {
-          setMedicationEstimate(
-            estimateForSelectedPharmacy({
-              category,
-              medication: derivedMedication,
-              pharmacyId: formData.selectedPharmacy,
-              costPlusRows: [],
-            }),
-          );
-        }
-        return;
-      }
-      const term = medicationSearchTerm(category, derivedMedication, formData.medicalAnswers.medication_name);
-      if (!term || String(term).trim().length < 2) {
-        if (!cancelled) {
-          setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
-        }
-        return;
-      }
       try {
+        if (isBrandedGlp1Category(category)) {
+          if (!cancelled) setMedicationEstimate(brandedGlp1Estimate(derivedMedication, formData.selectedPharmacy));
+          return;
+        }
+        if (formData.selectedPharmacy && formData.selectedPharmacy !== 'costplus') {
+          if (!cancelled) {
+            setMedicationEstimate(
+              estimateForSelectedPharmacy({
+                category,
+                medication: derivedMedication,
+                pharmacyId: formData.selectedPharmacy,
+                costPlusRows: [],
+              }),
+            );
+          }
+          return;
+        }
+        const term = medicationSearchTerm(category, derivedMedication, formData.medicalAnswers.medication_name);
+        if (!term || String(term).trim().length < 2) {
+          if (!cancelled) {
+            setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
+          }
+          return;
+        }
         const { data } = await api.get('/api/meds/prices', { params: { drug: term, quantity: 30 } });
         if (!cancelled) {
           setMedicationEstimate(
@@ -256,6 +259,8 @@ const IntakePage = () => {
         }
       } catch (e) {
         if (!cancelled) setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
+      } finally {
+        if (!cancelled) setEstimateLoading(false);
       }
     };
     loadEstimate();
@@ -268,7 +273,8 @@ const IntakePage = () => {
     formData.consentGiven &&
     questionnaireComplete &&
     (!medicationRequired || Boolean(formData.medicationCategory)) &&
-    Boolean(String(derivedMedication).trim());
+    Boolean(String(derivedMedication).trim()) &&
+    !estimateLoading;
 
   const handleSubmit = async (e) => {
     e.preventDefault();

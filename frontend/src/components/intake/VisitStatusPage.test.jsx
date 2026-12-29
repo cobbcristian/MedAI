@@ -78,7 +78,7 @@ test('unpaid visits offer Complete payment', async () => {
   });
 });
 
-test('pending payments are not offered another checkout', async () => {
+test('pending payments stay labeled pending and can retry checkout', async () => {
   api.get.mockResolvedValue({
     data: {
       intake_id: 'intake-1',
@@ -93,7 +93,7 @@ test('pending payments are not offered another checkout', async () => {
   await waitFor(() => {
     expect(screen.getByText(/Payment: Payment pending/i)).toBeInTheDocument();
   });
-  expect(screen.queryByRole('button', { name: /Complete payment/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Complete payment/i })).toBeInTheDocument();
 });
 
 test('refunded visits show Refunded', async () => {

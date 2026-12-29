@@ -96,6 +96,45 @@ test('cash plus insurance shows formulary details without guaranteeing coverage'
   expect(screen.queryByText(/coverage is guaranteed/i)).not.toBeInTheDocument();
 });
 
+test('signed-in lookup without a strength keeps the cash price range', async () => {
+  api.get.mockImplementation((url) => {
+    if (url === '/api/meds/insurance') return Promise.resolve({ data: { cards: [] } });
+    if (url === '/api/meds/prices') {
+      return Promise.resolve({
+        data: {
+          cost_plus: [
+            { strength: '1mg', price_total_with_shipping: 13.1 },
+            { strength: '5mg', price_total_with_shipping: 18.4 },
+          ],
+        },
+      });
+    }
+    return Promise.resolve({ data: {} });
+  });
+  api.post.mockResolvedValue({
+    data: {
+      found: true,
+      estimate_only: false,
+      coverage: { data_available: false },
+      cash_prices: {
+        best_cost_plus: { price_total_with_shipping: 13.1 },
+        cost_plus: [
+          { strength: '1mg', price_total_with_shipping: 13.1 },
+          { strength: '5mg', price_total_with_shipping: 18.4 },
+        ],
+      },
+      alternatives: [],
+    },
+  });
+  renderPage();
+  fireEvent.change(screen.getByLabelText(/Search a medication/i), { target: { value: 'finasteride' } });
+  fireEvent.click(screen.getByRole('button', { name: /Check prices/i }));
+  await waitFor(() => {
+    expect(screen.getByText(/varies by strength/i)).toBeInTheDocument();
+  });
+  expect(screen.queryByText(/Cash price: \$13\.10 incl\. shipping/i)).not.toBeInTheDocument();
+});
+
 test('estimate-only insurance responses show the employer-plan notice', async () => {
   api.get.mockImplementation((url) => {
     if (url === '/api/meds/insurance') return Promise.resolve({ data: { cards: [{ id: 'c1', payer_name: 'Aetna', member_id_masked: '****12' }] } });

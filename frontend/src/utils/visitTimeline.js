@@ -24,7 +24,7 @@ export function paymentLabel(paymentStatus) {
 
 export function canRetryPayment(paymentStatus) {
   const status = String(paymentStatus || 'unpaid').toLowerCase();
-  return !['paid', 'refunded', 'partially_refunded', 'pending'].includes(status);
+  return !['paid', 'refunded', 'partially_refunded'].includes(status);
 }
 
 export function reviewLabel(clinicianStatus, intakeStatus) {
@@ -75,7 +75,7 @@ export function buildVisitTimeline(confirm) {
   } else if (clinician === 'not_prescribed') {
     nextDetail = 'A clinician reviewed the request and did not prescribe. Check refund status on this page.';
   } else if (pending) {
-    nextDetail = 'Payment is still being confirmed. Check back shortly.';
+    nextDetail = 'Payment is pending. Complete checkout if you have not paid yet.';
   } else if (!paid && !refunded) {
     nextDetail = 'Complete payment to send this visit for clinician review.';
   }

@@ -78,6 +78,9 @@ test('checkout failure keeps the visit unpaid and offers retry instead of queued
 
   renderIntake();
   await fillRefillForm();
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Continue to payment/i })).not.toBeDisabled();
+  });
   fireEvent.click(screen.getByRole('button', { name: /Continue to payment/i }));
 
   await waitFor(() => {
@@ -117,6 +120,9 @@ test('checkout 503 keeps an awaiting_payment visit unpaid instead of showing que
 
   renderIntake();
   await fillRefillForm();
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Continue to payment/i })).not.toBeDisabled();
+  });
   fireEvent.click(screen.getByRole('button', { name: /Continue to payment/i }));
 
   await waitFor(() => {
@@ -155,6 +161,9 @@ test('checkout 503 still shows queued review when Stripe payments are not requir
 
   renderIntake();
   await fillRefillForm();
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: /Continue to payment/i })).not.toBeDisabled();
+  });
   fireEvent.click(screen.getByRole('button', { name: /Continue to payment/i }));
 
   await waitFor(() => {

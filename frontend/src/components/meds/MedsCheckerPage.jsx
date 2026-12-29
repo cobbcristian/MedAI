@@ -158,14 +158,17 @@ const MedsCheckerPage = () => {
     }
   };
 
-  const cashEstimate = cashEstimateFromCostPlus(cash?.cost_plus, query);
-  const bestCash = cashEstimate.available
-    ? { ...(cash?.cost_plus || []).find((row) => Number(row.price_total_with_shipping) === cashEstimate.amount) }
+  const cashEstimate = cashEstimateFromCostPlus(
+    cash?.cost_plus || answer?.cash_prices?.cost_plus,
+    query,
+  );
+  const cashRange = Boolean(cashEstimate.available && cashEstimate.amount == null);
+  const bestCash = cashEstimate.available && cashEstimate.amount != null
+    ? { ...(cash?.cost_plus || answer?.cash_prices?.cost_plus || []).find((row) => Number(row.price_total_with_shipping) === cashEstimate.amount) }
     : null;
-  const cashTotal =
-    answer?.cash_prices?.best_cost_plus?.price_total_with_shipping ??
-    cashEstimate.amount ??
-    null;
+  const cashTotal = cashRange
+    ? null
+    : (cashEstimate.amount ?? answer?.cash_prices?.best_cost_plus?.price_total_with_shipping ?? null);
   const insuranceAmount = answer?.estimated_copay?.amount ?? null;
   const verdict = useMemo(
     () =>
@@ -281,7 +284,7 @@ const MedsCheckerPage = () => {
               Cash price: ${Number(cashTotal).toFixed(2)} incl. shipping
               {bestCash?.source ? ` · ${bestCash.source}` : ''}
             </Typography>
-          ) : cashEstimate.available ? (
+          ) : cashRange ? (
             <Typography sx={{ mb: 1 }}>Cash price: {cashEstimate.display}</Typography>
           ) : (
             <Typography sx={{ mb: 1 }}>No cash price found. Price set by pharmacy.</Typography>
