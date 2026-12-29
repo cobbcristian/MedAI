@@ -37,6 +37,8 @@ test('multiple strengths without a selected strength show a range instead of the
     { strength: '5mg', price_total_with_shipping: 18.4 },
   ]);
   expect(estimate.amount).toBeNull();
+  expect(estimate.min).toBe(13.1);
+  expect(estimate.max).toBe(18.4);
   expect(estimate.display).toMatch(/13\.10–\$18\.40/);
   expect(estimate.display).toMatch(/varies by strength/);
 });

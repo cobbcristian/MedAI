@@ -130,8 +130,43 @@ test('signed-in lookup without a strength keeps the cash price range', async () 
   fireEvent.change(screen.getByLabelText(/Search a medication/i), { target: { value: 'finasteride' } });
   fireEvent.click(screen.getByRole('button', { name: /Check prices/i }));
   await waitFor(() => {
-    expect(screen.getByText(/varies by strength/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/varies by strength/i).length).toBeGreaterThan(0);
   });
+  expect(screen.queryByText(/Cash price: \$13\.10 incl\. shipping/i)).not.toBeInTheDocument();
+});
+
+test('empty prices rows fall back to answer strengths and keep the cash range', async () => {
+  api.get.mockImplementation((url) => {
+    if (url === '/api/meds/insurance') return Promise.resolve({ data: { cards: [] } });
+    if (url === '/api/meds/prices') {
+      return Promise.resolve({ data: { cost_plus: [] } });
+    }
+    return Promise.resolve({ data: {} });
+  });
+  api.post.mockResolvedValue({
+    data: {
+      found: true,
+      estimate_only: false,
+      coverage: { data_available: true, covered: true },
+      estimated_copay: { amount: 25 },
+      cash_prices: {
+        best_cost_plus: { price_total_with_shipping: 13.1 },
+        cost_plus: [
+          { strength: '1mg', price_total_with_shipping: 13.1 },
+          { strength: '5mg', price_total_with_shipping: 18.4 },
+        ],
+      },
+      alternatives: [],
+    },
+  });
+  renderPage();
+  fireEvent.change(screen.getByLabelText(/Search a medication/i), { target: { value: 'finasteride' } });
+  fireEvent.click(screen.getByRole('button', { name: /Check prices/i }));
+  await waitFor(() => {
+    expect(screen.getAllByText(/varies by strength/i).length).toBeGreaterThan(0);
+  });
+  expect(screen.getByText(/Lowest estimated cost: cash/i)).toBeInTheDocument();
+  expect(screen.queryByText(/Lowest estimated cost: insurance/i)).not.toBeInTheDocument();
   expect(screen.queryByText(/Cash price: \$13\.10 incl\. shipping/i)).not.toBeInTheDocument();
 });
 

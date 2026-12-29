@@ -70,6 +70,8 @@ export function cashEstimateFromCostPlus(costPlusRows, query = '') {
       source: best.source || 'Mark Cuban Cost Plus Drugs',
       medicationName: best.medication_name || null,
       strength: null,
+      min,
+      max,
     };
   }
   return {

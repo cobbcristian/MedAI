@@ -67,13 +67,14 @@ const VisitStatusPage = () => {
         lookup_token: token,
       });
       if (data.checkout_url) {
+        const sameVisit = stored?.intakeId === confirm.intake_id && stored?.lookupToken === token;
         sessionStorage.setItem(
           CHECKOUT_STORAGE_KEY,
           JSON.stringify({
-            ...stored,
+            ...(sameVisit ? stored : {}),
             intakeId: confirm.intake_id,
             lookupToken: token,
-            category: confirm.category || stored?.category,
+            category: confirm.category || (sameVisit ? stored?.category : undefined),
             sessionId: data.session_id,
           }),
         );

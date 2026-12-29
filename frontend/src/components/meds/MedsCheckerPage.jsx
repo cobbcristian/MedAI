@@ -158,13 +158,13 @@ const MedsCheckerPage = () => {
     }
   };
 
-  const cashEstimate = cashEstimateFromCostPlus(
-    cash?.cost_plus || answer?.cash_prices?.cost_plus,
-    query,
-  );
+  const costPlusRows = cash?.cost_plus?.length
+    ? cash.cost_plus
+    : (answer?.cash_prices?.cost_plus || []);
+  const cashEstimate = cashEstimateFromCostPlus(costPlusRows, query);
   const cashRange = Boolean(cashEstimate.available && cashEstimate.amount == null);
   const bestCash = cashEstimate.available && cashEstimate.amount != null
-    ? { ...(cash?.cost_plus || answer?.cash_prices?.cost_plus || []).find((row) => Number(row.price_total_with_shipping) === cashEstimate.amount) }
+    ? { ...costPlusRows.find((row) => Number(row.price_total_with_shipping) === cashEstimate.amount) }
     : null;
   const cashTotal = cashRange
     ? null
@@ -174,12 +174,14 @@ const MedsCheckerPage = () => {
     () =>
       lowestCostVerdict({
         cashTotal,
+        cashMin: cashRange ? cashEstimate.min : null,
+        cashMax: cashRange ? cashEstimate.max : null,
         insuranceAmount,
         covered: answer?.coverage?.covered,
         estimateOnly: Boolean(answer?.estimate_only),
         coverageAvailable: Boolean(answer?.coverage?.data_available),
       }),
-    [cashTotal, insuranceAmount, answer],
+    [cashTotal, cashRange, cashEstimate.min, cashEstimate.max, insuranceAmount, answer],
   );
 
   const intakePath = (() => {

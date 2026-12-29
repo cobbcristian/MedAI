@@ -1,8 +1,50 @@
 /** Lowest-cost verdict. Never claims guaranteed insurance coverage. */
 
-export function lowestCostVerdict({ cashTotal, insuranceAmount, covered, estimateOnly, coverageAvailable }) {
+function cashRangeLabel(min, max) {
+  return `$${min.toFixed(2)}–$${max.toFixed(2)} incl. shipping (varies by strength)`;
+}
+
+export function lowestCostVerdict({
+  cashTotal,
+  cashMin,
+  cashMax,
+  insuranceAmount,
+  covered,
+  estimateOnly,
+  coverageAvailable,
+}) {
   const cash = cashTotal == null ? null : Number(cashTotal);
+  const min = cashMin == null ? null : Number(cashMin);
+  const max = cashMax == null ? null : Number(cashMax);
+  const hasRange = cash == null && Number.isFinite(min) && Number.isFinite(max);
   const insurance = insuranceAmount == null ? null : Number(insuranceAmount);
+
+  if (hasRange) {
+    const rangeLabel = cashRangeLabel(min, max);
+    if (insurance == null || (!coverageAvailable && !estimateOnly)) {
+      return `Cash price ${rangeLabel}. Can't compare with insurance because coverage cost data is missing.`;
+    }
+    if (estimateOnly) {
+      if (insurance < min) {
+        return `Lowest estimated cost: insurance estimate $${insurance.toFixed(2)}. Estimate only — coverage is not guaranteed.`;
+      }
+      if (insurance > max) {
+        return `Lowest estimated cost: cash ${rangeLabel}. Estimate only — coverage is not guaranteed.`;
+      }
+      return `Cash price ${rangeLabel} overlaps the insurance estimate of $${insurance.toFixed(2)}. Estimate only — coverage is not guaranteed.`;
+    }
+    if (coverageAvailable && covered && insurance != null) {
+      if (insurance < min) {
+        return `Lowest estimated cost: insurance, estimated cost share $${insurance.toFixed(2)}. Listed as covered on this plan's formulary — not a guarantee of coverage.`;
+      }
+      if (insurance > max) {
+        return `Lowest estimated cost: cash ${rangeLabel}.`;
+      }
+      return `Cash price ${rangeLabel} overlaps the insurance estimate of $${insurance.toFixed(2)}. Listed as covered on this plan's formulary — not a guarantee of coverage.`;
+    }
+    return `Lowest estimated cost: cash ${rangeLabel}.`;
+  }
+
   if (cash == null && (insurance == null || !coverageAvailable)) {
     return "Can't compare: cash or insurance cost data is missing.";
   }
