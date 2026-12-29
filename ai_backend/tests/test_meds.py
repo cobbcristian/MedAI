@@ -284,8 +284,12 @@ def test_plan_match_by_name_and_id(env):
 
 # ------------------------------------------------------------------ API
 def test_meds_requires_auth(env):
-    assert client.get("/api/meds/search", params={"q": "lipitor"}).status_code == 401
+    # Cash search/prices are public so intake can show Cost Plus estimates.
+    # Insurance answers still require a signed-in member.
     assert client.post("/api/meds/answer", json={"drug": "lipitor"}).status_code == 401
+    assert client.get("/api/meds/insurance").status_code == 401
+    assert client.get("/api/meds/search", params={"q": "lipitor"}).status_code == 200
+    assert client.get("/api/meds/prices", params={"drug": "atorvastatin 20 mg"}).status_code == 200
 
 
 def test_search_brand_with_strength_finds_generic(env):

@@ -46,6 +46,11 @@ const STATIC_ROUTES = {
     title: 'Multi-medication visit — MedAI Florida',
     description: 'Start a $69 Florida async visit covering multiple medications. No membership required.',
   },
+  '/meds': {
+    title: 'Medication prices — MedAI',
+    description:
+      'Compare cash pharmacy prices including shipping with insurance formulary details. Coverage is never guaranteed.',
+  },
 };
 
 const ROUTE_ALIASES = {
@@ -120,6 +125,7 @@ export const PUBLIC_SITEMAP_PATHS = [
   '/intake/ed',
   '/intake/acne',
   '/intake/refill',
+  '/meds',
   '/compare/hims',
   '/compare/ro',
   '/compare/callondoc',

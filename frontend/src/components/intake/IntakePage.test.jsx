@@ -13,6 +13,19 @@ jest.mock('../../services/api', () => ({
   getApiErrorMessage: (error) => error?.response?.data?.detail || error?.message || 'Request failed',
 }));
 
+beforeEach(() => {
+  api.get.mockImplementation((url) => {
+    if (url === '/api/meds/prices') {
+      return Promise.resolve({
+        data: {
+          cost_plus: [{ price_total_with_shipping: 12.4, source: 'Mark Cuban Cost Plus Drugs' }],
+        },
+      });
+    }
+    return Promise.resolve({ data: {} });
+  });
+});
+
 const fillRefillForm = async () => {
   fireEvent.change(screen.getByLabelText(/Email/i), { target: { value: 'patient@example.com' } });
   fireEvent.change(screen.getByLabelText(/Medication name and strength/i), { target: { value: 'atorvastatin 20mg' } });
@@ -148,4 +161,15 @@ test('checkout 503 still shows queued review when Stripe payments are not requir
     expect(screen.getByText(/Request Submitted/i)).toBeInTheDocument();
   });
   expect(screen.getByText(/queued for clinician review/i)).toBeInTheDocument();
+});
+
+test('order summary shows due today, pharmacy estimate, and one-time charge copy', async () => {
+  renderIntake();
+  expect(screen.queryByText(/Estimated Total/i)).not.toBeInTheDocument();
+  expect(screen.getByText(/Due today to MedAI/i)).toBeInTheDocument();
+  expect(screen.getByText(/Medication \(paid to pharmacy, estimate\)/i)).toBeInTheDocument();
+  expect(screen.getByText(/Estimated first-month total/i)).toBeInTheDocument();
+  expect(screen.getByText(/One-time charge/i)).toBeInTheDocument();
+  expect(screen.getByText(/No membership\. No automatic renewal\./i)).toBeInTheDocument();
+  expect(screen.getByText(/Do you have insurance\?/i)).toBeInTheDocument();
 });

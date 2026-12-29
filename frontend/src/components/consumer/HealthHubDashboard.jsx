@@ -10,6 +10,8 @@ import {
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
+import LabNextStepsPanel from '../labs/LabNextStepsPanel';
+import { observationsFromLabPanels } from '../../utils/labNextSteps';
 
 const JOURNEY = [
   {
@@ -52,15 +54,17 @@ const HealthHubDashboard = () => {
   const [healthkit, setHealthkit] = useState(null);
   const [body, setBody] = useState(null);
   const [labs, setLabs] = useState([]);
+  const [observations, setObservations] = useState([]);
 
   useEffect(() => {
     let active = true;
     const load = async () => {
       try {
-        const [hkRes, labRes, contextRes] = await Promise.allSettled([
+        const [hkRes, labRes, contextRes, obsRes] = await Promise.allSettled([
           api.get('/api/wearables/healthkit?limit=1'),
           api.get('/api/labs/results'),
           api.get('/api/wearables/health-context'),
+          api.get('/api/labs/observations'),
         ]);
         if (!active) return;
         if (hkRes.status === 'fulfilled' && hkRes.value?.data?.latest) {
@@ -83,6 +87,9 @@ const HealthHubDashboard = () => {
         if (labRes.status === 'fulfilled' && Array.isArray(labRes.value?.data?.results)) {
           setLabs(labRes.value.data.results);
         }
+        const obs = obsRes.status === 'fulfilled' ? obsRes.value?.data?.observations || [] : [];
+        const panels = labRes.status === 'fulfilled' ? labRes.value?.data?.results || [] : [];
+        setObservations(obs.length ? obs : observationsFromLabPanels(panels));
       } catch (e) {
         // graceful empty state
       }
@@ -245,6 +252,8 @@ const HealthHubDashboard = () => {
             </Box>
           ))}
         </Box>
+
+        <LabNextStepsPanel observations={observations} panels={labs} />
 
         <Typography variant="h4" sx={{ mb: 1, fontSize: { xs: '1.75rem', md: '2rem' } }}>
           Your preventive journey

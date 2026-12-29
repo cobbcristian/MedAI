@@ -21,6 +21,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { ASYNC_RX_PRICING, CASH_PHARMACIES } from '../../data/memberships';
 import api, { getApiErrorMessage } from '../../services/api';
 import { appPath, appUrl } from '../../utils/appPaths';
+import {
+  brandedGlp1Estimate,
+  buildVisitCostBreakdown,
+  cashEstimateFromCostPlus,
+  isBrandedGlp1Category,
+  medicationSearchTerm,
+} from '../../utils/costBreakdown';
+import CostBreakdownCard from './CostBreakdownCard';
 
 const REFERRAL_STORAGE_KEY = 'medai_referral_code';
 const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
@@ -125,6 +133,7 @@ const IntakePage = () => {
   const [result, setResult] = useState(null);
   const [pendingPayment, setPendingPayment] = useState(null);
   const [error, setError] = useState(null);
+  const [medicationEstimate, setMedicationEstimate] = useState(null);
   const validationSeq = useRef(0);
 
   const validateReferralCode = async (code, email) => {
@@ -205,6 +214,33 @@ const IntakePage = () => {
   const derivedMedication = medicationRequired
     ? formData.medicationCategory
     : formData.medicalAnswers.medication_name || formData.medicalAnswers.medications || '';
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadEstimate = async () => {
+      if (isBrandedGlp1Category(category)) {
+        if (!cancelled) setMedicationEstimate(brandedGlp1Estimate(derivedMedication, formData.selectedPharmacy));
+        return;
+      }
+      const term = medicationSearchTerm(category, derivedMedication, formData.medicalAnswers.medication_name);
+      if (!term || String(term).trim().length < 2) {
+        if (!cancelled) {
+          setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
+        }
+        return;
+      }
+      try {
+        const { data } = await api.get('/api/meds/prices', { params: { drug: term, quantity: 30 } });
+        if (!cancelled) setMedicationEstimate(cashEstimateFromCostPlus(data?.cost_plus));
+      } catch (e) {
+        if (!cancelled) setMedicationEstimate({ available: false, amount: null, display: 'Price set by pharmacy' });
+      }
+    };
+    loadEstimate();
+    return () => {
+      cancelled = true;
+    };
+  }, [category, derivedMedication, formData.selectedPharmacy, formData.medicalAnswers.medication_name]);
   const canSubmit =
     formData.floridaResidentConfirmed &&
     formData.consentGiven &&
@@ -457,6 +493,12 @@ const IntakePage = () => {
   }
 
   const finalPrice = calculateFinalPrice();
+  const costBreakdown = buildVisitCostBreakdown({
+    visitFeeCents: pricing.priceCents,
+    discountCents: referralValidation?.valid ? referralValidation.discount_cents || 1500 : 0,
+    medicationEstimate,
+    pharmacyId: formData.selectedPharmacy,
+  });
 
   return (
     <Container maxWidth="md" sx={{ py: { xs: 4, md: 8 } }}>
@@ -668,26 +710,40 @@ const IntakePage = () => {
             <Card sx={{ p: 3, position: 'sticky', top: 100 }}>
               <Typography variant="h6" sx={{ mb: 2 }}>Order Summary</Typography>
 
-              <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
-                <Typography>{pricing.name}</Typography>
-                <Typography>${(pricing.priceCents / 100).toFixed(2)}</Typography>
-              </Box>
+              <CostBreakdownCard
+                breakdown={costBreakdown}
+                visitName={pricing.name}
+                visitFeeCents={pricing.priceCents}
+                referralDiscountCents={referralValidation?.valid ? referralValidation.discount_cents || 1500 : 0}
+              />
 
-              {referralValidation?.valid && (
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, color: 'success.main' }}>
-                  <Typography>Referral Discount</Typography>
-                  <Typography>-${(referralValidation.discount_cents / 100).toFixed(2)}</Typography>
+              {medicationEstimate?.notes?.length > 0 && (
+                <Box sx={{ mt: 2 }}>
+                  <Typography variant="caption" color="text.secondary">
+                    Published self-pay notes as of {medicationEstimate.asOf}:
+                  </Typography>
+                  {medicationEstimate.notes.map((note) => (
+                    <Typography key={note.label} variant="caption" sx={{ display: 'block' }}>
+                      {note.label}: {note.detail}
+                    </Typography>
+                  ))}
+                  {(medicationEstimate.doseTiers || []).map((tier) => (
+                    <Typography key={tier} variant="caption" sx={{ display: 'block' }}>
+                      Dose tier: {tier}
+                    </Typography>
+                  ))}
                 </Box>
               )}
 
-              <Box sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 2, mt: 2 }}>
-                <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
-                  <Typography variant="h6">Estimated Total</Typography>
-                  <Typography variant="h5" color="primary.main">
-                    ${(finalPrice / 100).toFixed(2)}
-                  </Typography>
-                </Box>
-              </Box>
+              <Typography variant="body2" sx={{ mt: 2 }}>
+                <a href={appPath(`/meds${derivedMedication ? `?drug=${encodeURIComponent(derivedMedication)}` : ''}`)}>
+                  Do you have insurance?
+                </a>
+              </Typography>
+
+              <Alert severity="info" sx={{ mt: 2, mb: 2 }}>
+                {costBreakdown.oneTimeLine}
+              </Alert>
 
               <Button
                 type="submit"

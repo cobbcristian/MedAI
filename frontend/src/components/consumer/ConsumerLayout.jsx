@@ -25,6 +25,7 @@ const NAV = [
   { label: 'Hair Loss', path: '/intake/hair' },
   { label: 'ED', path: '/intake/ed' },
   { label: 'Refills', path: '/intake/refill' },
+  { label: 'Medication prices', path: '/meds' },
   { label: 'Pricing', path: '/memberships' },
 ];
 
@@ -213,6 +214,9 @@ const ConsumerLayout = ({ children }) => {
             ))}
             <Button component={RouterLink} to="/memberships" sx={{ color: '#A8C5BF' }}>
               Memberships
+            </Button>
+            <Button component={RouterLink} to="/meds" sx={{ color: '#A8C5BF' }}>
+              Medication prices
             </Button>
             <Button component={RouterLink} to="/privacy" sx={{ color: '#A8C5BF' }}>
               Privacy notice
