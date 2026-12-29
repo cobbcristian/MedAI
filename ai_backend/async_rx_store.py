@@ -13,6 +13,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
+from sqlite_paths import resolve_auth_db_path
+
 logger = logging.getLogger("medai")
 
 MAX_MEDICAL_ANSWERS_CHARS = 8000
@@ -27,7 +29,7 @@ def _get_conn():
         import psycopg2
         return psycopg2.connect(os.environ["DATABASE_URL"])
     import sqlite3
-    db_path = os.environ.get("AUTH_DB_PATH", "auth.db")
+    db_path = resolve_auth_db_path()
     conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")

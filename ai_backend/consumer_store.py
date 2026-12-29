@@ -10,6 +10,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlite_paths import resolve_consumer_db_path
+
 
 def _use_pg() -> bool:
     return os.environ.get("DATABASE_URL", "").startswith("postgresql")
@@ -20,11 +22,7 @@ def _get_conn():
         import psycopg2
         return psycopg2.connect(os.environ["DATABASE_URL"])
     import sqlite3
-    db_path = (
-        os.environ.get("CONSUMER_DB_PATH")
-        or os.environ.get("AUTH_DB_PATH")
-        or "consumer.db"
-    )
+    db_path = resolve_consumer_db_path()
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     return conn

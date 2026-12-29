@@ -203,26 +203,26 @@ export const SERVICES = [
 export const COMPETITOR_PRICING = {
   hims: {
     name: 'Hims',
-    monthlyMembership: 0,
-    glp1Monthly: 199,
-    glp1Note: '$199/mo (semaglutide compound)',
+    monthlyMembership: 149,
+    glp1Monthly: 0,
+    glp1Note: 'Medication billed separately; Care+ required ($39 first month, then $149/mo). Published price as of Dec 2026.',
     visitFee: 0,
-    annualMembership: 0,
+    annualMembership: 1678,
   },
   ro: {
     name: 'Ro Body',
     monthlyMembership: 149,
     glp1Monthly: 0,
-    glp1Note: 'Included in $149/mo membership',
+    glp1Note: 'Medication billed separately; membership $39 first month, then $149/mo monthly plan. Published price as of Dec 2026.',
     visitFee: 0,
-    annualMembership: 1788,
+    annualMembership: 1678,
   },
   callondoc: {
     name: 'CallOnDoc',
     monthlyMembership: 0,
     glp1Monthly: 0,
-    visitFee: 69.99,
-    glp1Note: '$69.99/visit + pharmacy cost',
+    visitFee: 75,
+    glp1Note: '$75 branded GLP-1 visit + pharmacy cost. Published price as of Dec 2026.',
     annualMembership: 0,
   },
   medai: {
@@ -230,7 +230,7 @@ export const COMPETITOR_PRICING = {
     monthlyMembership: 0,
     glp1Monthly: 0,
     visitFee: 49,
-    glp1Note: '$49/visit + ultra-low pharmacy cost',
+    glp1Note: '$49 visit / $39 refill + cash pharmacy cost',
     annualMembership: 0,
   },
 };

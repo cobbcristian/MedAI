@@ -1,6 +1,6 @@
 {
   "short_name": "MedAI",
-  "name": "MedAI — Personal Health Platform",
+  "name": "MedAI — Florida online prescriptions",
   "icons": [
     {
       "src": "favicon.ico",
@@ -22,5 +22,5 @@
   "display": "standalone",
   "theme_color": "#0F3D38",
   "background_color": "#F4F7F6",
-  "description": "Know more. Live better. Stay ahead. Bloodwork, imaging, personalized treatments, and AI health insights."
+  "description": "No-membership online prescriptions for GLP-1, hair loss, ED, and acne in Florida. Pay the pharmacy directly."
 } 
