@@ -40,29 +40,38 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [noticeSeverity, setNoticeSeverity] = useState('success');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { login, register, verifyEmail, isAuthenticated, loading: authLoading } = useAuth();
   const verifyAttempt = useRef(null);
 
   const completeEmailVerification = (token) => {
-    if (!verifyAttempt.current) {
-      verifyAttempt.current = verifyEmail(token);
+    if (!verifyAttempt.current || verifyAttempt.current.token !== token) {
+      const attempt = verifyEmail(token).then((result) => {
+        if (!result.success && verifyAttempt.current?.promise === attempt) {
+          verifyAttempt.current = null;
+        }
+        return result;
+      });
+      verifyAttempt.current = { token, promise: attempt };
     }
-    return verifyAttempt.current;
+    return verifyAttempt.current.promise;
   };
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get('verify');
     if (!token || authLoading) return;
     if (!isAuthenticated) {
+      setNoticeSeverity('info');
       setNotice('Sign in with this account’s password, then open the verification link again.');
       return;
     }
     completeEmailVerification(token).then((result) => {
-      if (result.success) {
+      if (result.success && !result.stale) {
+        setNoticeSeverity('success');
         setNotice('Email verified. You can accept a family caregiver invite after signing in.');
-      } else {
+      } else if (!result.success) {
         setError(result.error || 'Verification link is invalid or expired.');
       }
     });
@@ -124,7 +133,10 @@ const LoginPage = () => {
         if (verifyToken) {
           const verified = await completeEmailVerification(verifyToken);
           if (!verified.success) {
+            setNoticeSeverity('warning');
             setNotice('Signed in. This verification link is invalid, expired, or belongs to a different account.');
+            setLoading(false);
+            return;
           }
         }
         const role = (result.user && result.user.role) || 'patient';
@@ -264,7 +276,17 @@ const LoginPage = () => {
                 </Typography>
               </Box>
 
-              {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
+              {notice && <Alert severity={noticeSeverity} sx={{ mb: 2 }}>{notice}</Alert>}
+              {isAuthenticated && noticeSeverity === 'warning' && (
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  sx={{ mb: 2 }}
+                  onClick={() => navigate('/patient-dashboard')}
+                >
+                  Continue to dashboard
+                </Button>
+              )}
 
               <Tabs
                 value={mode}

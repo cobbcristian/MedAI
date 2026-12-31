@@ -344,8 +344,17 @@ export const AuthProvider = ({ children }) => {
   };
 
   const verifyEmail = async (token) => {
+    const startedToken = localStorage.getItem('token');
     try {
       const response = await api.post('/api/auth/verify-email', { token });
+      const currentToken = localStorage.getItem('token');
+      const verifiedId = response.data?.user?.id;
+      if (!startedToken || currentToken !== startedToken) {
+        return { success: true, data: response.data, stale: true };
+      }
+      if (state.user?.id && verifiedId && String(state.user.id) !== String(verifiedId)) {
+        return { success: true, data: response.data, stale: true };
+      }
       const verifiedUser = withMembership({
         ...(state.user || {}),
         ...(response.data?.user || {}),
