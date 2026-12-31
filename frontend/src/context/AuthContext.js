@@ -346,9 +346,15 @@ export const AuthProvider = ({ children }) => {
   const verifyEmail = async (token) => {
     try {
       const response = await api.post('/api/auth/verify-email', { token });
+      const verifiedUser = withMembership({
+        ...(state.user || {}),
+        ...(response.data?.user || {}),
+        emailVerified: true,
+      });
+      dispatch({ type: 'UPDATE_USER', payload: verifiedUser });
       return { success: true, data: response.data };
     } catch (error) {
-      return { success: false, error: error.response?.data?.message || 'Email verification failed' };
+      return { success: false, error: getApiErrorMessage(error) || 'Email verification failed' };
     }
   };
 

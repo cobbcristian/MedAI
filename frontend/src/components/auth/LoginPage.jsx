@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -43,6 +43,14 @@ const LoginPage = () => {
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
   const { login, register, verifyEmail, isAuthenticated, loading: authLoading } = useAuth();
+  const verifyAttempt = useRef(null);
+
+  const completeEmailVerification = (token) => {
+    if (!verifyAttempt.current) {
+      verifyAttempt.current = verifyEmail(token);
+    }
+    return verifyAttempt.current;
+  };
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get('verify');
@@ -51,9 +59,13 @@ const LoginPage = () => {
       setNotice('Sign in with this account’s password, then open the verification link again.');
       return;
     }
-    caregiver.verifyEmail(token)
-      .then(() => setNotice('Email verified. You can accept a family caregiver invite after signing in.'))
-      .catch((err) => setError(getApiErrorMessage(err) || 'Verification link is invalid or expired.'));
+    completeEmailVerification(token).then((result) => {
+      if (result.success) {
+        setNotice('Email verified. You can accept a family caregiver invite after signing in.');
+      } else {
+        setError(result.error || 'Verification link is invalid or expired.');
+      }
+    });
   }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
@@ -110,11 +122,9 @@ const LoginPage = () => {
       if (result.success) {
         const verifyToken = new URLSearchParams(window.location.search).get('verify');
         if (verifyToken) {
-          const verified = await verifyEmail(verifyToken);
+          const verified = await completeEmailVerification(verifyToken);
           if (!verified.success) {
-            setError(verified.error || 'Verification link is invalid or expired.');
-            setLoading(false);
-            return;
+            setNotice('Signed in. This verification link is invalid, expired, or belongs to a different account.');
           }
         }
         const role = (result.user && result.user.role) || 'patient';
