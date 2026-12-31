@@ -99,7 +99,16 @@ const SavingsCalculator = ({ sx } = {}) => {
               <Box component="ul" sx={{ m: 0, mt: 1, pl: 2, opacity: 0.65 }}>
                 {SELF_PAY_PRICE_NOTES.map((note) => (
                   <Typography component="li" variant="caption" key={note.label} sx={{ display: 'list-item' }}>
-                    {note.label}: {note.detail}
+                    {note.label}: {note.detail}{' '}
+                    <Box
+                      component="a"
+                      href={note.source}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      sx={{ color: 'inherit', textDecoration: 'underline' }}
+                    >
+                      Source
+                    </Box>
                   </Typography>
                 ))}
               </Box>
