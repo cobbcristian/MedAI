@@ -103,7 +103,11 @@ import CaregiverCoordinationPage from './components/caregiver/CaregiverCoordinat
 import FamilyUpdatePublicPage from './components/caregiver/FamilyUpdatePublicPage';
 import IntakePage from './components/intake/IntakePage';
 import PaymentResultPage from './components/intake/PaymentResultPage';
+import VisitStatusPage from './components/intake/VisitStatusPage';
 import ReferralLandingPage from './components/intake/ReferralLandingPage';
+import MedsCheckerPage from './components/meds/MedsCheckerPage';
+import MedicationJournalPage from './components/journal/MedicationJournalPage';
+import LabsPage from './components/labs/LabsPage';
 import ComparePage from './components/compare/ComparePage';
 import { isNativeEmbed } from './utils/nativeEmbed';
 import { useAuth } from './context/AuthContext';
@@ -135,6 +139,9 @@ const drawerWidth = 280;
 
 const consumerMenuItems = [
   { text: 'Health hub', icon: <Favorite />, path: '/patient-dashboard' },
+  { text: 'Medication prices', icon: <LocalPharmacy />, path: '/meds' },
+  { text: 'My medications', icon: <LocalPharmacy />, path: '/journal' },
+  { text: 'Lab results', icon: <Science />, path: '/labs' },
   { text: 'Memberships', icon: <CardMembership />, path: '/memberships' },
   { text: 'Diagnostics', icon: <Biotech />, path: '/services/diagnostics' },
   { text: 'Imaging', icon: <Image />, path: '/services/imaging' },
@@ -532,6 +539,30 @@ function App() {
               }
             />
             <Route
+              path="/meds"
+              element={
+                <ConsumerLayout>
+                  <MedsCheckerPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/visit/status"
+              element={
+                <ConsumerLayout>
+                  <VisitStatusPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
+              path="/visit/status/:lookupToken"
+              element={
+                <ConsumerLayout>
+                  <VisitStatusPage />
+                </ConsumerLayout>
+              }
+            />
+            <Route
               path="/r/:referralCode"
               element={
                 <ConsumerLayout>
@@ -565,6 +596,26 @@ function App() {
                 <ClinicalLayout>
                   <ProtectedRoute>
                     <HealthHubDashboard />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/journal"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <MedicationJournalPage />
+                  </ProtectedRoute>
+                </ClinicalLayout>
+              }
+            />
+            <Route
+              path="/labs"
+              element={
+                <ClinicalLayout>
+                  <ProtectedRoute>
+                    <LabsPage />
                   </ProtectedRoute>
                 </ClinicalLayout>
               }

@@ -27,6 +27,7 @@ from records_router import revoke_stored_smart_grants, router as records_router
 from caregiver_router import router as caregiver_router
 from async_rx_router import router as async_rx_router
 from async_rx_payments_router import router as async_rx_payments_router
+from journal_router import router as journal_router
 from async_rx_payments_router import limiter as async_rx_payments_limiter
 from async_rx_store import delete_intakes_for_email
 from auth import get_user_record
@@ -199,6 +200,11 @@ async def lifespan(app):
         init_async_rx_schema()
     except Exception:
         logger.exception("Async Rx schema init failed")
+    try:
+        from journal_store import init_journal_schema
+        init_journal_schema()
+    except Exception:
+        logger.exception("Journal schema init failed")
     _cleanup_old_uploads()
     yield
 
@@ -245,6 +251,7 @@ app.include_router(records_router)
 app.include_router(caregiver_router)
 app.include_router(async_rx_router)
 app.include_router(async_rx_payments_router)
+app.include_router(journal_router)
 
 # Security headers
 @app.middleware("http")
@@ -777,6 +784,14 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             status_code=500,
             detail="Medication records could not be deleted. The account was kept so you can retry.",
         )
+    try:
+        from journal_store import delete_all_for_user as delete_journal_data
+        journal_counts = delete_journal_data(uid)
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Medication journal records could not be deleted. The account was kept so you can retry.",
+        )
     # Revoke while the sealed tokens still exist. A down health system must not
     # block deleting the local account.
     try:
@@ -826,6 +841,7 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             detail="Caregiver records could not be deleted. The account was kept so you can retry.",
         )
     consumer_counts.update(meds_counts)
+    consumer_counts.update(journal_counts)
     consumer_counts.update(caregiver_counts)
     _log_phi_access_sync(request, current_user, "delete", "account", uid, success=user_deleted)
 

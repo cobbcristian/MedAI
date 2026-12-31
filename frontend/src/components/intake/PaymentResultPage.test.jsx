@@ -17,6 +17,7 @@ beforeEach(() => {
   sessionStorage.clear();
   api.get.mockReset();
   api.post.mockReset();
+  api.get.mockResolvedValue({ data: {} });
 });
 
 test('success page confirms payment from session_id without a lookup token in the URL', async () => {
@@ -29,14 +30,21 @@ test('success page confirms payment from session_id without a lookup token in th
       sessionId: 'cs_test_123',
     }),
   );
-  api.get.mockResolvedValue({
-    data: {
-      success: true,
-      paid: true,
-      payment_status: 'paid',
-      amount_cents: 4900,
-      product_type: 'visit',
-    },
+  api.get.mockImplementation((url) => {
+    if (String(url).startsWith('/api/intake/confirm/')) {
+      return Promise.resolve({
+        data: { selected_pharmacy: 'lillydirect', pharmacy_name: 'LillyDirect Zepbound', final_price_cents: 4900 },
+      });
+    }
+    return Promise.resolve({
+      data: {
+        success: true,
+        paid: true,
+        payment_status: 'paid',
+        amount_cents: 4900,
+        product_type: 'visit',
+      },
+    });
   });
 
   render(
@@ -51,6 +59,9 @@ test('success page confirms payment from session_id without a lookup token in th
   expect(api.get).toHaveBeenCalledWith('/api/payments/session/cs_test_123', {
     headers: { 'X-Async-Rx-Lookup-Token': 'lookup-token-value' },
   });
+  expect(screen.getByText(/Amount paid to MedAI/i)).toBeInTheDocument();
+  expect(screen.getByText(/Medication billed separately by/i)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Check your visit status/i })).toBeInTheDocument();
   expect(JSON.parse(sessionStorage.getItem('medai_async_rx_checkout')).lookupToken).toBe(
     'lookup-token-value',
   );
@@ -66,14 +77,19 @@ test('success page can confirm payment again after refresh', async () => {
       sessionId: 'cs_test_123',
     }),
   );
-  api.get.mockResolvedValue({
-    data: {
-      success: true,
-      paid: true,
-      payment_status: 'paid',
-      amount_cents: 4900,
-      product_type: 'visit',
-    },
+  api.get.mockImplementation((url) => {
+    if (String(url).startsWith('/api/intake/confirm/')) {
+      return Promise.resolve({ data: { pharmacy_name: 'Cost Plus Drugs' } });
+    }
+    return Promise.resolve({
+      data: {
+        success: true,
+        paid: true,
+        payment_status: 'paid',
+        amount_cents: 4900,
+        product_type: 'visit',
+      },
+    });
   });
 
   const { unmount } = render(
@@ -96,7 +112,7 @@ test('success page can confirm payment again after refresh', async () => {
   await waitFor(() => {
     expect(screen.getByText(/Payment received/i)).toBeInTheDocument();
   });
-  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(api.get.mock.calls.filter(([url]) => String(url).startsWith('/api/payments/session/')).length).toBe(2);
 });
 
 test('success page does not poll payment status without a stored lookup token', async () => {
@@ -157,14 +173,19 @@ test('already-paid cancel retry polls the paid session instead of a newer stored
       payment: { stripe_checkout_session_id: 'cs_paid_session' },
     },
   });
-  api.get.mockResolvedValue({
-    data: {
-      success: true,
-      paid: true,
-      payment_status: 'paid',
-      amount_cents: 4900,
-      product_type: 'visit',
-    },
+  api.get.mockImplementation((url) => {
+    if (String(url).startsWith('/api/intake/confirm/')) {
+      return Promise.resolve({ data: { pharmacy_name: 'LillyDirect Zepbound' } });
+    }
+    return Promise.resolve({
+      data: {
+        success: true,
+        paid: true,
+        payment_status: 'paid',
+        amount_cents: 4900,
+        product_type: 'visit',
+      },
+    });
   });
 
   render(

@@ -13,12 +13,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, NON_MEDICAL_DISCLAIMER } from '../config/env';
 import {
+  getLabObservationsApi,
   getLabResultsApi,
   getNotificationPrefsApi,
   LabResultPanel,
   triggerLabReadyNotificationApi,
   updateNotificationPrefsApi,
 } from '../services/api';
+import { groupObservations, observationsFromPanels, questionsFor } from '../services/labNextSteps';
 import { DEMO_LAB_EXPLANATION, isDemoLabPanel } from '../services/labPanels';
 import {
   registerForLabNotificationsAsync,
@@ -27,6 +29,7 @@ import {
 
 export const LabsScreen: React.FC = () => {
   const [results, setResults] = useState<LabResultPanel[]>([]);
+  const [observations, setObservations] = useState<Array<{ id?: string; name?: string; value?: string; unit?: string; reference_range?: string; observed_at?: string; status?: string; sample?: boolean }>>([]);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -35,13 +38,17 @@ export const LabsScreen: React.FC = () => {
 
   const loadLabs = useCallback(async () => {
     try {
-      const [labsRes, prefsRes] = await Promise.allSettled([
+      const [labsRes, prefsRes, obsRes] = await Promise.allSettled([
         getLabResultsApi(),
         getNotificationPrefsApi(),
+        getLabObservationsApi(),
       ]);
       if (labsRes.status === 'fulfilled') {
         setResults(labsRes.value.results || []);
       }
+      const panels = labsRes.status === 'fulfilled' ? labsRes.value.results || [] : [];
+      const obs = obsRes.status === 'fulfilled' ? obsRes.value.observations || [] : [];
+      setObservations(obs.length ? obs : observationsFromPanels(panels));
       if (prefsRes.status === 'fulfilled' && prefsRes.value.preferences) {
         setAlertsEnabled(Boolean(prefsRes.value.preferences.lab_alerts_enabled));
       }
@@ -145,6 +152,53 @@ export const LabsScreen: React.FC = () => {
             )}
           </TouchableOpacity>
         </View>
+
+        {observations.length > 0 ? (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Your next steps</Text>
+            <Text style={styles.cardSub}>
+              Grouped from laboratory reference ranges. Educational only — not a diagnosis.
+            </Text>
+            {(['out_of_range', 'borderline', 'in_range', 'no_range'] as const).map((bucket) => {
+              const grouped = groupObservations(observations);
+              const labels = {
+                out_of_range: 'Outside reference range',
+                borderline: 'Borderline / near limit',
+                in_range: 'In range',
+                no_range: 'No reference range',
+              };
+              return (
+                <View key={bucket} style={{ marginTop: 12 }}>
+                  <Text style={styles.markerName}>{labels[bucket]}</Text>
+                  {grouped[bucket].length === 0 ? (
+                    <Text style={styles.markerRange}>None in this group.</Text>
+                  ) : (
+                    grouped[bucket].map((marker) => (
+                      <View key={marker.id || marker.name} style={{ marginTop: 8 }}>
+                        <Text style={styles.markerName}>
+                          {marker.name}
+                          {marker.sample ? ' · Sample data' : ''}
+                        </Text>
+                        <Text style={styles.markerRange}>
+                          {marker.value || '—'} {marker.unit || ''} · {marker.reference_range || 'no range'}
+                        </Text>
+                        {(bucket === 'out_of_range' || bucket === 'borderline') &&
+                          questionsFor(marker).map((question) => (
+                            <Text key={question} style={styles.markerNote}>
+                              {question}
+                            </Text>
+                          ))}
+                        {String(marker.status || '').toLowerCase() === 'critical' ? (
+                          <Text style={styles.markerNote}>Contact a clinician promptly; for emergencies call 911.</Text>
+                        ) : null}
+                      </View>
+                    ))
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
 
         {loading ? (
           <View style={styles.center}>

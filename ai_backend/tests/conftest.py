@@ -23,6 +23,8 @@ from main_simple import _login_failures, limiter
 from async_rx_store import init_async_rx_schema
 from async_rx_router import limiter as async_rx_limiter
 from async_rx_payments_router import limiter as async_rx_payments_limiter
+from journal_store import init_journal_schema
+from meds_router import limiter as meds_limiter
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -30,6 +32,7 @@ def _seed_test_users():
     """Seed demo accounts explicitly (dev/test only) so tests do not depend on a pre-existing DB."""
     seed_demo_users()
     init_async_rx_schema()
+    init_journal_schema()
 
 
 def _clear_limiter(lim):
@@ -51,6 +54,7 @@ def _clear_rate_limits() -> None:
     _clear_limiter(limiter)
     _clear_limiter(async_rx_limiter)
     _clear_limiter(async_rx_payments_limiter)
+    _clear_limiter(meds_limiter)
     _login_failures.clear()
 
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
+  Box,
   Button,
   Card,
   CircularProgress,
@@ -10,6 +11,9 @@ import {
 import { Check, ErrorOutline } from '@mui/icons-material';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import api, { getApiErrorMessage } from '../../services/api';
+import { appUrl } from '../../utils/appPaths';
+import CostBreakdownCard from './CostBreakdownCard';
+import { brandedGlp1Estimate, buildVisitCostBreakdown } from '../../utils/costBreakdown';
 
 const CHECKOUT_STORAGE_KEY = 'medai_async_rx_checkout';
 
@@ -42,8 +46,10 @@ const PaymentResultPage = ({ outcome }) => {
 
   const [loading, setLoading] = useState(outcome === 'success');
   const [status, setStatus] = useState(null);
+  const [confirm, setConfirm] = useState(null);
   const [error, setError] = useState(null);
   const [retrying, setRetrying] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (outcome !== 'success') {
@@ -89,6 +95,21 @@ const PaymentResultPage = ({ outcome }) => {
     };
   }, [outcome, sessionId, token]);
 
+  useEffect(() => {
+    if (!token) return undefined;
+    let cancelled = false;
+    Promise.resolve(api.get(`/api/intake/confirm/${encodeURIComponent(token)}`))
+      .then((response) => {
+        if (!cancelled) setConfirm(response?.data || null);
+      })
+      .catch(() => {
+        if (!cancelled) setConfirm(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
   const retryCheckout = async () => {
     if (!intakeId || !token) {
       navigate(categoryPath[category] ? `/intake/${categoryPath[category]}` : '/memberships');
@@ -105,6 +126,7 @@ const PaymentResultPage = ({ outcome }) => {
         sessionStorage.setItem(
           CHECKOUT_STORAGE_KEY,
           JSON.stringify({
+            ...stored,
             intakeId,
             lookupToken: token,
             category,
@@ -120,6 +142,7 @@ const PaymentResultPage = ({ outcome }) => {
           sessionStorage.setItem(
             CHECKOUT_STORAGE_KEY,
             JSON.stringify({
+              ...stored,
               intakeId,
               lookupToken: token,
               category,
@@ -206,9 +229,45 @@ const PaymentResultPage = ({ outcome }) => {
             </Typography>
             {status && (
               <Alert severity={status.paid ? 'success' : 'info'} sx={{ mb: 3, textAlign: 'left' }}>
-                Amount: ${((status.amount_cents || 0) / 100).toFixed(2)}
+                Amount paid to MedAI: ${((status.amount_cents || 0) / 100).toFixed(2)}
                 {status.product_type ? ` · ${status.product_type}` : ''}
               </Alert>
+            )}
+            <Box sx={{ mb: 3, textAlign: 'left' }}>
+              <CostBreakdownCard
+                breakdown={buildVisitCostBreakdown({
+                  visitFeeCents: status?.amount_cents || confirm?.final_price_cents || 0,
+                  medicationEstimate:
+                    stored?.medicationEstimate ||
+                    (category === 'glp1' || confirm?.category === 'glp1'
+                      ? brandedGlp1Estimate(stored?.medication, confirm?.selected_pharmacy || stored?.selectedPharmacy)
+                      : { available: false, display: 'Price set by pharmacy' }),
+                  pharmacyId: confirm?.selected_pharmacy || stored?.selectedPharmacy,
+                })}
+              />
+              <Typography variant="body2" sx={{ mt: 1 }}>
+                Medication billed separately by {confirm?.pharmacy_name || 'your chosen pharmacy'}.
+              </Typography>
+            </Box>
+            {token && (
+              <Box sx={{ mb: 2 }}>
+                <Button variant="outlined" onClick={() => navigate(`/visit/status/${token}`)} sx={{ mr: 1 }}>
+                  Check your visit status
+                </Button>
+                <Button
+                  variant="text"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard?.writeText(appUrl(`/visit/status/${token}`));
+                      setCopied(true);
+                    } catch (e) {
+                      setCopied(false);
+                    }
+                  }}
+                >
+                  {copied ? 'Copied status link' : 'Copy status link'}
+                </Button>
+              </Box>
             )}
             <Button variant="contained" onClick={() => navigate('/')}>
               Return to Home

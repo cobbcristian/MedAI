@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -189,6 +190,14 @@ def init_async_rx_schema() -> None:
         conn.commit()
         try:
             _execute(conn, "ALTER TABLE async_rx_intakes ADD COLUMN payment_status TEXT")
+            conn.commit()
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        try:
+            _execute(conn, "ALTER TABLE async_rx_intakes ADD COLUMN clinician_status TEXT")
             conn.commit()
         except Exception:
             try:
@@ -734,22 +743,44 @@ def submit_intake(
         conn.close()
 
 
+LOOKUP_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+CLINICIAN_STATUSES = ("pending_review", "prescribed", "not_prescribed", "needs_info")
+
+
+def lookup_token_is_well_formed(lookup_token: str) -> bool:
+    return bool(lookup_token and LOOKUP_TOKEN_RE.match(lookup_token))
+
+
+def _pharmacy_label(pharmacy_id: Optional[str]) -> Optional[str]:
+    if not pharmacy_id:
+        return None
+    for item in CASH_PHARMACIES:
+        if item["id"] == pharmacy_id:
+            return item["name"]
+    return None
+
+
 def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
     """Get intake by lookup token (used for confirmation page)."""
-    if not lookup_token:
+    if not lookup_token_is_well_formed(lookup_token):
         return None
     conn = _get_conn()
     try:
         row = _fetchone(
             conn,
             """
-            SELECT id, category, final_price_cents, patient_referral_code, status, payment_status, created_at
+            SELECT id, category, final_price_cents, patient_referral_code, status, payment_status,
+                   created_at, selected_pharmacy, clinician_status
             FROM async_rx_intakes WHERE lookup_token = ?
             """,
             (lookup_token,),
         )
         if not row:
             return None
+        pharmacy_id = row.get("selected_pharmacy") or None
+        clinician_status = (row.get("clinician_status") or "pending_review").strip() or "pending_review"
+        if clinician_status not in CLINICIAN_STATUSES:
+            clinician_status = "pending_review"
         return {
             "intake_id": row["id"],
             "category": row["category"],
@@ -759,7 +790,34 @@ def get_intake_by_token(lookup_token: str) -> Optional[Dict[str, Any]]:
             "status": row["status"],
             "payment_status": row.get("payment_status") or "unpaid",
             "submitted_at": row["created_at"],
+            "selected_pharmacy": pharmacy_id,
+            "pharmacy_name": _pharmacy_label(pharmacy_id),
+            "clinician_status": clinician_status,
         }
+    finally:
+        conn.close()
+
+
+def update_clinician_status(intake_id: str, clinician_status: str) -> Optional[Dict[str, Any]]:
+    """Admin-only clinician decision update. Does not change payment fields."""
+    status = (clinician_status or "").strip().lower()
+    if status not in CLINICIAN_STATUSES:
+        return None
+    if not intake_id or len(intake_id) > 64:
+        return None
+    init_async_rx_schema()
+    conn = _get_conn()
+    try:
+        row = _fetchone(conn, "SELECT id FROM async_rx_intakes WHERE id = ?", (intake_id,))
+        if not row:
+            return None
+        _execute(
+            conn,
+            "UPDATE async_rx_intakes SET clinician_status = ?, updated_at = ? WHERE id = ?",
+            (status, _now(), intake_id),
+        )
+        conn.commit()
+        return {"intake_id": intake_id, "clinician_status": status}
     finally:
         conn.close()
 

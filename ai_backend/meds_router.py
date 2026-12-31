@@ -1,4 +1,8 @@
-"""/api/meds/* — insurance-aware medication finder (consumer, JWT-authenticated)."""
+"""/api/meds/* — insurance-aware medication finder.
+
+Cash search and prices are public (rate-limited) so intake can show Cost Plus
+estimates. Insurance cards, coverage answers, and claims require a JWT.
+"""
 from __future__ import annotations
 
 import json
@@ -10,11 +14,15 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 from services.meds import answer as answer_mod
 from services.meds import marketplace, pricing, refdata, rxnorm, store, vision
 from services.meds.fetch import UpstreamError
 from services.openai_client import is_openai_configured
+
+limiter = Limiter(key_func=get_remote_address)
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 VISION_LIMIT_PER_HOUR = int(os.environ.get("MEDS_VISION_LIMIT_PER_HOUR", "30"))
@@ -31,6 +39,21 @@ async def current_user(authorization: Optional[str] = Header(None)) -> Dict:
         raise HTTPException(status_code=401, detail="Invalid token")
     if not result:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+    return result["user"]
+
+
+async def optional_user(authorization: Optional[str] = Header(None)) -> Optional[Dict]:
+    """Cash-price lookup is public. Ignore a missing or stale bearer token."""
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    try:
+        from auth import get_user_by_token
+
+        result = get_user_by_token(authorization.replace("Bearer ", "").strip())
+    except Exception:
+        return None
+    if not result:
+        return None
     return result["user"]
 
 
@@ -92,7 +115,12 @@ async def meds_status(user: Dict = Depends(current_user)):
 
 
 @router.get("/search")
-async def meds_search(q: str = Query(..., min_length=2, max_length=120), user: Dict = Depends(current_user)):
+@limiter.limit("60/minute")
+async def meds_search(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=120),
+    user: Optional[Dict] = Depends(optional_user),
+):
     try:
         return await rxnorm.search(q)
     except UpstreamError:
@@ -110,8 +138,9 @@ async def meds_drug(rxcui: str, user: Dict = Depends(current_user)):
 
 
 @router.get("/prices")
-async def meds_prices(drug: str = Query(..., min_length=2, max_length=120), quantity: int = Query(30, ge=1, le=1000),
-                      user: Dict = Depends(current_user)):
+@limiter.limit("60/minute")
+async def meds_prices(request: Request, drug: str = Query(..., min_length=2, max_length=120), quantity: int = Query(30, ge=1, le=1000),
+                      user: Optional[Dict] = Depends(optional_user)):
     concept = None
     try:
         concept = await rxnorm.resolve(drug)
