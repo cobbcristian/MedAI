@@ -30,7 +30,7 @@ from async_rx_payments_router import router as async_rx_payments_router
 from journal_router import router as journal_router
 from async_rx_payments_router import limiter as async_rx_payments_limiter
 from async_rx_store import delete_intakes_for_email
-from auth import get_user_record
+from auth import get_user_record, is_email_verified
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -812,14 +812,18 @@ def _perform_account_deletion(request: Request, current_user: Dict, req: Optiona
             status_code=500,
             detail="Chat records could not be deleted. The account was kept so you can retry.",
         )
+    # Intakes, checkout rows, and referral credits are keyed only by email.
+    # Public intake does not prove mailbox ownership, so an unverified or
+    # legacy account must not wipe another patient's records that share that
+    # address. Verified accounts still remove their email-keyed visit data.
     try:
-        account_email = str(current_user.get("email") or "").strip()
-        if not account_email:
-            record = get_user_record(uid) or {}
-            account_email = str(record.get("email") or "").strip()
-        if not account_email:
-            raise RuntimeError("Account email is required to delete async Rx records")
-        async_rx_deleted = delete_intakes_for_email(account_email)
+        record = get_user_record(uid) or {}
+        account_email = str(record.get("email") or current_user.get("email") or "").strip()
+        async_rx_deleted = 0
+        if is_email_verified(uid):
+            if not account_email:
+                raise RuntimeError("Account email is required to delete async Rx records")
+            async_rx_deleted = delete_intakes_for_email(account_email)
     except Exception:
         raise HTTPException(
             status_code=500,

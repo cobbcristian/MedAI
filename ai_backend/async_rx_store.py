@@ -1111,8 +1111,14 @@ def get_referral_credit_cents(email: str) -> int:
 
 
 def delete_intakes_for_email(email: str) -> int:
-    """Delete all intakes for an email (for account deletion). Returns count deleted."""
+    """Delete email-keyed async Rx rows after the caller has confirmed a verified account.
+
+    Account deletion must not call this for unverified or legacy users: public
+    intake stores questionnaires and payments by email without proving ownership.
+    """
     email = email.strip().lower()
+    if not email:
+        return 0
     init_async_rx_schema()
     conn = _get_conn()
     try:
