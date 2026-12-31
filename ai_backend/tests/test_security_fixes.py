@@ -275,7 +275,11 @@ def _register(email, password="strongpassword123", name="Security User"):
 def _verify(registration):
     token = registration.get("verificationToken")
     assert token, "test env should return a verification token"
-    verified = client.post("/api/auth/verify-email", json={"token": token})
+    verified = client.post(
+        "/api/auth/verify-email",
+        json={"token": token},
+        headers={"Authorization": f"Bearer {registration['accessToken']}"},
+    )
     assert verified.status_code == 200, verified.text
     return verified.json()
 
@@ -502,3 +506,55 @@ def test_journal_export_visit_status_and_intake_lookup_are_not_email_keyed():
     assert confirm.status_code == 200, confirm.text
     assert "email" not in confirm.json()
     assert "medical_answers" not in confirm.json()
+
+
+def test_mailbox_click_cannot_verify_someone_elses_registration():
+    victim_email = f"mailbox-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post("/api/intake/submit", json=_intake_payload(victim_email))
+    assert submitted.status_code == 200, submitted.text
+    intake_id = submitted.json()["intake_id"]
+    _insert_payment(intake_id, victim_email)
+
+    attacker = _register(victim_email, name="Session Holder")
+    token = attacker.get("verificationToken")
+    assert token
+    attacker_headers = {"Authorization": f"Bearer {attacker['accessToken']}"}
+
+    unauthenticated = client.post("/api/auth/verify-email", json={"token": token})
+    assert unauthenticated.status_code == 401
+
+    other = _register(f"other-{uuid.uuid4().hex[:8]}@example.com", name="Other User")
+    mismatched = client.post(
+        "/api/auth/verify-email",
+        json={"token": token},
+        headers={"Authorization": f"Bearer {other['accessToken']}"},
+    )
+    assert mismatched.status_code == 400
+
+    me = client.get("/api/auth/me", headers=attacker_headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["user"]["emailVerified"] is False
+
+    deleted = client.request(
+        "DELETE",
+        "/api/auth/account",
+        json={"confirm": True},
+        headers=attacker_headers,
+    )
+    assert deleted.status_code == 200, deleted.text
+    leftover_intake, leftover_payment, leftover_code = _email_keyed_rows(victim_email)
+    assert leftover_intake is not None
+    assert leftover_payment is not None
+    assert leftover_code is not None
+
+
+def test_signed_in_registrant_can_verify_their_own_email():
+    email = f"own-verify-{uuid.uuid4().hex[:8]}@example.com"
+    registered = _register(email)
+    _verify(registered)
+    me = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {registered['accessToken']}"},
+    )
+    assert me.status_code == 200, me.text
+    assert me.json()["user"]["emailVerified"] is True

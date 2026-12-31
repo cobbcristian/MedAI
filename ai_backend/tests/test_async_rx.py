@@ -499,7 +499,11 @@ class TestAccountDeletion:
         headers = {"Authorization": f"Bearer {token}"}
         verify_token = registered.json().get("verificationToken")
         assert verify_token, "test env should return a verification token"
-        verified = client.post("/api/auth/verify-email", json={"token": verify_token})
+        verified = client.post(
+            "/api/auth/verify-email",
+            json={"token": verify_token},
+            headers=headers,
+        )
         assert verified.status_code == 200, verified.text
 
         submitted = client.post("/api/intake/submit", json=intake_payload(email, phone="555-0100"))

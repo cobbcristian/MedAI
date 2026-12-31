@@ -30,7 +30,7 @@ from async_rx_payments_router import router as async_rx_payments_router
 from journal_router import router as journal_router
 from async_rx_payments_router import limiter as async_rx_payments_limiter
 from async_rx_store import delete_intakes_for_email
-from auth import get_user_record, is_email_verified
+from auth import get_user_by_token, get_user_record, is_email_verified, verify_email_token
 from services.medical_knowledge_service import MedicalKnowledgeService
 from services.openai_client import get_openai_client, get_openai_model, is_openai_configured
 from services.prompts import (
@@ -641,9 +641,13 @@ class VerifyEmailRequest(BaseModel):
 
 
 @app.post("/api/auth/verify-email")
-async def auth_verify_email(req: VerifyEmailRequest):
-    from auth import verify_email_token
-    user = verify_email_token(req.token)
+async def auth_verify_email(req: VerifyEmailRequest, authorization: Optional[str] = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Sign in to verify this email")
+    result = get_user_by_token(authorization.replace("Bearer ", "").strip())
+    if not result:
+        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user = verify_email_token(req.token, expected_user_id=result["user"]["id"])
     if not user:
         raise HTTPException(status_code=400, detail="Verification link is invalid or expired")
     return {"user": user, "emailVerified": True}

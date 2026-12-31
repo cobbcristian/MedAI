@@ -42,15 +42,19 @@ const LoginPage = () => {
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { login, register, isAuthenticated } = useAuth();
+  const { login, register, verifyEmail, isAuthenticated, loading: authLoading } = useAuth();
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get('verify');
-    if (!token) return;
+    if (!token || authLoading) return;
+    if (!isAuthenticated) {
+      setNotice('Sign in with this account’s password, then open the verification link again.');
+      return;
+    }
     caregiver.verifyEmail(token)
       .then(() => setNotice('Email verified. You can accept a family caregiver invite after signing in.'))
       .catch((err) => setError(getApiErrorMessage(err) || 'Verification link is invalid or expired.'));
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -104,6 +108,15 @@ const LoginPage = () => {
             });
 
       if (result.success) {
+        const verifyToken = new URLSearchParams(window.location.search).get('verify');
+        if (verifyToken) {
+          const verified = await verifyEmail(verifyToken);
+          if (!verified.success) {
+            setError(verified.error || 'Verification link is invalid or expired.');
+            setLoading(false);
+            return;
+          }
+        }
         const role = (result.user && result.user.role) || 'patient';
         if (role === 'doctor') {
           navigate('/provider-dashboard');
