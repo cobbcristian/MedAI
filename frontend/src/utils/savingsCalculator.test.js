@@ -1,8 +1,11 @@
 import {
   DEFAULT_CALCULATOR_INPUTS,
+  PRICE_AS_OF,
+  SELF_PAY_PRICE_NOTES,
   calculateAnnualCosts,
   membershipFeesForMonths,
 } from './savingsCalculator';
+import { PRICE_AS_OF as GLP1_PRICE_AS_OF } from '../data/glp1Prices';
 
 describe('savings calculator math', () => {
   test('default branded GLP-1 scenario uses the same medication cost for every provider', () => {
@@ -44,6 +47,15 @@ describe('savings calculator math', () => {
     expect(result.providers.medai.total).toBeLessThan(result.providers.ro.total);
     expect(result.vsHims).toBeGreaterThan(0);
     expect(result.vsRo).toBeGreaterThan(0);
+  });
+
+  test('self-pay notes come from the January 2027 GLP-1 price module', () => {
+    expect(PRICE_AS_OF).toBe(GLP1_PRICE_AS_OF);
+    expect(PRICE_AS_OF).toBe('Jan 2027');
+    expect(SELF_PAY_PRICE_NOTES.some((note) => /Wegovy pen/.test(note.label))).toBe(true);
+    expect(SELF_PAY_PRICE_NOTES.map((note) => note.detail).join(' ')).not.toMatch(
+      /after the \$199 intro offer ends Dec 31 2026/,
+    );
   });
 
   test('changing the pharmacy slider never changes the fee ranking by itself', () => {

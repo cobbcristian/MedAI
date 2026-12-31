@@ -2,10 +2,19 @@
  *
  * Medication cost is the same cash-pay basis for every provider. Platform fees
  * (membership vs per-visit) are broken out so the comparison is fee-to-fee.
- * Prices labeled "published" were checked against the cited public pages in Dec 2026.
+ * Manufacturer self-pay prices live in ../data/glp1Prices and were checked in Jan 2027.
+ * Competitor membership fees were last checked in Dec 2026.
  */
 
-export const PRICE_AS_OF = 'Dec 2026';
+import {
+  PRICE_AS_OF,
+  SELF_PAY_PRICE_NOTES,
+  ZEPBOUND_DEFAULT_MONTHLY,
+} from '../data/glp1Prices';
+
+export { PRICE_AS_OF, SELF_PAY_PRICE_NOTES };
+
+export const COMPETITOR_PRICE_AS_OF = 'Dec 2026';
 
 export const MEDAI_FEES = {
   newVisit: 49,
@@ -17,43 +26,15 @@ export const MEDAI_FEES = {
 export const DEFAULT_CALCULATOR_INPUTS = {
   monthsOnMedication: 12,
   refillVisits: 3,
-  pharmacyCostPerMonth: 299,
+  pharmacyCostPerMonth: ZEPBOUND_DEFAULT_MONTHLY,
 };
-
-export const SELF_PAY_PRICE_NOTES = [
-  {
-    label: 'LillyDirect Zepbound vials',
-    detail: 'from $299/mo',
-    source: 'https://www.lilly.com/lillydirect/zepbound',
-  },
-  {
-    label: 'Lilly Foundayo (oral)',
-    detail: '$149–$299/mo',
-    source: 'https://www.lilly.com/lillydirect/foundayo',
-  },
-  {
-    label: 'NovoCare Wegovy pen',
-    detail: '$349/mo ($399 for 7.2 mg) after the $199 intro offer ends Dec 31 2026',
-    source: 'https://www.novocare.com/obesity/products/wegovy.html',
-  },
-  {
-    label: 'NovoCare Wegovy pill',
-    detail: '$149 / $199 / $299 per month by dose',
-    source: 'https://www.novocare.com/obesity/products/wegovy.html',
-  },
-  {
-    label: 'Novo Glemway',
-    detail: '$149 first fill, then $299/mo',
-    source: 'https://ro.co/press/glemway/',
-  },
-];
 
 export const COMPETITOR_FEE_NOTES = {
   hims: {
     name: 'Hims',
     firstMonth: 39,
     monthlyAfter: 149,
-    sourceLabel: `published price as of ${PRICE_AS_OF}`,
+    sourceLabel: `published price as of ${COMPETITOR_PRICE_AS_OF}`,
     source: 'https://www.hims.com/weight-loss/glemway-pen',
     summary: 'Care+ Weight Loss required: $39 first month, then $149/mo. Medication billed separately.',
   },
@@ -61,14 +42,14 @@ export const COMPETITOR_FEE_NOTES = {
     name: 'Ro Body',
     firstMonth: 39,
     monthlyAfter: 149,
-    sourceLabel: `published price as of ${PRICE_AS_OF}`,
+    sourceLabel: `published price as of ${COMPETITOR_PRICE_AS_OF}`,
     source: 'https://ro.co/weight-loss/pricing/',
     summary: 'Membership $39 first month, then $149/mo on the monthly plan. Medication billed separately.',
   },
   callondoc: {
     name: 'CallOnDoc',
     visitFee: 75,
-    sourceLabel: `published price as of ${PRICE_AS_OF}`,
+    sourceLabel: `published price as of ${COMPETITOR_PRICE_AS_OF}`,
     source: 'https://www.callondoc.com/en/medications/wegovy',
     summary: 'Branded GLP-1 visit listed at $75. Medication paid separately at the pharmacy.',
   },
