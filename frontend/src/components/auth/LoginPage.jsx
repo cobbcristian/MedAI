@@ -43,13 +43,13 @@ const LoginPage = () => {
   const [noticeSeverity, setNoticeSeverity] = useState('success');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { login, register, verifyEmail, isAuthenticated, loading: authLoading } = useAuth();
+  const { login, register, verifyEmail, user, isAuthenticated, loading: authLoading } = useAuth();
   const verifyAttempt = useRef(null);
 
   const completeEmailVerification = (token) => {
     if (!verifyAttempt.current || verifyAttempt.current.token !== token) {
       const attempt = verifyEmail(token).then((result) => {
-        if (!result.success && verifyAttempt.current?.promise === attempt) {
+        if ((!result.success || result.stale) && verifyAttempt.current?.promise === attempt) {
           verifyAttempt.current = null;
         }
         return result;
@@ -132,7 +132,7 @@ const LoginPage = () => {
         const verifyToken = new URLSearchParams(window.location.search).get('verify');
         if (verifyToken) {
           const verified = await completeEmailVerification(verifyToken);
-          if (!verified.success) {
+          if (!verified.success || verified.stale) {
             setNoticeSeverity('warning');
             setNotice('Signed in. This verification link is invalid, expired, or belongs to a different account.');
             setLoading(false);
@@ -282,7 +282,16 @@ const LoginPage = () => {
                   fullWidth
                   variant="outlined"
                   sx={{ mb: 2 }}
-                  onClick={() => navigate('/patient-dashboard')}
+                  onClick={() => {
+                    const role = (user && user.role) || 'patient';
+                    if (role === 'doctor') {
+                      navigate('/provider-dashboard');
+                    } else if (role === 'admin') {
+                      navigate('/dashboard');
+                    } else {
+                      navigate('/patient-dashboard');
+                    }
+                  }}
                 >
                   Continue to dashboard
                 </Button>
