@@ -223,23 +223,6 @@ export async function getLabResultsApi(): Promise<{
   return request('/api/labs/results', { method: 'GET' });
 }
 
-export async function getLabObservationsApi(): Promise<{
-  success: boolean;
-  observations: Array<{
-    id: string;
-    name: string;
-    value?: string;
-    unit?: string;
-    reference_range?: string;
-    observed_at?: string;
-    status?: string;
-    loinc?: string;
-    sample?: boolean;
-  }>;
-}> {
-  return request('/api/labs/observations', { method: 'GET' });
-}
-
 export async function syncHealthKitApi(payload: {
   recorded_date: string;
   steps?: number | null;
