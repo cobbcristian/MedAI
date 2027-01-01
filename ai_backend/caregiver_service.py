@@ -135,11 +135,16 @@ def invite_helper(user: Dict[str, Any], profile_id: str, request: Dict[str, Any]
         if store.list_pending_or_active_by_email(conn, profile_id, email):
             raise HTTPException(status_code=400, detail="That email already has a pending or active invite")
         existing = get_user_by_email(email)
+        # Bind user_id only after mailbox ownership is proven. An unverified
+        # registration can claim someone else's address.
+        bound_user_id = None
+        if existing and existing.get("emailVerified"):
+            bound_user_id = existing["id"]
         membership = store.insert_membership(
             conn,
             {
                 "profile_id": profile_id,
-                "user_id": existing["id"] if existing else None,
+                "user_id": bound_user_id,
                 "invite_email": email,
                 "role": role,
                 "status": "PENDING",
@@ -782,7 +787,11 @@ def _purge_caregiver_data(conn, user_id: str) -> Dict[str, Any]:
     revoked_at = store._now()
     record = get_user_record(user_id)
     email = str((record or {}).get("email") or "")
-    if email:
+    email_verified = bool((record or {}).get("emailVerified"))
+    # Pending invites are stored by email. Revoke them only when this account
+    # has verified that mailbox; otherwise an unverified registrant could
+    # cancel invites meant for the real owner of the address.
+    if email and email_verified:
         for invite in store.list_pending_invites_for_email(conn, email):
             if invite.get("profile_id") in owned_ids:
                 continue
@@ -795,13 +804,16 @@ def _purge_caregiver_data(conn, user_id: str) -> Dict[str, Any]:
     for membership in store.list_memberships_for_user(conn, user_id):
         if membership.get("profile_id") in owned_ids:
             continue
-        if membership.get("status") in ("PENDING", "ACTIVE"):
+        status = membership.get("status")
+        if status == "ACTIVE" or (status == "PENDING" and email_verified):
             store.update_membership(
                 conn,
                 membership["id"],
                 {"status": "REVOKED", "revoked_at": revoked_at, "invite_token": None},
             )
             counts["caregiver_memberships"] += 1
+        elif status == "PENDING":
+            store.update_membership(conn, membership["id"], {"user_id": None})
         profile_id = membership.get("profile_id")
         if profile_id and not store.list_active_memberships(conn, profile_id, user_id):
             for link in store.list_active_share_links_for_creator(conn, profile_id, user_id):

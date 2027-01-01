@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -40,17 +40,42 @@ const LoginPage = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [noticeSeverity, setNoticeSeverity] = useState('success');
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
-  const { login, register, isAuthenticated } = useAuth();
+  const { login, register, verifyEmail, user, isAuthenticated, loading: authLoading } = useAuth();
+  const verifyAttempt = useRef(null);
+
+  const completeEmailVerification = (token) => {
+    if (!verifyAttempt.current || verifyAttempt.current.token !== token) {
+      const attempt = verifyEmail(token).then((result) => {
+        if ((!result.success || result.stale) && verifyAttempt.current?.promise === attempt) {
+          verifyAttempt.current = null;
+        }
+        return result;
+      });
+      verifyAttempt.current = { token, promise: attempt };
+    }
+    return verifyAttempt.current.promise;
+  };
 
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get('verify');
-    if (!token) return;
-    caregiver.verifyEmail(token)
-      .then(() => setNotice('Email verified. You can accept a family caregiver invite after signing in.'))
-      .catch((err) => setError(getApiErrorMessage(err) || 'Verification link is invalid or expired.'));
-  }, []);
+    if (!token || authLoading) return;
+    if (!isAuthenticated) {
+      setNoticeSeverity('info');
+      setNotice('Sign in with this account’s password, then open the verification link again.');
+      return;
+    }
+    completeEmailVerification(token).then((result) => {
+      if (result.success && !result.stale) {
+        setNoticeSeverity('success');
+        setNotice('Email verified. You can accept a family caregiver invite after signing in.');
+      } else if (!result.success) {
+        setError(result.error || 'Verification link is invalid or expired.');
+      }
+    });
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -104,6 +129,16 @@ const LoginPage = () => {
             });
 
       if (result.success) {
+        const verifyToken = new URLSearchParams(window.location.search).get('verify');
+        if (verifyToken) {
+          const verified = await completeEmailVerification(verifyToken);
+          if (!verified.success || verified.stale) {
+            setNoticeSeverity('warning');
+            setNotice('Signed in. This verification link is invalid, expired, or belongs to a different account.');
+            setLoading(false);
+            return;
+          }
+        }
         const role = (result.user && result.user.role) || 'patient';
         if (role === 'doctor') {
           navigate('/provider-dashboard');
@@ -241,7 +276,26 @@ const LoginPage = () => {
                 </Typography>
               </Box>
 
-              {notice && <Alert severity="success" sx={{ mb: 2 }}>{notice}</Alert>}
+              {notice && <Alert severity={noticeSeverity} sx={{ mb: 2 }}>{notice}</Alert>}
+              {isAuthenticated && noticeSeverity === 'warning' && (
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  sx={{ mb: 2 }}
+                  onClick={() => {
+                    const role = (user && user.role) || 'patient';
+                    if (role === 'doctor') {
+                      navigate('/provider-dashboard');
+                    } else if (role === 'admin') {
+                      navigate('/dashboard');
+                    } else {
+                      navigate('/patient-dashboard');
+                    }
+                  }}
+                >
+                  Continue to dashboard
+                </Button>
+              )}
 
               <Tabs
                 value={mode}

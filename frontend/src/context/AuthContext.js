@@ -7,6 +7,18 @@ const AuthContext = createContext();
 
 export { AuthContext };
 
+function sessionUserIdFromToken(token) {
+  if (!token || String(token).split('.').length < 2) return null;
+  try {
+    const payload = String(token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = payload + '='.repeat((4 - (payload.length % 4)) % 4);
+    const decoded = JSON.parse(atob(padded));
+    return decoded && decoded.sub ? String(decoded.sub) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function clearStoredSession() {
   localStorage.removeItem('token');
   localStorage.removeItem('refreshToken');
@@ -344,11 +356,25 @@ export const AuthProvider = ({ children }) => {
   };
 
   const verifyEmail = async (token) => {
+    const startedUserId = sessionUserIdFromToken(localStorage.getItem('token'));
     try {
       const response = await api.post('/api/auth/verify-email', { token });
+      const currentUserId = sessionUserIdFromToken(localStorage.getItem('token'));
+      const verifiedId = response.data?.user?.id ? String(response.data.user.id) : null;
+      if (!startedUserId || !currentUserId || currentUserId !== startedUserId) {
+        return { success: true, data: response.data, stale: true };
+      }
+      if (verifiedId && verifiedId !== currentUserId) {
+        return { success: false, error: 'This verification link belongs to a different account.' };
+      }
+      const verifiedUser = withMembership({
+        ...(response.data?.user || {}),
+        emailVerified: true,
+      });
+      dispatch({ type: 'UPDATE_USER', payload: verifiedUser });
       return { success: true, data: response.data };
     } catch (error) {
-      return { success: false, error: error.response?.data?.message || 'Email verification failed' };
+      return { success: false, error: getApiErrorMessage(error) || 'Email verification failed' };
     }
   };
 

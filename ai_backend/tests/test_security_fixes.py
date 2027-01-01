@@ -1,12 +1,17 @@
 """Regression tests for the security review on feat/insurance-meds."""
 import asyncio
+import sqlite3
 import uuid
+from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from async_rx_store import _execute, _fetchone, _get_conn, _new_id, _now, init_async_rx_schema
+from auth import _hash_password, _init_db
 from main_simple import app
+from sqlite_paths import resolve_auth_db_path
 from services.health_context import merge_health_context
 from services.meds.answer import _tier_rank, products_for_coverage
 from services.meds.refdata import coverage, parse_stored_plan_key
@@ -237,3 +242,319 @@ def test_account_delete_stops_when_medication_records_cannot_be_removed(monkeypa
     assert deleted.status_code == 500
     still = _login(email, "strongpassword123")
     assert still.status_code == 200
+
+
+def _intake_payload(email):
+    return {
+        "email": email,
+        "state": "FL",
+        "category": "hair_loss",
+        "medication_category": "finasteride",
+        "florida_resident_confirmed": True,
+        "consent_given": True,
+        "medical_answers": {
+            "duration": "2 years",
+            "prior_treatment": "none",
+            "scalp_condition": "none",
+            "medical_history": "none",
+            "current_medications": "none",
+            "allergies": "none",
+        },
+    }
+
+
+def _register(email, password="strongpassword123", name="Security User"):
+    response = client.post(
+        "/api/auth/register",
+        json={"email": email, "password": password, "name": name},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _verify(registration):
+    token = registration.get("verificationToken")
+    assert token, "test env should return a verification token"
+    verified = client.post(
+        "/api/auth/verify-email",
+        json={"token": token},
+        headers={"Authorization": f"Bearer {registration['accessToken']}"},
+    )
+    assert verified.status_code == 200, verified.text
+    return verified.json()
+
+
+def _insert_payment(intake_id, email):
+    init_async_rx_schema()
+    conn = _get_conn()
+    try:
+        payment_id = _new_id()
+        now = _now()
+        _execute(
+            conn,
+            """
+            INSERT INTO async_rx_payments (
+                id, intake_id, email, product_type, category, amount_cents, currency,
+                status, stripe_checkout_session_id, stripe_payment_intent_id, stripe_charge_id,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                payment_id,
+                intake_id,
+                email,
+                "visit",
+                "hair_loss",
+                4900,
+                "usd",
+                "paid",
+                f"cs_test_{payment_id}",
+                None,
+                None,
+                now,
+                now,
+            ),
+        )
+        conn.commit()
+        return payment_id
+    finally:
+        conn.close()
+
+
+def _email_keyed_rows(email):
+    conn = _get_conn()
+    try:
+        intake = _fetchone(conn, "SELECT id FROM async_rx_intakes WHERE lower(email) = ?", (email,))
+        payment = _fetchone(conn, "SELECT id FROM async_rx_payments WHERE lower(email) = ?", (email,))
+        code = _fetchone(conn, "SELECT id FROM async_rx_referral_codes WHERE lower(owner_email) = ?", (email,))
+        return intake, payment, code
+    finally:
+        conn.close()
+
+
+def test_unverified_account_cannot_delete_another_patients_email_keyed_records():
+    victim_email = f"victim-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post("/api/intake/submit", json=_intake_payload(victim_email))
+    assert submitted.status_code == 200, submitted.text
+    intake_id = submitted.json()["intake_id"]
+    lookup_token = submitted.json()["lookup_token"]
+    _insert_payment(intake_id, victim_email)
+
+    attacker = _register(victim_email, name="Unverified Claim")
+    assert attacker["user"]["emailVerified"] is False
+    headers = {"Authorization": f"Bearer {attacker['accessToken']}"}
+
+    created = client.post(
+        "/api/journal/medications",
+        json={"name": "attacker-only-med"},
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] is True
+    assert deleted.json()["removed"].get("async_rx_intakes", 0) == 0
+
+    leftover_intake, leftover_payment, leftover_code = _email_keyed_rows(victim_email)
+    assert leftover_intake is not None
+    assert leftover_payment is not None
+    assert leftover_code is not None
+    confirm = client.get(f"/api/intake/confirm/{lookup_token}")
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["intake_id"] == intake_id
+    assert client.post("/api/auth/login", json={"email": victim_email, "password": "strongpassword123"}).status_code == 401
+
+
+def test_verified_account_deletion_removes_email_keyed_records():
+    email = f"verified-delete-{uuid.uuid4().hex[:8]}@example.com"
+    registered = _register(email)
+    _verify(registered)
+    headers = {"Authorization": f"Bearer {registered['accessToken']}"}
+    submitted = client.post("/api/intake/submit", json=_intake_payload(email))
+    assert submitted.status_code == 200, submitted.text
+    _insert_payment(submitted.json()["intake_id"], email)
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["removed"].get("async_rx_intakes", 0) >= 1
+    leftover_intake, leftover_payment, leftover_code = _email_keyed_rows(email)
+    assert leftover_intake is None
+    assert leftover_payment is None
+    assert leftover_code is None
+
+
+def test_unverified_user_can_delete_account_and_user_id_linked_data():
+    email = f"unverified-delete-{uuid.uuid4().hex[:8]}@example.com"
+    registered = _register(email)
+    headers = {"Authorization": f"Bearer {registered['accessToken']}"}
+    created = client.post("/api/journal/medications", json={"name": "finasteride"}, headers=headers)
+    assert created.status_code == 200, created.text
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] is True
+    assert client.get("/api/journal/medications", headers=headers).status_code == 401
+    assert client.post("/api/auth/login", json={"email": email, "password": "strongpassword123"}).status_code == 401
+
+
+def test_legacy_unverified_account_can_still_delete_itself():
+    email = f"legacy-delete-{uuid.uuid4().hex[:8]}@example.com"
+    password = "strongpassword123"
+    user_id = str(uuid.uuid4())
+    _init_db()
+    conn = sqlite3.connect(resolve_auth_db_path())
+    try:
+        conn.execute(
+            """
+            INSERT INTO users (
+                id, email, password_hash, name, role, created_at, email_verified
+            ) VALUES (?, ?, ?, ?, ?, ?, 0)
+            """,
+            (
+                user_id,
+                email,
+                _hash_password(password),
+                "Legacy User",
+                "patient",
+                datetime.now(timezone.utc).isoformat(),
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    submitted = client.post("/api/intake/submit", json=_intake_payload(email))
+    assert submitted.status_code == 200, submitted.text
+    login = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+    assert login.json()["user"]["emailVerified"] is False
+    headers = {"Authorization": f"Bearer {login.json()['accessToken']}"}
+    created = client.post("/api/journal/medications", json={"name": "legacy-med"}, headers=headers)
+    assert created.status_code == 200, created.text
+
+    deleted = client.request("DELETE", "/api/auth/account", json={"confirm": True}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["deleted"] is True
+    leftover_intake, _, _ = _email_keyed_rows(email)
+    assert leftover_intake is not None
+    assert client.post("/api/auth/login", json={"email": email, "password": password}).status_code == 401
+
+
+def test_unverified_deletion_does_not_revoke_pending_invites_for_that_email():
+    owner = _register(f"owner-{uuid.uuid4().hex[:8]}@example.com", name="Owner")
+    _verify(owner)
+    owner_headers = {"Authorization": f"Bearer {owner['accessToken']}"}
+    created = client.post(
+        "/api/caregiver/profiles",
+        headers=owner_headers,
+        json={"displayName": "Parent", "relationship": "Parent"},
+    )
+    assert created.status_code == 200, created.text
+    profile_id = created.json()["id"]
+    victim_email = f"invitee-{uuid.uuid4().hex[:8]}@example.com"
+    invite = client.post(
+        f"/api/caregiver/profiles/{profile_id}/invites",
+        headers=owner_headers,
+        json={"email": victim_email, "role": "HELPER"},
+    )
+    assert invite.status_code == 200, invite.text
+    invite_token = invite.json()["inviteToken"]
+
+    attacker = _register(victim_email, name="Invite Squatter")
+    attacker_headers = {"Authorization": f"Bearer {attacker['accessToken']}"}
+    deleted = client.request(
+        "DELETE",
+        "/api/auth/account",
+        json={"confirm": True},
+        headers=attacker_headers,
+    )
+    assert deleted.status_code == 200, deleted.text
+
+    real_helper = _register(victim_email, name="Real Helper")
+    _verify(real_helper)
+    helper_headers = {"Authorization": f"Bearer {real_helper['accessToken']}"}
+    pending = client.get("/api/caregiver/invites", headers=helper_headers)
+    assert pending.status_code == 200, pending.text
+    assert any(item.get("inviteToken") == invite_token for item in pending.json())
+    accepted = client.post(
+        "/api/caregiver/invites/accept",
+        headers=helper_headers,
+        json={"token": invite_token},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+def test_journal_export_visit_status_and_intake_lookup_are_not_email_keyed():
+    victim_email = f"lookup-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post("/api/intake/submit", json=_intake_payload(victim_email))
+    assert submitted.status_code == 200, submitted.text
+    lookup_token = submitted.json()["lookup_token"]
+
+    attacker = _register(victim_email, name="Lookup Attacker")
+    headers = {"Authorization": f"Bearer {attacker['accessToken']}"}
+    export = client.get("/api/journal/export", headers=headers)
+    assert export.status_code == 200, export.text
+    assert export.json()["medications"] == []
+
+    invites = client.get("/api/caregiver/invites", headers=headers)
+    assert invites.status_code == 200, invites.text
+    assert invites.json() == []
+
+    assert client.get(f"/api/intake/confirm/{victim_email}").status_code == 404
+    confirm = client.get(f"/api/intake/confirm/{lookup_token}")
+    assert confirm.status_code == 200, confirm.text
+    assert "email" not in confirm.json()
+    assert "medical_answers" not in confirm.json()
+
+
+def test_mailbox_click_cannot_verify_someone_elses_registration():
+    victim_email = f"mailbox-{uuid.uuid4().hex[:8]}@example.com"
+    submitted = client.post("/api/intake/submit", json=_intake_payload(victim_email))
+    assert submitted.status_code == 200, submitted.text
+    intake_id = submitted.json()["intake_id"]
+    _insert_payment(intake_id, victim_email)
+
+    attacker = _register(victim_email, name="Session Holder")
+    token = attacker.get("verificationToken")
+    assert token
+    attacker_headers = {"Authorization": f"Bearer {attacker['accessToken']}"}
+
+    unauthenticated = client.post("/api/auth/verify-email", json={"token": token})
+    assert unauthenticated.status_code == 401
+
+    other = _register(f"other-{uuid.uuid4().hex[:8]}@example.com", name="Other User")
+    mismatched = client.post(
+        "/api/auth/verify-email",
+        json={"token": token},
+        headers={"Authorization": f"Bearer {other['accessToken']}"},
+    )
+    assert mismatched.status_code == 400
+
+    me = client.get("/api/auth/me", headers=attacker_headers)
+    assert me.status_code == 200, me.text
+    assert me.json()["user"]["emailVerified"] is False
+
+    deleted = client.request(
+        "DELETE",
+        "/api/auth/account",
+        json={"confirm": True},
+        headers=attacker_headers,
+    )
+    assert deleted.status_code == 200, deleted.text
+    leftover_intake, leftover_payment, leftover_code = _email_keyed_rows(victim_email)
+    assert leftover_intake is not None
+    assert leftover_payment is not None
+    assert leftover_code is not None
+
+
+def test_signed_in_registrant_can_verify_their_own_email():
+    email = f"own-verify-{uuid.uuid4().hex[:8]}@example.com"
+    registered = _register(email)
+    _verify(registered)
+    me = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {registered['accessToken']}"},
+    )
+    assert me.status_code == 200, me.text
+    assert me.json()["user"]["emailVerified"] is True

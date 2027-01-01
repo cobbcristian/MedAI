@@ -30,7 +30,11 @@ def _register(prefix: str):
     body = response.json()
     token = body.get("verificationToken")
     assert token, "test env should return a verification token"
-    verified = client.post("/api/auth/verify-email", json={"token": token})
+    verified = client.post(
+        "/api/auth/verify-email",
+        json={"token": token},
+        headers={"Authorization": f"Bearer {body['accessToken']}"},
+    )
     assert verified.status_code == 200, verified.text
     return {
         "email": email,
@@ -484,9 +488,17 @@ def test_resend_verification_replaces_the_previous_token():
     new_token = resent.json().get("verificationToken")
     assert new_token
     assert new_token != old_token
-    stale = client.post("/api/auth/verify-email", json={"token": old_token})
+    stale = client.post(
+        "/api/auth/verify-email",
+        json={"token": old_token},
+        headers=unverified["headers"],
+    )
     assert stale.status_code == 400
-    verified = client.post("/api/auth/verify-email", json={"token": new_token})
+    verified = client.post(
+        "/api/auth/verify-email",
+        json={"token": new_token},
+        headers=unverified["headers"],
+    )
     assert verified.status_code == 200
     invites = client.get("/api/caregiver/invites", headers=unverified["headers"])
     assert invites.status_code == 200

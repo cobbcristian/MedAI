@@ -448,7 +448,7 @@ def mark_email_verified_by_email(email: str) -> None:
         conn.close()
 
 
-def verify_email_token(token: str) -> Optional[Dict[str, Any]]:
+def verify_email_token(token: str, expected_user_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     if not token or not str(token).strip():
         return None
     _init_db()
@@ -470,6 +470,11 @@ def verify_email_token(token: str) -> Optional[Dict[str, Any]]:
             expiry = row["email_verification_expiry"] if row else None
         if not row:
             return None
+        user_id = row[0] if _use_pg() else row["id"]
+        # The mailbox click alone must not upgrade an account whose password
+        # and session still belong to whoever registered the address.
+        if expected_user_id is not None and str(user_id) != str(expected_user_id):
+            return None
         if expiry:
             try:
                 expires = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
@@ -479,7 +484,6 @@ def verify_email_token(token: str) -> Optional[Dict[str, Any]]:
                     return None
             except Exception:
                 return None
-        user_id = row[0] if _use_pg() else row["id"]
         if _use_pg():
             cur = conn.cursor()
             cur.execute(
