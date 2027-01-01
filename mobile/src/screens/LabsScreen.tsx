@@ -20,7 +20,12 @@ import {
   triggerLabReadyNotificationApi,
   updateNotificationPrefsApi,
 } from '../services/api';
-import { groupObservations, observationsFromPanels, questionsFor } from '../services/labNextSteps';
+import {
+  groupObservations,
+  LabObservationLike,
+  observationsFromPanels,
+  questionsFor,
+} from '../services/labNextSteps';
 import { DEMO_LAB_EXPLANATION, isDemoLabPanel } from '../services/labPanels';
 import {
   registerForLabNotificationsAsync,
@@ -29,7 +34,7 @@ import {
 
 export const LabsScreen: React.FC = () => {
   const [results, setResults] = useState<LabResultPanel[]>([]);
-  const [observations, setObservations] = useState<Array<{ id?: string; name?: string; value?: string; unit?: string; reference_range?: string; observed_at?: string; status?: string; sample?: boolean }>>([]);
+  const [observations, setObservations] = useState<LabObservationLike[]>([]);
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

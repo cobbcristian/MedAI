@@ -1,12 +1,12 @@
 export type LabObservationLike = {
   id?: string;
   name?: string;
-  value?: string;
-  unit?: string;
-  reference_range?: string;
-  observed_at?: string;
-  status?: string;
-  loinc?: string;
+  value?: string | null;
+  unit?: string | null;
+  reference_range?: string | null;
+  observed_at?: string | null;
+  status?: string | null;
+  loinc?: string | null;
   sample?: boolean;
 };
 
