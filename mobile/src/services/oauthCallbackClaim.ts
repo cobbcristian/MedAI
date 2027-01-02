@@ -1,5 +1,16 @@
 const claimed = new Set<string>();
 
+const SMART_PROVIDER_IDS = ['epic', 'greenway'] as const;
+
+/** Provider id embedded as `{provider}.{nonce}` in the OAuth state. */
+export function providerFromSmartState(state: string): string | null {
+  for (const providerId of SMART_PROVIDER_IDS) {
+    const prefix = `${providerId}.`;
+    if (state.startsWith(prefix) && state.length > prefix.length) return providerId;
+  }
+  return null;
+}
+
 export function callbackParams(url: string): { code?: string; state?: string } | null {
   if (!url.includes('records/callback')) return null;
   const query = url.split('?')[1] || '';

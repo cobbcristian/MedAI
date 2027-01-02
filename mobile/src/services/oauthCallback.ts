@@ -1,19 +1,14 @@
 import * as SecureStore from 'expo-secure-store';
-import { callbackParams, claimCallback, resetClaimedCallbacks } from './oauthCallbackClaim';
+import {
+  callbackParams,
+  claimCallback,
+  providerFromSmartState,
+  resetClaimedCallbacks,
+} from './oauthCallbackClaim';
 
-export { callbackParams, claimCallback, resetClaimedCallbacks };
+export { callbackParams, claimCallback, providerFromSmartState, resetClaimedCallbacks };
 
 const PENDING_SMART_KEY = 'medai_pending_smart_oauth';
-const SMART_PROVIDER_IDS = ['epic', 'greenway'] as const;
-
-/** Provider id embedded as `{provider}.{nonce}` in the OAuth state. */
-export function providerFromSmartState(state: string): string | null {
-  for (const providerId of SMART_PROVIDER_IDS) {
-    const prefix = `${providerId}.`;
-    if (state.startsWith(prefix) && state.length > prefix.length) return providerId;
-  }
-  return null;
-}
 
 async function readPendingSmart(): Promise<Record<string, string> | null> {
   try {
